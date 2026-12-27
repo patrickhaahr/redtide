@@ -1,12 +1,7 @@
 namespace media
 
-pub enum Reply {
-    Response(http.Response)
-    File { root: str, path: str }
-}
-
 pub service Routes {
-    fn handle(req: http.Request) -> Reply
+    fn handle(req: http.Request) -> http.StaticReply
 }
 
 priv const READ_TIMEOUT_NS: u64 = 10_000_000_000
@@ -46,7 +41,7 @@ priv fn deliver(mut peer: http.Socket, move reply: http.StaticReply, head_only: 
     }
 }
 
-priv fn open(req: http.Request, root: str, path: str) -> http.StaticReply needs { std.sys.Fs } {
+pub fn open(req: http.Request, root: str, path: str) -> http.StaticReply needs { std.sys.Fs } {
     let raw = ""
     std.enc.push_percent(mut raw, path, .Path)
     http.open_static_file(std.path.OsPath.from_str(root), raw, req, http.FileOptions {
@@ -89,10 +84,8 @@ priv fn exchange(mut peer: http.Socket) needs { Routes, std.sys.Clock, std.sys.F
     }
     let span = std.bytes.Span { off: end.to_u32(), len: head.content_length.to_u32() }
     let req = http.Request { head, body_span: span, rx }
-    let reply: http.StaticReply = match Routes.handle(req) {
-        .Response(response) => .Reply(response)
-        .File { root, path } => open(req, root, path)
-    }
+    let reply = Routes.handle(req)
+    req.rx.zeroize()
     deliver(mut peer, move reply, head_only)
 }
 

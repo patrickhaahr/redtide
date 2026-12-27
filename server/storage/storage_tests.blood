@@ -42,9 +42,9 @@ test "authenticated progress survives a move without following a reused filename
             if row.id == id { assert row.position_ms == 90500 }
             else { assert row.position_ms == 0 }
         }
-        assert path(id)? == .Some("new/Orbit.mp4")
+        assert (find(id)? ?? fail sql.Error.NotFound).path == "new/Orbit.mp4"
         sync(files[1..2])?
-        assert path(id)? is .None
+        assert find(id)? is .None
         assert !set_position(a.id, id, 1000)?
         sync(files[0..1])?
         check_library(id)?
@@ -68,14 +68,14 @@ test "a multi-batch rescan can swap paths, empty the catalog and rediscover the 
         let rows = list(1)?
         assert rows.len() == files.len()
         let id = rows[0].id
-        assert path(id)? == .Some("0.mp4")
+        assert (find(id)? ?? fail sql.Error.NotFound).path == "0.mp4"
         sync(moved.view_of())?
-        assert path(id)? == .Some("1.mp4")
+        assert (find(id)? ?? fail sql.Error.NotFound).path == "1.mp4"
         assert list(1)?.len() == files.len()
         sync([])?
         assert list(1)?.is_empty()
         sync(files.view_of())?
-        assert path(id)? == .Some("0.mp4")
+        assert (find(id)? ?? fail sql.Error.NotFound).path == "0.mp4"
         assert sql"SELECT count(*) FROM media".scalar<u64>()? == files.len()
     }
 }

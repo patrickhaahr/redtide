@@ -3,6 +3,10 @@ namespace catalog
 priv fn identity(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close(move fd) ?? ()
+    fingerprint(fd, path)?
+}
+
+pub fn fingerprint(fd: std.os.Fd, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let stat = std.sys.Fs.stat_fd(fd)?
     if !(stat.kind is .File) || stat.file_id().is_none() {
         fail std.sys.IoError { kind: .Invalid, path: path.clone() }

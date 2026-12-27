@@ -1,0 +1,116 @@
+namespace redtide
+
+priv const SESSION_SECONDS: u64 = 604800
+
+priv fn response(move value: http.Response) -> http.StaticReply {
+    .Reply(value.with_header("Cache-Control", "private, no-store"))
+}
+
+priv fn status(code: u16) -> http.StaticReply {
+    response(http.Response.status(code))
+}
+
+priv fn cookie(token: str, age: u64) -> http.StaticReply {
+    let value = http.Cookie.format("redtide", token, http.CookieOptions {
+        same_site: .Strict, max_age: .Some(age)
+    }) ?? return status(500)
+    response(http.Response.no_content().with_header("Set-Cookie", value))
+}
+
+priv fn login(req: http.Request, now: i64, dummy: str) -> http.StaticReply
+    needs { sql.Db, credentials.Sodium } fails { sql.Error } {
+    let data = req.json<protocol.Login>() ?? return status(400)
+    defer std.text.zeroize(mut data.password)
+    let account = storage.credentials(data.username)?
+    let hash = match account {
+        .Some(user) => user.password_hash.clone()
+        .None => dummy.clone()
+    }
+    if !credentials.verify(data.password, hash) { return status(401) }
+    let user = account ?? return status(401)
+    let token = credentials.token()
+    let digest = credentials.digest(token) ?? return status(500)
+    storage.create_session(user.id, digest, now, now + SESSION_SECONDS.to_i64())?
+    cookie(token, SESSION_SECONDS)
+}
+
+priv fn item_id(path: str, prefix: str) -> Option<i64> {
+    if !path.starts_with(prefix) { return .None }
+    let raw = path[prefix.len..]
+    if raw.len == 0 || raw.len > 19 || raw.byte(0) == '0' { return .None }
+    for i in 0..raw.len {
+        if !std.text.is_ascii_digit(raw.byte(i)) { return .None }
+    }
+    .Some(std.num.parse_i64(raw) ?? return .None)
+}
+
+priv fn same_origin(req: http.Request) -> bool {
+    if req.header("Sec-Fetch-Site") is .Some(site) && site != "same-origin" && site != "none" { return false }
+    if req.header("Origin") is .Some(origin) {
+        let host = req.header("Host") ?? return false
+        return origin == "https://$host" || origin == "http://$host"
+    }
+    true
+}
+
+priv fn route(req: http.Request, root: str, dummy: str, scanning: std.sync.Atomic<bool>) -> http.StaticReply
+    needs { sql.Db, credentials.Sodium, std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    let path = std.bytes.to_str(req.path()) ?? return status(400)
+    let method = req.method()
+    let read = method is .Get || method is .Head
+    if !path.starts_with("/api/") {
+        if !read { return status(405) }
+        match path {
+            "/" => return media.open(req, "out/web", "index.html")
+            "/surface.wasm" | "/host.js" | "/window.js" | "/render.js" | "/editor.js" | "/trap.js" | "/abi.js" | "/ui.wgsl" => {
+                return media.open(req, "out/web", path[1..].clone())
+            }
+            _ => return status(404)
+        }
+    }
+    if !same_origin(req) { return status(403) }
+    if !read && req.header("Content-Type") != .Some("application/json") { return status(415) }
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    if path == "/api/login" && method is .Post { return login(req, now, dummy)? }
+    let header = req.header("Cookie") ?? return status(401)
+    let token = http.Cookie.get(header, "redtide") ?? return status(401)
+    let digest = credentials.digest(token) ?? return status(401)
+    let user = storage.session(digest, now)? ?? return status(401)
+    if path == "/api/logout" && method is .Post {
+        storage.revoke(digest)?
+        return cookie("", 0)
+    }
+    if path == "/api/library" && read {
+        let data = protocol.Library { username: user.username, items: storage.list(user.id)? }
+        return response(http.Response.json(200, data))
+    }
+    if path == "/api/rescan" && method is .Post {
+        if scanning.swap(true, .AcqRel) { return status(409) }
+        defer scanning.store(false, .Release)
+        catalog.scan(root) ?? return status(500)
+        return response(http.Response.no_content())
+    }
+    if read && item_id(path, "/api/media/") is .Some(id) {
+        let item = storage.find(id)? ?? return status(404)
+        let reply = media.open(req, root, item.path)
+        if reply is .File { file, .. } && (catalog.fingerprint(file, item.path) ?? "") != item.identity {
+            reply.close()
+            return status(404)
+        }
+        return move reply
+    }
+    if method is .Put && item_id(path, "/api/progress/") is .Some(id) {
+        let data = req.json<protocol.Progress>() ?? return status(400)
+        if data.position_ms > std.i64.MAX.to_u64() { return status(400) }
+        if !storage.set_position(user.id, id, data.position_ms)? { return status(404) }
+        return response(http.Response.no_content())
+    }
+    status(404)
+}
+
+priv layer Server(root: str, dummy: str, scanning: std.sync.Atomic<bool>): media.Routes
+    needs { sql.Db, credentials.Sodium, std.sys.Fs, std.sys.Clock } {
+    fn handle(req: http.Request) -> http.StaticReply {
+        route(req, root, dummy, scanning) ?? status(500)
+    }
+}

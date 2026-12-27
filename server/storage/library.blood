@@ -7,10 +7,10 @@ pub struct File {
 }
 
 @derive(sql.Row)
-priv struct Stored {
-    id: i64
-    identity: str
-    path: str
+pub struct Stored {
+    pub id: i64
+    pub identity: str
+    pub path: str
 }
 
 @derive(sql.Row)
@@ -58,8 +58,8 @@ pub fn sync(files: [File]) needs { sql.Db } fails { sql.Error } {
     }
 }
 
-pub fn path(media_id: i64) -> Option<str> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT path FROM media WHERE id = $media_id".scalar_opt<str>()?
+pub fn find(media_id: i64) -> Option<Stored> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, identity, path FROM media WHERE id = $media_id AND path IS NOT NULL".query_opt<Stored>()?
 }
 
 pub fn list(user_id: i64) -> Vec<protocol.Video> needs { sql.Db } fails { sql.Error } {

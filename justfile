@@ -7,7 +7,11 @@ check:
     blood test
     just build
 
-build: desktop web
+build: server desktop web
+
+server:
+    mkdir -p out
+    blood build redtide.main -o out/redtide-server
 
 desktop:
     mkdir -p out

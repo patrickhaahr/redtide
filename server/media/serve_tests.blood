@@ -1,13 +1,13 @@
 namespace media
 
-priv layer Fixture: Routes {
-    fn handle(req: http.Request) -> Reply {
+priv layer Fixture: Routes needs { std.sys.Fs } {
+    fn handle(req: http.Request) -> http.StaticReply {
         let path = std.bytes.to_str(req.path()) ?? ""
         match path {
-            "/echo" => .Response(http.Response.ok(std.bytes.to_str(req.body_bytes()) ?? ""))
-            "/link" => .File { root: "/films", path: "link.mp4" }
-            "/escape" => .File { root: "/films", path: "../private.mp4" }
-            _ => .File { root: "/films", path: "series/Café %20 #1.mp4" }
+            "/echo" => .Reply(http.Response.ok(std.bytes.to_str(req.body_bytes()) ?? ""))
+            "/link" => open(req, "/films", "link.mp4")
+            "/escape" => open(req, "/films", "../private.mp4")
+            _ => open(req, "/films", "series/Café %20 #1.mp4")
         }
     }
 }

@@ -1,0 +1,83 @@
+namespace redtide
+
+priv fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Usage: redtide-server user-add DATABASE USERNAME")
+    std.sys.Stdio.eprintln("       redtide-server serve DATABASE LIBRARY [PORT]")
+    2
+}
+
+priv fn valid_name(name: str) -> bool {
+    if name.len == 0 || name.len > 64 { return false }
+    for i in 0..name.len {
+        let c = name.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == '_' || c == '-' || c == '.') { return false }
+    }
+    true
+}
+
+priv fn add_user(name: str) -> u8
+    needs { std.sys.Stdio, std.sys.Tty, credentials.Sodium, sql.Db }
+    fails { sql.Error, credentials.Error, std.sys.IoError } {
+    let password = credentials.read_password()?
+    defer std.text.zeroize(mut password)
+    if !storage.create_user(name, credentials.hash(password)?)? {
+        std.sys.Stdio.eprintln("That username is already in use.")
+        return 1
+    }
+    std.sys.Stdio.eprintln("Created $name")
+    0
+}
+
+priv fn run(args: [str], scanning: view std.sync.Atomic<bool>) -> u8
+    needs { std.sys.Host, credentials.Sodium, std.tasks.Tasks }
+    fails { sql.Error, credentials.Error, std.sys.IoError } {
+    if args.len < 3 || args.len > 4 { return usage() }
+    let create = args[0] == "user-add" && args.len == 3
+    if !create && args[0] != "serve" { return usage() }
+    if create && !valid_name(args[2]) {
+        std.sys.Stdio.eprintln("Choose 1 to 64 letters, digits, periods, underscores or hyphens.")
+        return 2
+    }
+    let port = if args.len == 4 { std.num.parse_u64(args[3]) ?? 0 } else { 8787u64 }
+    if port == 0 || port > 65535 { return usage() }
+    credentials.init()?
+    let db = args[1]
+    provide { sql.sqlite.Open(db, readers: 2, busy_ms: 5000) } {
+        storage.migrate(db)?
+        if create { return add_user(args[2])? }
+        let root = args[2]
+        catalog.scan(root)?
+        let dummy = credentials.hash(credentials.token())?
+        provide { Server(root, dummy, scanning) } {
+            std.sys.Stdio.eprintln("Redtide on http://127.0.0.1:$port")
+            media.serve(port.to_u16())?
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, credentials.Sodium, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let scanning = std.sync.Atomic.new(false)
+        defer { let _ = std.sync.Atomic.into_inner(move scanning) }
+        run(args.view_of(), scanning) catch {
+            std.sys.IoError { kind, path, .. } => {
+                std.sys.Stdio.eprintln("I/O error ($kind) $path")
+                1
+            }
+            credentials.Error.InvalidPassword => {
+                std.sys.Stdio.eprintln("Enter a password between 1 and 1024 bytes.")
+                1
+            }
+            credentials.Error.Unavailable | credentials.Error.InvalidToken => {
+                std.sys.Stdio.eprintln("Credential service unavailable.")
+                1
+            }
+            err => {
+                std.sys.Stdio.eprintln("Database error: $err")
+                1
+            }
+        }
+    }
+}
