@@ -1,10 +1,12 @@
 namespace storage
 
+priv const WRITER: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 priv fn film() -> File {
     File { path: "Orbit.mp4", title: "Orbit", identity: "first" }
 }
 
-priv fn populate() -> i64 needs { sql.Db } fails { sql.Error } {
+priv fn populate() -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     assert create_user("rhea", "hash")?
     assert !create_user("RHEA", "other")?
     assert create_user("jules", "another")?
@@ -51,6 +53,46 @@ test "authenticated progress survives a move without following a reused filename
         assert set_position(a.id, id, 0)?
         assert list(a.id)?[0].position_ms == 0
         assert (try set_position(444, id, 100)) is .Err(.ForeignKeyViolation)
+    }
+}
+
+test "a delayed periodic save cannot replace a newer exit, seek or completion" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let id = populate()?
+        let user = credentials("rhea")? ?? fail sql.Error.NotFound
+        let second_device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        create_session(user.id, WRITER, now, now + 60)?
+        create_session(user.id, second_device, now, now + 60)?
+        assert set_position(user.id, id, 8000, writer: WRITER, sequence: 4)?
+        assert set_position(user.id, id, 90000, writer: WRITER, sequence: 3)?
+        assert list(user.id)?[0].position_ms == 8000
+        assert set_position(user.id, id, 12000, writer: second_device, sequence: 1)?
+        assert set_position(user.id, id, 1000, writer: WRITER, sequence: 4)?
+        assert list(user.id)?[0].position_ms == 12000
+        assert set_position(user.id, id, 0, writer: WRITER, sequence: 5)?
+        assert set_position(user.id, id, 90500, writer: WRITER, sequence: 4)?
+        assert list(user.id)?[0].position_ms == 0
+        assert set_position(user.id, id, 1000)?
+        assert set_position(user.id, id, 2000, writer: WRITER)?
+        assert set_position(user.id, id, 3000, writer: WRITER, sequence: 5)?
+        assert list(user.id)?[0].position_ms == 2000
+        let other = File { path: "Two.mp4", title: "Two", identity: "second" }
+        sync([film(), other])?
+        let second = list(user.id)?[1].id
+        assert set_position(user.id, second, 100, writer: WRITER, sequence: 1)?
+        assert list(user.id)?[1].position_ms == 100
+        assert !set_position(user.id, 999, 3000, writer: WRITER, sequence: 6)?
+        let other_user = credentials("jules")? ?? fail sql.Error.NotFound
+        assert !set_position(other_user.id, id, 3000, writer: WRITER, sequence: 6)?
+        assert !set_position(user.id, id, 3000, sequence: 6)?
+        revoke(WRITER)?
+        assert sql"SELECT count(*) FROM progress_order WHERE digest = $WRITER".scalar<i64>()? == 0
+        assert !set_position(user.id, id, 3000, writer: WRITER, sequence: 6)?
+        create_session(user.id, WRITER, now - 60, now)?
+        assert !set_position(user.id, id, 3000, writer: WRITER, sequence: 6)?
+        assert list(user.id)?[0].position_ms == 2000
     }
 }
 
@@ -101,21 +143,23 @@ test "file upgrade backs up the latest WAL commits and rolls back a failed migra
         defer std.r#test.TempDir.close_quiet(move dir)
         let db = std.path.join(std.r#test.TempDir.path(dir), "test.db")
         let backup = "${db}.v1.bak"
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
         let id = provide { sql.sqlite.Open(db, readers: 2) } {
-            migrate(db)?
+            let migrations = schema()
+            let v1 = migrations.view_of()[0..1]
+            apply(db, v1)?
             let media_id = populate()?
-            migrate(db)?
+            apply(db, v1)?
             assert !std.sys.Fs.exists(backup)?
-            let v2 = [sql.Migration { version: 2, name: "test", up: "CREATE TABLE test(id INTEGER PRIMARY KEY)" }]
             std.sys.Fs.create_dir(backup)?
-            let blocked: Option<()> = try apply(db, v2)
+            let blocked: Option<()> = try migrate(db)
             assert blocked is .None
             assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 1
             check_library(media_id)?
             std.sys.Fs.remove_tree(backup)?
             let owner = credentials("rhea")? ?? fail sql.Error.NotFound
-            create_session(owner.id, "wal", 200, 300)?
-            apply(db, v2)?
+            create_session(owner.id, WRITER, now, now + 60)?
+            migrate(db)?
             check_library(media_id)?
             assert std.sys.Fs.exists(backup)?
             let v3 = sql.Migration { version: 3, name: "invalid", up: "DELETE FROM progress; INSERT INTO missing VALUES(1)" }
@@ -123,14 +167,21 @@ test "file upgrade backs up the latest WAL commits and rolls back a failed migra
             assert failed is .None
             assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 2
             check_library(media_id)?
-            let downgrade: Option<()> = try migrate(db)
+            let downgrade: Option<()> = try apply(db, v1)
             assert downgrade is .None
+            assert set_position(owner.id, media_id, 8000, writer: WRITER, sequence: 4)?
             media_id
+        }
+        provide { sql.sqlite.Open(db, readers: 2) } {
+            migrate(db)?
+            let owner = session(WRITER, now)? ?? fail sql.Error.NotFound
+            assert set_position(owner.id, id, 90500, writer: WRITER, sequence: 3)?
+            assert list(owner.id)?[0].position_ms == 8000
         }
         provide { sql.sqlite.Open(backup, readers: 2) } {
             assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 1
             check_library(id)?
-            assert session("wal", 250)? is .Some(_)
+            assert session(WRITER, now)? is .Some(_)
         }
     }
 }

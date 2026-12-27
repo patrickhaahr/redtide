@@ -30,6 +30,18 @@ priv fn schema() -> Vec<sql.Migration> {
                 );
             """
         }
+        sql.Migration {
+            version: 2
+            name: "progress_order"
+            up: """
+                CREATE TABLE progress_order (
+                    digest TEXT NOT NULL REFERENCES sessions(digest) ON DELETE CASCADE,
+                    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                    sequence INTEGER NOT NULL CHECK (sequence > 0),
+                    PRIMARY KEY (digest, media_id)
+                ) WITHOUT ROWID;
+            """
+        }
     ]
 }
 
