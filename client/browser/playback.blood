@@ -16,8 +16,8 @@ pub enum Report {
     Failed
 }
 
-pub fn Video.open(mut js: Scope, epoch: u32, path: str, start_ms: u64, listener: Value) -> Video needs { Host } {
-    let screen = js.element("surface")
+pub fn Video.open(mut js: Scope, container: Value, epoch: u32, path: str, start_ms: u64, listener: Value)
+    -> Video needs { Host } {
     let element = js.create("video")
     js.set(element, c"playsInline", TRUE)
     js.set(element, c"hidden", TRUE)
@@ -28,7 +28,7 @@ pub fn Video.open(mut js: Scope, epoch: u32, path: str, start_ms: u64, listener:
     js.set(element, c"onseeked", listener)
     js.set(element, c"onended", listener)
     js.set(element, c"onerror", listener)
-    let _ = js.call(screen, c"prepend", [element])
+    let _ = js.call(container, c"prepend", [element])
     js.set_text(element, c"src", path)
     Video { element: element.hold(), epoch, start_ms }
 }

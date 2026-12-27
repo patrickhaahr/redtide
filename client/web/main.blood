@@ -115,7 +115,8 @@ priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool)
             }
             .Load { epoch, path, start_ms } => {
                 close_video(mut s, mut js)
-                let video = browser.Video.open(mut js, epoch, path, start_ms, s.listener)
+                let container = js.element("surface")
+                let video = browser.Video.open(mut js, container, epoch, path, start_ms, s.listener)
                 let rejected = callback(mut js, handle, PLAY_FAILED + epoch)
                 video.play(mut js, rejected)
                 s.video = .Some(move video)
