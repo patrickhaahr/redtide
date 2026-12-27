@@ -1,7 +1,7 @@
 Package {
     name: "redtide"
     entry: "redtide.main"
-    ffi: Ffi { symbols: [] }
+    ffi: Ffi { symbols: ["umask"] }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     deps: [
         Dep { name: "media", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

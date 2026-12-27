@@ -1,5 +1,9 @@
 namespace redtide
 
+priv extern service Permissions {
+    fn mask(bits: u32) -> u32 = "umask"
+}
+
 priv fn usage() -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Usage: redtide-server user-add DATABASE USERNAME")
     std.sys.Stdio.eprintln("       redtide-server serve DATABASE LIBRARY [PORT]")
@@ -70,7 +74,8 @@ priv fn run(args: [str], scanning: view std.sync.Atomic<bool>) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, credentials.Sodium, std.tasks.PoolTasks } {
+    provide { Permissions, std.sys.Host, credentials.Sodium, std.tasks.PoolTasks } {
+        let _ = Permissions.mask(0o077u32)
         let args = std.os.args()
         let scanning = std.sync.Atomic.new(false)
         defer { let _ = std.sync.Atomic.into_inner(move scanning) }
