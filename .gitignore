@@ -3,3 +3,11 @@
 .direnv/
 .blood/
 out/
+*.sqlite
+*.sqlite-*
+*.sqlite.lock
+*.sqlite.v*.bak*
+*.db
+*.db-*
+*.db.lock
+*.db.v*.bak*
