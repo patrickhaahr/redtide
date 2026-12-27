@@ -116,11 +116,57 @@ priv fn edit(mut s: State, mut js: browser.Scope, el: browser.Value) needs { bro
     let _ = s.surface.edit_with(mut s.model, id, now_ns(), h.focus_rev, ui.web.EDIT_PASTE, 0, size, value, app.draw, app.on)
 }
 
+@derive(Copy)
+enum Swipe {
+    Idle
+    Pressed(f64)
+    Moving(f64)
+}
+
+priv fn scroll(mut s: State, x: f64, y: f64, delta: f64) needs { browser.Host } {
+    let _ = step(mut s, ui.engine.EV_MOVE, 0, (16.0 * x).to_i32(), (16.0 * y).to_i32())
+    let _ = step(mut s, ui.engine.EV_SCROLL, 0, 0, (-16.0 * delta).to_i32())
+}
+
+priv fn swipe(mut s: State, mut js: browser.Scope, event: browser.Value, kind: str) needs { browser.Host } {
+    if js.read_text(event, c"pointerType") != "touch" || js.get(event, c"isPrimary") != browser.TRUE { return }
+    let y = js.read(event, c"clientY")
+    match kind {
+        "pointerdown" => {
+            let target = js.get(event, c"target")
+            if js.read_text(target, c"tagName") != "INPUT" { s.swipe = .Pressed(y) }
+        }
+        "pointermove" => {
+            let delta = match s.swipe {
+                .Idle => return
+                .Pressed(start) => {
+                    if start - y < 6.0 && y - start < 6.0 { return }
+                    let controls = js.element("controls")
+                    let id = js.get(event, c"pointerId")
+                    let _ = js.call(controls, c"setPointerCapture", [id])
+                    start - y
+                }
+                .Moving(last) => last - y
+            }
+            s.swipe = .Moving(y)
+            scroll(mut s, s.width / 2.0, s.height / 2.0, delta)
+        }
+        _ => s.swipe = .Idle
+    }
+}
+
 priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { browser.Host } {
     if js.get(event, c"isComposing") == browser.TRUE || js.get(event, c"repeat") == browser.TRUE { return }
     let target = js.get(event, c"target")
     let field = js.read_text(target, c"tagName") == "INPUT"
-    let code: i32 = match js.read_text(event, c"key") {
+    let key = js.read_text(event, c"key")
+    if !field && (key == "PageDown" || key == "PageUp") {
+        let _ = js.call(event, c"preventDefault", [])
+        let amount = std.num.max(82.0, s.height - 270.0)
+        scroll(mut s, s.width / 2.0, s.height / 2.0, if key == "PageDown" { amount } else { -amount })
+        return
+    }
+    let code: i32 = match key {
         "Enter" if field => 13
         "Escape" => 27
         " " if !field && s.video.is_some() => 32
@@ -146,7 +192,9 @@ priv fn report(mut s: State, mut js: browser.Scope, event: browser.Value) needs 
 }
 
 fn input(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool needs { browser.Host } {
-    match js.read_text(event, c"type") {
+    let kind = js.read_text(event, c"type")
+    match kind {
+        "pointerdown" | "pointermove" | "pointerup" | "pointercancel" => swipe(mut s, mut js, event, kind)
         "resize" => resize(mut s, mut js)
         "pagehide" => return true
         "keydown" => key(mut s, mut js, event)
@@ -165,8 +213,7 @@ fn input(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool need
             let mode = js.read(event, c"deltaMode")
             let multiplier = if mode == 1.0 { 24.0 } else if mode == 2.0 { s.height } else { 1.0 }
             let delta = js.read(event, c"deltaY") * multiplier
-            let _ = step(mut s, ui.engine.EV_MOVE, 0, (16.0 * x).to_i32(), (16.0 * y).to_i32())
-            let _ = step(mut s, ui.engine.EV_SCROLL, 0, 0, (-16.0 * delta).to_i32())
+            scroll(mut s, x, y, delta)
         }
         _ => report(mut s, mut js, event)
     }

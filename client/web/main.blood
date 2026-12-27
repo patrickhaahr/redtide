@@ -27,6 +27,7 @@ struct State {
     width: f64 = 0.0
     height: f64 = 0.0
     scale: f64 = 1.0
+    swipe: Swipe = .Idle
     controls: Vec<ui.engine.A11yNode> = []
 }
 
@@ -90,6 +91,13 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     js.set(window, c"onpagehide", s.listener)
     let controls = js.element("controls")
     js.set(controls, c"onwheel", s.listener)
+    let navigator = js.global(c"navigator")
+    if js.read(navigator, c"maxTouchPoints") > 0.0 {
+        js.set(controls, c"onpointerdown", s.listener)
+        js.set(controls, c"onpointermove", s.listener)
+        js.set(controls, c"onpointerup", s.listener)
+        js.set(controls, c"onpointercancel", s.listener)
+    }
     resize(mut s, mut js)
 }
 
