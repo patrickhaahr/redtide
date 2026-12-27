@@ -1,0 +1,129 @@
+namespace app
+
+@derive(Copy)
+enum Session {
+    Demo
+    SignIn
+    SigningIn(u32)
+    Fetching(u32)
+    Library
+    Unavailable
+    Watching(u64)
+    SigningOut(u32)
+}
+
+@derive(Copy)
+enum Save {
+    Idle
+    Saving { id: u32, index: u64 }
+    Failed(u64)
+}
+
+priv fn request(mut m: Model, method: str, path: str, move body: str) -> u32 {
+    m.next_id += 1
+    m.outbox.push(.Request { id: m.next_id, method: method.clone(), path: path.clone(), body: move body })
+    m.next_id
+}
+
+pub fn start() -> Model { Model { session: .SignIn } }
+
+priv fn save(mut m: Model, index: u64) {
+    let item = m.library.items[index]
+    let body = std.json.encode(protocol.Progress { position_ms: item.position_ms })
+    let id = request(mut m, "PUT", "/api/progress/${item.id}", move body)
+    m.save = .Saving { id, index }
+}
+
+priv fn persist(mut m: Model, always: bool) {
+    let .Watching(index) = m.session else { return }
+    if !always && m.library.items[index].position_ms == m.position_ms { return }
+    m.library.items[index].position_ms = m.position_ms
+    save(mut m, index)
+}
+
+pub fn exit(mut m: Model) {
+    if active(m.status) { persist(mut m, true) }
+}
+
+priv fn login(mut m: Model) {
+    if !(m.session is .SignIn) { return }
+    if m.username.trim().is_empty() || m.password.value.is_empty() {
+        m.notice = "Enter your username and password."
+        return
+    }
+    let body = std.json.encode(protocol.Login { username: m.username.trim().clone(), password: m.password.value.clone() })
+    m.password.set("")
+    m.notice = ""
+    m.session = .SigningIn(request(mut m, "POST", "/api/login", move body))
+}
+
+priv fn refresh(mut m: Model) {
+    m.session = .Fetching(request(mut m, "GET", "/api/library", ""))
+}
+
+priv fn clear_session(mut m: Model, notice: str) {
+    close(mut m, .Idle)
+    m.session = .SignIn
+    m.save = .Idle
+    m.username = ""
+    m.password.set("")
+    m.library = protocol.Library { username: "", items: [] }
+    m.position_ms = 0
+    m.duration_ms = 0
+    m.title = ""
+    m.path = ""
+    m.notice = notice.clone()
+}
+
+pub fn response(mut m: Model, id: u32, status: u16, body: str) {
+    let offline = "Cannot reach the server. Try again."
+    let expired = "Session expired. Sign in again."
+    if m.save is .Saving { id: pending, index } && id == pending {
+        if status == 401 {
+            clear_session(mut m, expired)
+        } else {
+            m.save = if status == 204 { .Idle } else { .Failed(index) }
+        }
+        return
+    }
+    match m.session {
+        .SigningIn(pending) if id == pending => {
+            if status == 204 {
+                refresh(mut m)
+            } else {
+                m.session = .SignIn
+                m.notice = match status {
+                    401 => "Incorrect username or password."
+                    0 => offline
+                    _ => "Could not sign in. Try again."
+                }
+            }
+        }
+        .Fetching(pending) if id == pending => {
+            if status == 401 {
+                clear_session(mut m, expired)
+                return
+            }
+            m.session = .Unavailable
+            if status != 200 { return }
+            m.library = std.json.decode<protocol.Library>(body) catch { std.json.Bad { .. } => return }
+            m.session = .Library
+            m.save = .Idle
+            m.page = 0
+        }
+        .SigningOut(pending) if id == pending => {
+            clear_session(mut m, if status == 204 || status == 401 { "" } else { "Sign-out not confirmed by server." })
+        }
+        _ => {}
+    }
+}
+
+priv fn select_video(mut m: Model, index: u64) {
+    if !(m.session is .Library) || index >= m.library.items.len() { return }
+    let item = m.library.items[index]
+    let path = "/api/media/${item.id}"
+    let title = item.title.clone()
+    let resume = item.position_ms
+    m.session = .Watching(index)
+    play(mut m, path, title, resume)
+}

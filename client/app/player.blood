@@ -4,14 +4,23 @@ namespace app
 pub enum Status { Idle, Loading, Playing, Paused, Ended, Failed }
 
 pub enum Action {
+    Request { id: u32, method: str, path: str, body: str }
     Load { epoch: u32, path: str, start_ms: u64 }
     Pause { paused: bool }
     Seek { position_ms: u64 }
     Close
 }
 
-@derive(Copy, Eq)
 pub enum Msg {
+    Username(str)
+    Password(ui.FieldChange)
+    Login
+    Logout
+    Refresh
+    Page(u64)
+    Select(u64)
+    SaveAgain
+    Tick(u32)
     Toggle
     Rewind
     Forward
@@ -22,6 +31,14 @@ pub enum Msg {
 }
 
 pub struct Model {
+    session: Session = .Demo
+    save: Save = .Idle
+    library: protocol.Library = protocol.Library { username: "", items: [] }
+    next_id: u32 = 0
+    page: u64 = 0
+    username: str = ""
+    password: ui.TextField = ui.TextField {}
+    notice: str = ""
     pub outbox: Vec<Action> = []
     pub epoch: u32 = 0
     pub status: Status = .Idle
@@ -70,12 +87,28 @@ priv fn seek(mut m: Model, position_ms: u64) {
 
 priv fn transition(mut m: Model, msg: Msg) {
     match msg {
+        .Username(value) => if m.session is .SignIn { m.username = value.clone() }
+        .Password(change) => if m.session is .SignIn { password_edit(mut m.password, change) }
+        .Login => login(mut m)
+        .Logout => if m.session is .Library | .Unavailable {
+            m.save = .Idle
+            m.session = .SigningOut(request(mut m, "POST", "/api/logout", ""))
+        }
+        .Refresh => if m.session is .Library | .Unavailable { refresh(mut m) }
+        .Page(page) => if m.session is .Library && page <= m.library.items.len().saturating_sub(1) / PAGE_SIZE { m.page = page }
+        .Select(index) => select_video(mut m, index)
+        .SaveAgain => if m.save is .Failed(index) { save(mut m, index) }
+        .Tick(epoch) => if epoch == m.epoch && active(m.status) { persist(mut m, false) }
         .Toggle => match m.status {
             .Idle | .Failed | .Ended => load(mut m)
             .Playing | .Paused => m.outbox.push(.Pause { paused: m.status is .Playing })
             .Loading => {}
         }
-        .Back => close(mut m, .Idle)
+        .Back => {
+            if active(m.status) { persist(mut m, false) }
+            close(mut m, .Idle)
+            if m.session is .Watching(_) { m.session = .Library }
+        }
         .Timeout(epoch) => {
             if m.status is .Loading && epoch == m.epoch { close(mut m, .Failed) }
         }
@@ -86,15 +119,21 @@ priv fn transition(mut m: Model, msg: Msg) {
             if epoch != m.epoch || !(active(m.status) || m.status is .Loading) { return }
             match status {
                 .Playing | .Paused => {
+                    let paused = status is .Paused && !(m.status is .Paused)
                     m.status = status
                     if duration_ms > 0 { m.duration_ms = duration_ms }
                     m.position_ms = std.num.min(position_ms, m.duration_ms)
+                    if paused { persist(mut m, false) }
                 }
                 .Ended => {
                     m.position_ms = 0
+                    persist(mut m, true)
                     close(mut m, .Ended)
                 }
-                .Failed => close(mut m, .Failed)
+                .Failed => {
+                    if active(m.status) { persist(mut m, false) }
+                    close(mut m, .Failed)
+                }
                 .Idle | .Loading => {}
             }
         }
@@ -109,5 +148,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     let epoch = m.epoch
     transition(mut m, msg)
     if m.epoch != epoch { cmds.after(std.time.millis(15000), .Timeout(m.epoch)) }
+    if m.session is .Watching(_) && (m.epoch != epoch || (msg is .Tick(t) && t == m.epoch && (active(m.status) || m.status is .Loading))) {
+        cmds.after(std.time.millis(5000), .Tick(m.epoch))
+    }
     move cmds
 }

@@ -1,0 +1,68 @@
+namespace desktop
+
+priv const TOKEN: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+test "only a valid Redtide session cookie can be used for playback" {
+    assert session_token("redtide=$TOKEN; HttpOnly; SameSite=Strict; Path=/") == TOKEN
+    assert session_token("redtide=$TOKEN") == TOKEN
+    assert session_token("other=redtide=$TOKEN") == ""
+    assert session_token("redtide=bad; HttpOnly") == ""
+    assert session_token("redtide=${TOKEN}0") == ""
+    assert session_token("redtide=X${TOKEN[1..64]}") == ""
+    assert session_token("redtide=${TOKEN}\n") == ""
+}
+
+test "authenticated playback stays on the loopback origin" {
+    assert media_url(8787, "/api/media/42") == "http://127.0.0.1:8787/api/media/42"
+    for path in ["http://localhost", "/api/media/1?next", "/api/media/0", "/api/media/-1", "/api/media/../abc", "//other", "/api/media/1\n"] {
+        assert media_url(8787, path) == ""
+    }
+}
+
+test "login returns just the cookie token and only for the login request" {
+    provide { http.Client.Stub(.empty()) } {
+        let headers = http.ClientHeaders.new()
+        headers.set("Set-Cookie", "redtide=$TOKEN; Path=/; HttpOnly; SameSite=Strict")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Post, .Exact { path: "/api/login" }, 204, move headers, []))
+        http.ClientStubCtrl.on_get("/api/library", 200, "movies")
+        http.ClientStubCtrl.on_put("/api/progress/12", 204, "")
+        let login = request(9876, "", 3, "POST", "/api/login", "{}")?
+        let reply = execute(move login)
+        assert reply.status == 204 && reply.token == TOKEN && reply.id == 3
+        let movies = execute(request(9876, reply.token, 4, "GET", "/api/library", "")?)
+        assert movies.status == 200 && movies.body == "movies" && movies.token.is_empty()
+        let save = execute(request(9876, reply.token, 5, "PUT", "/api/progress/12", "{}")?)
+        assert save.status == 204
+        let seen = http.ClientStubCtrl.requests()
+        assert seen.len() == 3
+        assert seen[0].url == "http://127.0.0.1:9876/api/login"
+        assert seen[0].headers.get("Cookie") is .None
+        assert seen[1].headers.get("Cookie") == .Some("redtide=$TOKEN")
+        assert seen[2].headers.get("Content-Type") == .Some("application/json")
+    }
+}
+
+test "a missing cookie and a lost connection report offline" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/api/login", 204, "")
+        assert execute(request(8787, "", 1, "POST", "/api/login", "{}")?).status == 0
+        assert execute(request(8787, "", 2, "GET", "/api/library", "")?).status == 0
+    }
+}
+
+test "the network worker drains queued saves in order when the window closes" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_put("/api/progress/12", 204, "")
+        let jobs = std.sync.Channel.new<Request>(2)
+        defer std.sync.Channel.release(move jobs)
+        let replies = std.sync.Channel.new<Reply>(2)
+        defer std.sync.Channel.release(move replies)
+        assert jobs.try_send(request(8787, TOKEN, 1, "PUT", "/api/progress/12", "first")?) is .Ok(_)
+        assert jobs.try_send(request(8787, TOKEN, 2, "PUT", "/api/progress/12", "last")?) is .Ok(_)
+        jobs.close()
+        worker(jobs, replies)
+        assert replies.try_recv() is .Ok(Reply { id: 1, status: 204, .. })
+        assert replies.try_recv() is .Ok(Reply { id: 2, status: 204, .. })
+        assert replies.try_recv() is .Err(.Empty)
+    }
+}

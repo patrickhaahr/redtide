@@ -19,7 +19,7 @@ priv fn close(move current: Option<Playback>, mut window: ui.Window, mut model: 
     model.image = ui.ImageId.none()
 }
 
-priv fn command(move current: Option<Playback>, action: app.Action, mut window: ui.Window, mut model: app.Model)
+priv fn command(move current: Option<Playback>, action: app.Action, mut window: ui.Window, mut model: app.Model, port: u16, token: str)
     -> Option<Playback> needs { ui.WindowHost, decoder.Mpv, std.sys.Stdio } {
     match action {
         .Close => {
@@ -28,7 +28,12 @@ priv fn command(move current: Option<Playback>, action: app.Action, mut window: 
         }
         .Load { epoch, path, start_ms } => {
             close(move current, mut window, mut model)
-            let player = decoder.Player.open(path, "", start_ms) catch {
+            let source = media_url(port, path)
+            if source.is_empty() || token.is_empty() {
+                app.feedback(mut model, epoch, .Failed, 0, 0)
+                return .None
+            }
+            let player = decoder.Player.open(source, token, start_ms) catch {
                 err => {
                     std.sys.Stdio.eprintln("Could not open video ($err)")
                     app.feedback(mut model, epoch, .Failed, 0, 0)
@@ -88,7 +93,8 @@ priv fn update(mut active: Playback, mut window: ui.Window, mut model: app.Model
     changed
 }
 
-priv fn run(path: str) -> u8 needs { ui.WindowHost, decoder.Mpv, std.sys.Stdio } {
+priv fn run(port: u16, jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
+    -> u8 needs { ui.WindowHost, decoder.Mpv, std.sys.Stdio } {
     let window = ui.Window.open(1100.0, 760.0, "Redtide", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !window.is_open() {
         std.sys.Stdio.eprintln("Redtide could not open a window. Check Wayland and Vulkan.")
@@ -96,16 +102,41 @@ priv fn run(path: str) -> u8 needs { ui.WindowHost, decoder.Mpv, std.sys.Stdio }
     }
     defer window.close()
     let scene = ui.Scene.new<app.Msg>(1100.0, 760.0)
-    let model = app.demo(path)
+    let model = app.start()
+    let token: str = ""
+    defer std.text.zeroize(mut token)
     let current: Option<Playback> = .None
     let pixels = std.bytes.Bytes.zeroed(WIDTH * HEIGHT * 4)
     let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let running = true
     loop {
-        let actions = std.mem.take(mut model.outbox)
-        for action in actions {
-            current = command(move current, action, mut window, mut model)
+        while replies.try_recv() is .Ok(reply) {
+            if reply.status == 401 { std.text.zeroize(mut token) }
+            if !reply.token.is_empty() { token = move reply.token }
+            app.response(mut model, reply.id, reply.status, reply.body)
             scene.invalidate()
         }
+        let actions = std.mem.take(mut model.outbox)
+        for action in move actions {
+            match move action {
+                .Request { id, method, path, body } => {
+                    let submitted = try {
+                        let req = request(port, token, id, method, path, move body)?
+                        if running { jobs.try_send(move req) is .Ok(_) } else { jobs.send(move req) is .Ok(_) }
+                    } catch {
+                        _ => {
+                            std.sys.Stdio.eprintln("Redtide rejected an invalid API request.")
+                            false
+                        }
+                    }
+                    if path == "/api/logout" { std.text.zeroize(mut token) }
+                    if !submitted { app.response(mut model, id, 0, "") }
+                }
+                event => current = command(move current, event, mut window, mut model, port, token)
+            }
+            scene.invalidate()
+        }
+        if !running { break }
         if move current is .Some(active) {
             let changed = update(mut active, mut window, mut model, mut pixels) catch {
                 err => {
@@ -121,25 +152,42 @@ priv fn run(path: str) -> u8 needs { ui.WindowHost, decoder.Mpv, std.sys.Stdio }
         }
         let kind = scene.step_host_with(model, mut window, app.draw)
         if !(kind is .Idle) || window.has_pending_submit() {
-            let _ = window.present(mut scene, kind, scene.wants_frame_now())
+            let _ = window.present(mut scene, kind, scene.wants_frame())
         }
-        let wait: u64 = if current.is_some() || scene.wants_frame_now() { 12 } else { 200 }
+        let wait: u64 = if current.is_some() || scene.wants_frame_now() { 12 } else { 50 }
         let buffer = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
-        if !window.poll_inputs_with(wait, mut buffer, mut scene, mut model, ui.OutlineText {}, app.draw, app.on) {
-            break
-        }
+        running = window.poll_inputs_with(wait, mut buffer, mut scene, mut model, ui.OutlineText {}, app.draw, app.on)
+        if !running { app.exit(mut model) }
     }
     close(move current, mut window, mut model)
     0
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost, decoder.Mpv } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost, decoder.Mpv, std.tasks.PoolTasks } {
         let args = std.os.args()
-        if args.len() != 1 {
-            std.sys.Stdio.eprintln("Usage: redtide FILE_OR_URL")
+        let port: u16 = if args.is_empty() { 8787 } else { std.num.parse_u16(args[0]) ?? 0 }
+        if args.len() > 1 || port == 0 {
+            std.sys.Stdio.eprintln("Usage: redtide [PORT]")
             return 2
         }
-        run(args[0])
+        let jobs = std.sync.Channel.new<Request>(4)
+        defer std.sync.Channel.release(move jobs)
+        let replies = std.sync.Channel.new<Reply>(0)
+        defer std.sync.Channel.release(move replies)
+        scope {
+            let network = fork {
+                provide {
+                    std.sys.Host, http.DnsLookup,
+                    http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
+                } {
+                    worker(jobs, replies)
+                }
+            }
+            let code = run(port, jobs, replies)
+            jobs.close()
+            std.tasks.Task.join_ok<()>(move network)
+            code
+        }
     }
 }

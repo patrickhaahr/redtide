@@ -1,0 +1,67 @@
+namespace app
+
+priv const DOT: str = "•"
+
+priv fn mask(field: ui.TextField) -> ui.TextField {
+    let anchor = field.value[0..field.selection.anchor].grapheme_count() * DOT.len()
+    let caret = field.value[0..field.selection.caret].grapheme_count() * DOT.len()
+    ui.TextField {
+        rev: field.rev
+        value: std.text.repeat(DOT, field.value.grapheme_count())
+        selection: ui.FieldSelection { anchor, caret }
+    }
+}
+
+priv fn password_offset(text: str, masked: u64) -> u64 {
+    let at: u64 = 0
+    for _i in 0..(masked / DOT.len()) {
+        if at >= text.len() { break }
+        at = text.next_grapheme(at)
+    }
+    at
+}
+
+priv fn password_edit(mut field: ui.TextField, change: ui.FieldChange) {
+    let anchor = password_offset(field.value, change.selection.anchor)
+    let caret = password_offset(field.value, change.selection.caret)
+    let _ = field.apply_change(ui.FieldChange {
+        operation: change.operation
+        selection: ui.FieldSelection { anchor, caret }
+        text: change.text.clone()
+        time_ns: change.time_ns
+        basis: change.basis
+    })
+}
+
+priv fn sign_in(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
+    let form_width = std.num.min(352.0, width - pad * 2.0)
+    let field = ui.FieldSpec {
+        h: .Fixed(46.0)
+        style: v.style(ui.Style {
+            bg: .Some(ui.Color.srgb(26, 31, 42, 1.0))
+            color: .Some(paper())
+            font: ui.Font.sized(16.0, ui.FACE_REGULAR)
+            radius: 10.0
+            border: .Some(ui.Color.srgb(69, 76, 91, 1.0))
+            border_w: 1.0
+            pad: ui.Insets.xy(14.0, 12.0)
+        })
+    }
+    v.key(.Enter, ui.Mods {}, .Login)
+    v.col("login", ui.Box { w: .Fixed(form_width), gap: 24.0 }) { mut v =>
+        brand(mut v)
+        title(mut v, "Sign in to your library")
+        v.col("fields", ui.Box { gap: 14.0 }) { mut v =>
+            v.field("user", "Username", m.username, field) { move value => .Username(move value) }
+            v.on_key(.Enter, ui.Mods {}, .Login)
+            let dots = mask(m.password)
+            v.text_field("password", "Password", dots, field) { move change => .Password(move change) }
+            v.on_key(.Enter, ui.Mods {}, .Login)
+            if !m.notice.is_empty() {
+                v.text_box("error", m.notice, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, coral()))
+                v.describe_live_polite()
+            }
+        }
+        button(mut v, "submit", "Sign in", form_width, .Login, true)
+    }
+}

@@ -18,7 +18,7 @@ priv fn button(mut v: ui.View<Msg>, key: str, text: str, width: f32, msg: Msg, p
         radius: 12.0
     })
     v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(44.0), style, align: .Center, justify: .Center }) { mut v =>
-        v.on_click(msg)
+        v.on_click(msg.clone())
         v.describe_click_label(text)
         v.text("label", text, label(mut v, 14.0, ui.FACE_SEMIBOLD, if primary { background() } else { paper() }))
     }
@@ -90,9 +90,27 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     let width = v.width()
     let height = v.height()
     let pad = if width < 540.0 { 12.0 } else { 24.0 }
+    let base = v.style(ui.Style { bg: .Some(background()), clip_children: true })
+    if !(m.session is .Watching(_) | .Demo) {
+        v.col("home", ui.Box { h: .Fill, align: .Center, justify: .Center, style: base }) { mut v =>
+            match m.session {
+                .SignIn => sign_in(m, mut v, width, pad)
+                .Library | .Unavailable => catalog(m, mut v, width, pad)
+                _ => {
+                    let message = match m.session {
+                        .SigningIn(_) => "Signing in…"
+                        .SigningOut(_) => "Signing out…"
+                        _ => "Loading library…"
+                    }
+                    v.text("waiting", message, label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
+                    v.describe_live_polite()
+                }
+            }
+        }
+        return
+    }
     v.key(.Space, ui.Mods {}, .Toggle)
     v.key(.Escape, ui.Mods {}, .Back)
-    let base = v.style(ui.Style { bg: .Some(background()), clip_children: true })
     v.col("player", ui.Box { h: .Fill, style: base }) { mut v =>
         v.row("header", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), gap: 16.0 }) { mut v =>
             if !(m.status is .Idle) { button(mut v, "back", "Back", 68.0, .Back, false) }
@@ -101,7 +119,9 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 v.text_box("name", m.title, .Fill, .Hug, title)
                 v.describe_heading()
             }
-            if width >= 480.0 || m.status is .Idle {
+            if m.save is .Failed(_) {
+                button(mut v, "retry", "Retry save", 114.0, .SaveAgain, false)
+            } else if width >= 480.0 || m.status is .Idle {
                 v.text_box("brand", "Redtide", .Fixed(85.0), .Hug, label(mut v, 19.0, ui.FACE_BOLD, coral()))
             }
         }

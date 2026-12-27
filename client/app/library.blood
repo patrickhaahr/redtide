@@ -1,0 +1,98 @@
+namespace app
+
+priv const PAGE_SIZE: u64 = 20
+
+priv fn brand(mut v: ui.View<Msg>) {
+    v.row("brand", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+        v.canvas_static("tide", ui.Size { w: 38.0, h: 36.0 }) { mut c =>
+            let stroke = ui.canvas.StrokeStyle { width: 3.8, ink: coral(), caps: ui.CAP_ROUND }
+            for i in 0..3u64 {
+                let y = 8.0 + 8.5 * i.to_f32()
+                c.quad_bezier(ui.canvas.Pt.new(3.0, y + 3.0), ui.canvas.Pt.new(11.0, y - 5.0), ui.canvas.Pt.new(19.0, y), stroke)
+                c.quad_bezier(ui.canvas.Pt.new(19.0, y), ui.canvas.Pt.new(27.0, y + 5.0), ui.canvas.Pt.new(35.0, y - 3.0), stroke)
+            }
+        }
+        v.text_box("name", "Redtide", .Fixed(116.0), .Hug, label(mut v, 23.0, ui.FACE_BOLD, paper()))
+    }
+}
+
+priv fn title(mut v: ui.View<Msg>, text: str) {
+    v.text_box("title", text, .Fill, .Hug, label(mut v, 24.0, ui.FACE_BOLD, paper()))
+    v.describe_heading()
+}
+
+priv fn video_row(mut v: ui.View<Msg>, item: protocol.Video, index: u64) {
+    let resume = item.position_ms > 0
+    let row = v.style(ui.Style {
+        radius: 12.0
+        bg: .Some(ui.Color.srgb(24, 28, 38, 1.0))
+        hover_bg: .Some(ui.Color.srgb(33, 39, 51, 1.0))
+        pressed_bg: .Some(ui.Color.srgb(47, 53, 65, 1.0))
+    })
+    let action = if resume { "Resume" } else { "Play" }
+    v.row_ix(index, ui.Box { align: .Center, h: .Fixed(74.0), pad: ui.Insets.xy(16.0, 0.0), gap: 14.0, style: row }) { mut v =>
+        v.on_click(.Select(index))
+        v.describe_click_label("$action ${item.title}")
+        v.canvas_static("icon", ui.Size { w: 14.0, h: 16.0 }) { mut c =>
+            c.tri_solid(ui.canvas.Pt.new(1.0, 0.5), ui.canvas.Pt.new(14.0, 8.0), ui.canvas.Pt.new(1.0, 15.5), coral(), 0)
+        }
+        v.col("details", ui.Box { gap: 4.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.text_box("name", item.title, .Fill, .Fixed(21.0), label(mut v, 16.0, ui.FACE_SEMIBOLD, paper()))
+            if resume {
+                v.text_box("position", timestamp(item.position_ms), .Fill, .Fixed(17.0), label(mut v, 13.0, ui.FACE_MONO, muted()))
+            }
+        }
+        v.text_box("action", action, .Fixed(70.0), .Hug, v.style(ui.Style {
+            font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Right), color: .Some(coral())
+        }))
+    }
+}
+
+priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
+    let content = std.num.min(920.0, width - pad * 2.0)
+    v.col("library", ui.Box { w: .Fixed(content), h: .Fill, pad: ui.Insets.xy(0.0, 16.0), gap: 18.0 }) { mut v =>
+        v.row("header", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            brand(mut v)
+            v.space()
+            if content > 490.0 {
+                v.text_box("account", m.library.username, .Fill, .Fixed(20.0), v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Right), color: .Some(muted()) }))
+            }
+            button(mut v, "logout", "Sign out", 94.0, .Logout, false)
+        }
+        if m.session is .Unavailable {
+            v.col("offline", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 18.0 }) { mut v =>
+                v.text("notice", "Could not load your library", label(mut v, 17.0, ui.FACE_SEMIBOLD, paper()))
+                v.describe_live_polite()
+                button(mut v, "retry", "Retry", 132.0, .Refresh, true)
+            }
+            return
+        }
+        let count = m.library.items.len()
+        v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            title(mut v, "Library")
+            if m.save is .Failed(_) {
+                button(mut v, "retry", "Retry save", 114.0, .SaveAgain, true)
+            } else {
+                button(mut v, "refresh", "Refresh", 94.0, .Refresh, false)
+            }
+        }
+        if count == 0 {
+            v.text_box("empty", "No videos found. Refresh after adding videos to the server.", .Fill, .Hug, label(mut v, 15.0, ui.FACE_REGULAR, muted()))
+            return
+        }
+        let first = m.page * PAGE_SIZE
+        let last = std.num.min(first + PAGE_SIZE, count)
+        v.scroll("videos-${m.page}", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+            for index in first..last {
+                video_row(mut v, m.library.items[index], index)
+            }
+        }
+        if count > PAGE_SIZE {
+            v.row("pages", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                if first > 0 { button(mut v, "prev", "Previous", 90.0, .Page(m.page - 1), false) }
+                v.text("count", "${m.page + 1} / ${(count + PAGE_SIZE - 1) / PAGE_SIZE}", label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+                if last < count { button(mut v, "next", "Next", 78.0, .Page(m.page + 1), false) }
+            }
+        }
+    }
+}
