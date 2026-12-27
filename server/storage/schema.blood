@@ -59,6 +59,7 @@ priv fn apply(db: str, changes: [sql.Migration])
             let _ = std.sys.Fs.copy_file(db, backup)?
             let fd = std.sys.Fs.open(backup, .ReadWriteNoFollow)?
             defer std.sys.Fs.close(move fd) ?? ()
+            std.sys.set_file_mode(fd, 0o600u32)?
             std.sys.Fs.sync(fd, .Stable)?
             std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(backup) ?? "."))?
         }

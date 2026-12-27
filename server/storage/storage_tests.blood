@@ -148,6 +148,9 @@ test "file upgrade backs up the latest WAL commits and rolls back a failed migra
             let migrations = schema()
             let v1 = migrations.view_of()[0..1]
             apply(db, v1)?
+            let source = std.sys.Fs.open(db, .ReadWriteNoFollow)?
+            defer std.sys.Fs.close_quiet(move source)
+            std.sys.set_file_mode(source, 0o644u32)?
             let media_id = populate()?
             apply(db, v1)?
             assert !std.sys.Fs.exists(backup)?
@@ -162,6 +165,7 @@ test "file upgrade backs up the latest WAL commits and rolls back a failed migra
             migrate(db)?
             check_library(media_id)?
             assert std.sys.Fs.exists(backup)?
+            assert (std.sys.Fs.stat(backup)?.mode & 0o777u16) == 0o600u16
             let v3 = sql.Migration { version: 3, name: "invalid", up: "DELETE FROM progress; INSERT INTO missing VALUES(1)" }
             let failed: Option<()> = try apply(db, [v3])
             assert failed is .None
