@@ -1,0 +1,122 @@
+namespace media
+
+pub enum Reply {
+    Response(http.Response)
+    File { root: str, path: str }
+}
+
+pub service Routes {
+    fn handle(req: http.Request) -> Reply
+}
+
+priv const READ_TIMEOUT_NS: u64 = 10_000_000_000
+priv const WRITE_TIMEOUT_NS: u64 = 30_000_000_000
+priv const MAX_BODY: u64 = 65536
+priv const CHUNK_SIZE: u64 = 65536
+
+priv fn send(mut peer: http.Socket, data: std.bytes.Bytes) -> bool
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    let deadline = std.sys.Clock.now().saturating_add(WRITE_TIMEOUT_NS)
+    peer.write_all(data.view_of(), deadline) ?? return false
+    true
+}
+
+priv fn deliver(mut peer: http.Socket, move reply: http.StaticReply, head_only: bool)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    let date = http.date_header(std.sys.Clock.wall())
+    let tx = std.bytes.Bytes.new()
+    match move reply {
+        .Reply(response) => {
+            http.write_response(mut tx, move response, date, true, if head_only { .HeadOnly } else { .Full })
+            let _ = send(mut peer, tx)
+        }
+        .File { head, file, offset, len } => {
+            defer std.sys.Fs.close_quiet(move file)
+            http.StaticReply.write_head(head, mut tx, date, true)
+            if !send(mut peer, tx) || head.is_head { return }
+            let sent: u64 = 0
+            while sent < len {
+                let want = std.num.min(CHUNK_SIZE, len - sent)
+                tx.clear()
+                let n = std.sys.Fs.read_at(file, offset + sent, want, mut tx) ?? return
+                if n == 0 || !send(mut peer, tx) { return }
+                sent += n
+            }
+        }
+    }
+}
+
+priv fn open(req: http.Request, root: str, path: str) -> http.StaticReply needs { std.sys.Fs } {
+    let raw = ""
+    std.enc.push_percent(mut raw, path, .Path)
+    http.open_static_file(std.path.OsPath.from_str(root), raw, req, http.FileOptions {
+        index: .None
+        redirect_trailing_slash: false
+        symlinks: .Forbid
+        cache_control: .Some("private, no-store")
+    })
+}
+
+priv fn refusal(head: http.RequestHead, bytes: [u8]) -> Option<u16> {
+    if head.upgrade { return .Some(400) }
+    if head.chunked { return .Some(501) }
+    if head.expect_continue { return .Some(417) }
+    if head.content_length > MAX_BODY { return .Some(413) }
+    if (try http.header(bytes, head, "Content-Encoding")) is .Ok(_) { return .Some(415) }
+    .None
+}
+
+priv fn exchange(mut peer: http.Socket) needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    let deadline = std.sys.Clock.now().saturating_add(READ_TIMEOUT_NS)
+    let rx = std.bytes.Bytes.new()
+    let scan: u64 = 0
+    let (head, end) = loop {
+        if (peer.read(mut rx, http.MAX_HEAD, deadline) ?? 0) == 0 { return }
+        match http.next_head(rx.view_of(), mut scan) {
+            .More => continue
+            .Refused { status, .. } => return deliver(mut peer, .Reply(http.Response.status(status)), false)
+            .Whole { head, end } => break (head, end)
+        }
+    }
+    let head_only = head.method is .Head
+    if refusal(head, rx.view_of()) is .Some(code) {
+        return deliver(mut peer, .Reply(http.Response.status(code)), head_only)
+    }
+    let total = end + head.content_length
+    while rx.len() < total {
+        let remaining = total - rx.len()
+        if (peer.read(mut rx, remaining, deadline) ?? 0) == 0 { return }
+    }
+    let span = std.bytes.Span { off: end.to_u32(), len: head.content_length.to_u32() }
+    let req = http.Request { head, body_span: span, rx }
+    let reply: http.StaticReply = match Routes.handle(req) {
+        .Response(response) => .Reply(response)
+        .File { root, path } => open(req, root, path)
+    }
+    deliver(mut peer, move reply, head_only)
+}
+
+priv fn worker(listener: std.os.Fd) needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } {
+    while !std.tasks.scope_cancelled() {
+        let client = std.sys.Net.accept(listener) ?? {
+            std.tasks.sleep(std.time.millis(50)) ?? break
+            continue
+        }
+        let peer = http.Socket.from_fd(move client) ?? continue
+        defer peer.close()
+        exchange(mut peer)
+    }
+}
+
+pub fn serve(port: u16) needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = http.listen(port)?
+    defer std.sys.Net.close(move listener) ?? ()
+    scope {
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 0..12 {
+            let job = fork { worker(listener) }
+            jobs.push(move job)
+        }
+        for job in move jobs { std.tasks.Task.join_ok(move job) }
+    }
+}

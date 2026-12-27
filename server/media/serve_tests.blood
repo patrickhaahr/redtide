@@ -1,0 +1,67 @@
+namespace media
+
+priv layer Fixture: Routes {
+    fn handle(req: http.Request) -> Reply {
+        let path = std.bytes.to_str(req.path()) ?? ""
+        match path {
+            "/echo" => .Response(http.Response.ok(std.bytes.to_str(req.body_bytes()) ?? ""))
+            "/link" => .File { root: "/films", path: "link.mp4" }
+            "/escape" => .File { root: "/films", path: "../private.mp4" }
+            _ => .File { root: "/films", path: "series/Café %20 #1.mp4" }
+        }
+    }
+}
+
+priv fn request(raw: str) -> str needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let listener = http.listen(0)?
+    defer std.sys.Net.close(move listener) ?? ()
+    let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?), .None)?
+    defer std.sys.Net.close(move client) ?? ()
+    std.sys.Net.send(client, raw)?
+    let peer = http.Socket.from_fd(std.sys.Net.accept(listener)?)?
+    exchange(mut peer)
+    peer.close()
+    let response = std.bytes.Bytes.new()
+    while std.sys.Net.recv(client, mut response)? > 0 {}
+    std.bytes.Bytes.into_str_lossy(move response)
+}
+
+test "stream a catalog path literally and honor byte ranges over loopback" {
+    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.MemFs(), Fixture } {
+        std.sys.Fs.make_dir_all("/films/series")?
+        std.sys.Fs.write("/films/series/Café %20 #1.mp4", std.bytes.of_str("0123456789"))?
+        let full = request("GET /film HTTP/1.1\r\nHost: local\r\n\r\n")?
+        assert full.starts_with("HTTP/1.1 200 ")
+        assert full.contains("Cache-Control: private, no-store\r\n")
+        assert full.ends_with("\r\n\r\n0123456789")
+        let part = request("GET /film HTTP/1.1\r\nHost: local\r\nRange: bytes=3-5\r\n\r\n")?
+        assert part.starts_with("HTTP/1.1 206 ")
+        assert part.contains("Content-Range: bytes 3-5/10\r\n")
+        assert part.contains("Content-Length: 3\r\n")
+        assert part.ends_with("\r\n\r\n345")
+        let tail = request("GET /film HTTP/1.1\r\nHost: local\r\nRange: bytes=8-\r\n\r\n")?
+        let suffix = request("GET /film HTTP/1.1\r\nHost: local\r\nRange: bytes=-2\r\n\r\n")?
+        assert tail.ends_with("\r\n\r\n89") && suffix.ends_with("\r\n\r\n89")
+        let head = request("HEAD /film HTTP/1.1\r\nHost: local\r\n\r\n")?
+        assert head.contains("Content-Length: 10\r\n")
+        assert head.ends_with("\r\n\r\n")
+        let bad = request("GET /film HTTP/1.1\r\nHost: local\r\nRange: bytes=10-\r\n\r\n")?
+        assert bad.starts_with("HTTP/1.1 416 ")
+        assert bad.contains("Content-Range: bytes */10\r\n")
+    }
+}
+
+test "refuse symlinks, traversal and encoded or oversized request bodies" {
+    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.MemFs(), Fixture } {
+        std.sys.Fs.make_dir_all("/films")?
+        std.sys.Fs.write("/private.mp4", std.bytes.of_str("secret"))?
+        std.sys.Fs.symlink("/private.mp4", "/films/link.mp4")?
+        assert request("GET /link HTTP/1.1\r\nHost: local\r\n\r\n")?.starts_with("HTTP/1.1 404 ")
+        assert request("GET /escape HTTP/1.1\r\nHost: local\r\n\r\n")?.starts_with("HTTP/1.1 404 ")
+        assert request("POST /echo HTTP/1.1\r\nHost: local\r\nContent-Encoding: gzip\r\n\r\n")?.starts_with("HTTP/1.1 415 ")
+        assert request("POST /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 65537\r\n\r\n")?.starts_with("HTTP/1.1 413 ")
+        assert request("POST /echo HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n")?.starts_with("HTTP/1.1 501 ")
+        assert request("POST /echo HTTP/1.1\r\nHost: local\r\nExpect: 100-continue\r\n\r\n")?.starts_with("HTTP/1.1 417 ")
+        assert request("PUT /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 3\r\n\r\nabc")?.ends_with("\r\n\r\nabc")
+    }
+}
