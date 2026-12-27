@@ -1,7 +1,10 @@
 default:
     @just --list
 
-check:
+deps:
+    blood pkg fetch
+
+check: deps
     blood check
     blood lint
     blood test
@@ -9,15 +12,15 @@ check:
 
 build: server desktop web
 
-server:
+server: deps
     mkdir -p out
     blood build redtide.main -o out/redtide-server
 
-desktop:
+desktop: deps
     mkdir -p out
     blood build desktop.main -o out/redtide
 
-web:
+web: deps
     mkdir -p out/web
     BLOOD_WASM_LD="$REDTIDE_WEB_LINKER" EM_CACHE="$PWD/.devenv/emcache" blood build web --cdylib --target wasm32-unknown-unknown -o out/web/redtide.js
     esbuild "$BLOOD_SOURCE/pkg/ui/web/js/render.js" --bundle --format=iife --global-name=BloodRenderer --define:import.meta.url=location.href --outfile=out/web/renderer.js
