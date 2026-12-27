@@ -52,6 +52,7 @@ pub fn Video.report(video: Video, mut js: Scope, event: Value) -> Report needs {
     if !js.same(target, element) { return .Waiting }
     let kind = js.read_text(event, c"type")
     if kind == "error" { return .Failed }
+    if js.read(element, c"readyState") >= 1.0 && js.read(element, c"videoWidth") == 0.0 { return .Failed }
     if kind == "ended" || js.get(element, c"ended") == TRUE { return .Ended }
     let duration = js.read(element, c"duration")
     if !(duration > 0.0 && duration < 1.0e12) { return .Waiting }
