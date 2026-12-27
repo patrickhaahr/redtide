@@ -45,6 +45,7 @@ fn request(port: u16, token: str, id: u32, method: str, path: str, move body: st
     let req = http.ClientRequest.new(verb, url).with_timeout(http.ClientTimeout { total_ms: 5000 })
     if !(verb is .Get) {
         req.headers.set("Content-Type", "application/json")?
+        if verb is .Put { req.headers.set("X-Redtide-Sequence", "$id")? }
         req.body = .Json { data: move body }
     }
     if !login && !token.is_empty() { req.headers.set("Cookie", "redtide=$token")? }

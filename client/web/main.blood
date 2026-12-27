@@ -18,9 +18,11 @@ struct State {
     received: browser.Value = browser.UNDEFINED
     body: browser.Value = browser.UNDEFINED
     offline: browser.Value = browser.UNDEFINED
+    detached: browser.Value = browser.UNDEFINED
     timer: f64 = 0.0
     queue: Vec<Request> = []
     network: Network = .Idle
+    session: str = ""
     video: Option<browser.Video> = .None
     width: f64 = 0.0
     height: f64 = 0.0
@@ -28,6 +30,7 @@ struct State {
     controls: Vec<ui.engine.A11yNode> = []
 }
 
+priv const DETACHED: u32 = 0
 priv const READY: u32 = 1
 priv const FAILED: u32 = 2
 priv const INPUT: u32 = 3
@@ -78,6 +81,7 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     s.received = callback(mut js, handle, RECEIVED).hold()
     s.body = callback(mut js, handle, BODY).hold()
     s.offline = callback(mut js, handle, OFFLINE).hold()
+    s.detached = callback(mut js, handle, DETACHED).hold()
     let status = js.element("status")
     js.set(status, c"hidden", browser.TRUE)
     let window = js.global(c"window")
@@ -97,7 +101,10 @@ priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool)
     let actions = std.mem.take(mut s.model.outbox)
     for action in move actions {
         match move action {
-            .Request { id, method, path, body } => s.queue.push(Request { id, method, path, body })
+            .Request { id, method, path, body } => {
+                if method == "PUT" { s.queue.retain({ pending => pending.path != path }) }
+                s.queue.push(Request { id, method, path, body })
+            }
             .Load { epoch, path, start_ms } => {
                 close_video(mut s, mut js)
                 let video = browser.Video.open(mut js, epoch, path, start_ms, s.listener)
@@ -141,6 +148,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
     needs { browser.Host, Planes } {
     let leaving = false
     match kind {
+        DETACHED => return
         READY => open(mut s, mut js, handle, data)
         FAILED => {
             let status = js.element("status")
