@@ -3,10 +3,11 @@ Package {
     caps: []
     deps: [
         Dep { name: "app" }
+        Dep { name: "browser", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.web", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "redtide_*"]
+        symbols: ["__main_argc_argv", "redtide_dispatch", "redtide_address", "__getTypeName", "strdup", "_embind_register_function"]
     }
 }

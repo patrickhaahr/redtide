@@ -1,0 +1,184 @@
+namespace web
+
+priv extern service Events {
+    fn duplicate(text: std.ffi.CStr) -> u32 = "strdup"
+    @c_symbol("redtide_dispatch")
+    fn dispatcher() -> std.ffi.CFn<fn(u32, f64, f64, f64, u32) -> f64>
+    fn register(name: std.ffi.CStr, argc: u32, @ptr args: [u32], signature: std.ffi.CStr,
+        handler: std.ffi.CFn<fn(u32, f64, f64, f64, u32) -> f64>,
+        target: u32, asynchronous: bool, nonnull: bool) = "_embind_register_function"
+}
+
+struct State {
+    bindings: browser.Bindings
+    model: app.Model
+    surface: ui.web.Surface<app.Msg>
+    renderer: browser.Value = browser.UNDEFINED
+    listener: browser.Value = browser.UNDEFINED
+    received: browser.Value = browser.UNDEFINED
+    body: browser.Value = browser.UNDEFINED
+    offline: browser.Value = browser.UNDEFINED
+    timer: f64 = 0.0
+    queue: Vec<Request> = []
+    network: Network = .Idle
+    video: Option<browser.Video> = .None
+    width: f64 = 0.0
+    height: f64 = 0.0
+    scale: f64 = 1.0
+    controls: Vec<ui.engine.A11yNode> = []
+}
+
+priv const READY: u32 = 1
+priv const FAILED: u32 = 2
+priv const INPUT: u32 = 3
+priv const TICK: u32 = 4
+const RECEIVED: u32 = 5
+const BODY: u32 = 6
+priv const OFFLINE: u32 = 7
+priv const PLAY_FAILED: u32 = 8
+
+priv fn callback(mut js: browser.Scope, handle: u64, kind: u32) -> browser.Value needs { browser.Host } {
+    let dispatch = js.module(c"dispatch")
+    let hi = js.number((handle >> 32).to_f64())
+    let lo = js.number((handle & 0xffffffff).to_f64())
+    let tag = js.number(kind.to_f64())
+    js.call(dispatch, c"bind", [browser.NULL, hi, lo, tag])
+}
+
+@export("__main_argc_argv")
+pub fn start(_argc: i32, _argv: i32) -> i32 {
+    provide { browser.Host, Events } {
+        let bindings = browser.init()
+        Events.register(c"dispatch", 5, [2u32, 2u32, 2u32, 2u32, 1u32], c"didddi", Events.dispatcher(), 0, false, false)
+        let js = bindings.open()
+        defer js.close()
+        let handle = std.hot.box_new<State>(State {
+            bindings
+            model: app.start()
+            surface: ui.web.Surface.open<app.Msg>(960.0, 600.0, true)
+        })
+        let api = js.global(c"BloodRenderer")
+        let back = js.element("back")
+        let ok = callback(mut js, handle, READY)
+        let fail_view = callback(mut js, handle, FAILED)
+        let promise = js.call(api, c"renderer", [back, fail_view])
+        let _ = js.call(promise, c"then", [ok, fail_view])
+        0
+    }
+}
+
+@export("__getTypeName")
+pub fn type_name(_id: u32) -> u32 needs { Events } {
+    Events.duplicate(c"Unknown browser type")
+}
+
+priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser.Value) needs { browser.Host } {
+    s.renderer = renderer.hold()
+    s.listener = callback(mut js, handle, INPUT).hold()
+    s.received = callback(mut js, handle, RECEIVED).hold()
+    s.body = callback(mut js, handle, BODY).hold()
+    s.offline = callback(mut js, handle, OFFLINE).hold()
+    let status = js.element("status")
+    js.set(status, c"hidden", browser.TRUE)
+    let window = js.global(c"window")
+    js.set(window, c"onresize", s.listener)
+    js.set(window, c"onkeydown", s.listener)
+    js.set(window, c"onpagehide", s.listener)
+    let controls = js.element("controls")
+    js.set(controls, c"onwheel", s.listener)
+    resize(mut s, mut js)
+}
+
+priv fn close_video(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    if std.mem.take(mut s.video) is .Some(video) { video.close(mut js) }
+}
+
+priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool) needs { browser.Host } {
+    let actions = std.mem.take(mut s.model.outbox)
+    for action in move actions {
+        match move action {
+            .Request { id, method, path, body } => s.queue.push(Request { id, method, path, body })
+            .Load { epoch, path, start_ms } => {
+                close_video(mut s, mut js)
+                let video = browser.Video.open(mut js, epoch, path, start_ms, s.listener)
+                let rejected = callback(mut js, handle, PLAY_FAILED + epoch)
+                video.play(mut js, rejected)
+                s.video = .Some(move video)
+            }
+            .Pause { paused } => if s.video is .Some(video) {
+                if paused { video.pause(mut js) }
+                else {
+                    let rejected = callback(mut js, handle, PLAY_FAILED + video.epoch)
+                    video.play(mut js, rejected)
+                }
+            }
+            .Seek { position_ms } => if s.video is .Some(video) { video.seek(mut js, position_ms) }
+            .Close => close_video(mut s, mut js)
+        }
+    }
+    send(mut s, mut js, leaving)
+}
+
+priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64) needs { browser.Host } {
+    let window = js.global(c"window")
+    if s.timer != 0.0 {
+        let timer = js.number(s.timer)
+        let _ = js.call(window, c"clearTimeout", [timer])
+        s.timer = 0.0
+    }
+    let delay = match s.surface.wakeup() {
+        .Idle => return
+        .Now => 16.0
+        .At { deadline_ns } => std.num.max(1.0, deadline_ns.to_f64() / 1000000.0 - browser.Host.now())
+    }
+    let tick = callback(mut js, handle, TICK)
+    let ms = js.number(delay)
+    let timer = js.call(window, c"setTimeout", [tick, ms, browser.NULL])
+    s.timer = js.as_number(timer)
+}
+
+priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data: browser.Value)
+    needs { browser.Host, Planes } {
+    let leaving = false
+    match kind {
+        READY => open(mut s, mut js, handle, data)
+        FAILED => {
+            let status = js.element("status")
+            js.set(status, c"hidden", browser.FALSE)
+            js.set_text(status, c"textContent", "Could not open Redtide. Reload this page to reconnect.")
+            return
+        }
+        INPUT => leaving = input(mut s, mut js, data)
+        RECEIVED | BODY | OFFLINE => receive(mut s, mut js, kind, data)
+        TICK => s.timer = 0.0
+        _ => {
+            let epoch = kind - PLAY_FAILED
+            if s.model.epoch == epoch && s.model.status is .Loading | .Paused {
+                app.feedback(mut s.model, epoch, .Failed, 0, 0)
+                s.surface.win.invalidate()
+            }
+        }
+    }
+    if leaving { app.exit(mut s.model) }
+    let _ = step(mut s, ui.engine.EV_TICK, 0, 0, 0)
+    perform(mut s, mut js, handle, leaving)
+    if leaving { return }
+    paint(mut js, s.surface, s.renderer, s.width, s.height, s.scale)
+    controls(mut s, mut js)
+    schedule(mut s, mut js, handle)
+}
+
+@c_fn("redtide_dispatch")
+pub fn dispatch(_unused: u32, hi: f64, lo: f64, kind: f64, data: u32) -> f64 needs { browser.Host, Planes } {
+    let handle = (hi.to_u64() << 32) | lo.to_u64()
+    let .Some(s) = std.hot.try_box_take<State>(handle) else {
+        browser.discard(data)
+        return 0.0
+    }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let js = s.bindings.open()
+    defer js.close()
+    let event = js.take(data)
+    update(mut s, mut js, handle, kind.to_u32(), event)
+    0.0
+}

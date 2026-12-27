@@ -1,0 +1,65 @@
+namespace web
+
+struct Request {
+    id: u32
+    method: str
+    path: str
+    body: str
+}
+
+@derive(Copy)
+enum Network {
+    Idle
+    Sending(u32)
+    Reading(u32)
+}
+
+fn send(mut s: State, mut js: browser.Scope, keepalive: bool) needs { browser.Host } {
+    if !keepalive && !(s.network is .Idle) { return }
+    let req = s.queue.remove(0) ?? return
+    defer std.text.zeroize(mut req.body)
+    let window = js.global(c"window")
+    let options = js.object()
+    js.set_text(options, c"method", req.method)
+    js.set_text(options, c"redirect", "error")
+    js.set_text(options, c"mode", "same-origin")
+    if req.method != "GET" {
+        let headers = js.object()
+        js.set_text(headers, c"Content-Type", "application/json")
+        js.set(options, c"headers", headers)
+        js.set_text(options, c"body", req.body)
+    }
+    let controller = js.global(c"AbortSignal")
+    let deadline = js.number(5000.0)
+    let signal = js.call(controller, c"timeout", [deadline])
+    js.set(options, c"signal", signal)
+    if keepalive { js.set(options, c"keepalive", browser.TRUE) }
+    let path = js.text(req.path)
+    let promise = js.call(window, c"fetch", [path, options])
+    let _ = js.call(promise, c"then", [s.received, s.offline])
+    s.network = .Sending(req.id)
+}
+
+fn receive(mut s: State, mut js: browser.Scope, kind: u32, data: browser.Value) needs { browser.Host } {
+    let id = match s.network {
+        .Sending(id) | .Reading(id) => id
+        .Idle => return
+    }
+    let status: u16 = 0
+    let body = ""
+    if kind == RECEIVED {
+        status = js.read(data, c"status").to_u16()
+        if status == 200 {
+            let promise = js.call(data, c"text", [])
+            let _ = js.call(promise, c"then", [s.body, s.offline])
+            s.network = .Reading(id)
+            return
+        }
+    } else if kind == BODY {
+        status = 200
+        body = js.as_text(data)
+    }
+    s.network = .Idle
+    app.response(mut s.model, id, status, body)
+    s.surface.win.invalidate()
+}

@@ -1,0 +1,76 @@
+namespace browser
+
+@derive(Copy)
+pub struct Video {
+    pub element: Value
+    pub epoch: u32
+    priv start_ms: u64
+}
+
+@derive(Copy)
+pub enum Report {
+    Waiting
+    Playing { position_ms: u64, duration_ms: u64 }
+    Paused { position_ms: u64, duration_ms: u64 }
+    Ended
+    Failed
+}
+
+pub fn Video.open(mut js: Scope, epoch: u32, path: str, start_ms: u64, listener: Value) -> Video needs { Host } {
+    let screen = js.element("surface")
+    let element = js.create("video")
+    js.set(element, c"playsInline", TRUE)
+    js.set(element, c"hidden", TRUE)
+    js.set(element, c"onloadedmetadata", listener)
+    js.set(element, c"onplaying", listener)
+    js.set(element, c"ontimeupdate", listener)
+    js.set(element, c"onpause", listener)
+    js.set(element, c"onseeked", listener)
+    js.set(element, c"onended", listener)
+    js.set(element, c"onerror", listener)
+    let _ = js.call(screen, c"prepend", [element])
+    js.set_text(element, c"src", path)
+    Video { element: element.hold(), epoch, start_ms }
+}
+
+pub fn Video.play(video: Video, mut js: Scope, rejected: Value) needs { Host } {
+    let promise = js.call(video.element, c"play", [])
+    let _ = js.call(promise, c"catch", [rejected])
+}
+
+pub fn Video.pause(video: Video, mut js: Scope) needs { Host } {
+    let _ = js.call(video.element, c"pause", [])
+}
+
+pub fn Video.seek(video: Video, mut js: Scope, position_ms: u64) needs { Host } {
+    js.set_number(video.element, c"currentTime", position_ms.to_f64() / 1000.0)
+}
+
+pub fn Video.report(video: Video, mut js: Scope, event: Value) -> Report needs { Host } {
+    let element = video.element
+    let target = js.get(event, c"target")
+    if !js.same(target, element) { return .Waiting }
+    let kind = js.read_text(event, c"type")
+    if kind == "error" { return .Failed }
+    if kind == "ended" || js.get(element, c"ended") == TRUE { return .Ended }
+    let duration = js.read(element, c"duration")
+    if !(duration > 0.0 && duration < 1.0e12) { return .Waiting }
+    let duration_ms = (duration * 1000.0).to_u64()
+    if kind == "loadedmetadata" {
+        if video.start_ms > 0 && video.start_ms < duration_ms { video.seek(mut js, video.start_ms) }
+        return .Waiting
+    }
+    let position_ms = (js.read(element, c"currentTime") * 1000.0).to_u64()
+    if js.get(element, c"paused") == TRUE { return .Paused { position_ms, duration_ms } }
+    .Playing { position_ms, duration_ms }
+}
+
+pub fn Video.close(move video: Video, mut js: Scope) needs { Host } {
+    let element = video.element
+    defer element.release()
+    video.pause(mut js)
+    let src = js.text("src")
+    let _ = js.call(element, c"removeAttribute", [src])
+    let _ = js.call(element, c"load", [])
+    let _ = js.call(element, c"remove", [])
+}

@@ -62,7 +62,7 @@ priv fn route(req: http.Request, root: str, dummy: str, scanning: std.sync.Atomi
         if !read { return status(405) }
         match path {
             "/" => return media.open(req, "out/web", "index.html")
-            "/surface.wasm" | "/host.js" | "/window.js" | "/render.js" | "/editor.js" | "/trap.js" | "/abi.js" | "/ui.wgsl" => {
+            "/redtide.js" | "/renderer.js" | "/ui.wgsl" | "/LICENSE.blood-ui" => {
                 return media.open(req, "out/web", path[1..].clone())
             }
             _ => return status(404)

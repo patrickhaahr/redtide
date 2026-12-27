@@ -1,0 +1,60 @@
+namespace web
+
+@export("redtide_address")
+pub fn wasm_address(address: u32) -> u32 { address }
+
+extern service Planes {
+    fn quads(@ptr items: [ui.engine.QuadInst]) -> u32 = "redtide_address"
+    fn strokes(@ptr items: [ui.engine.StrokeInst]) -> u32 = "redtide_address"
+    fn clips(@ptr items: [ui.engine.ClipRect]) -> u32 = "redtide_address"
+    fn runs(@ptr items: [ui.engine.TextRun]) -> u32 = "redtide_address"
+    fn text(@ptr bytes: [u8]) -> u32 = "redtide_address"
+}
+
+priv fn plane<T>(
+    mut js: browser.Scope, heap: browser.Value, items: [T], address: u32,
+) -> (browser.Value, browser.Value) needs { browser.Host } {
+    let start = js.number(address.to_f64())
+    let end = js.number((address.to_u64() + items.len * std.mem.size_of<T>()).to_f64())
+    let bytes = js.call(heap, c"subarray", [start, end])
+    (bytes, js.number(items.len.to_f64()))
+}
+
+fn paint(
+    mut js: browser.Scope, surface: ui.web.Surface<app.Msg>, renderer: browser.Value,
+    width: f64, height: f64, scale: f64,
+) needs { browser.Host, Planes } {
+    let heap = js.module(c"HEAPU8")
+    let buffer = js.get(heap, c"buffer")
+    let quads = surface.shell.core.fb.quads.view_of()
+    let strokes = surface.shell.core.fb.strokes.view_of()
+    let clips = surface.shell.core.fb.clips.view_of()
+    let (quad_bytes, count) = plane(mut js, heap, quads, Planes.quads(quads))
+    let (stroke_bytes, stroke_count) = plane(mut js, heap, strokes, Planes.strokes(strokes))
+    let (clip_bytes, clip_count) = plane(mut js, heap, clips, Planes.clips(clips))
+    let frame_text = surface.shell.core.fb.text.view_of()
+    let text = if frame_text.len > 0 { frame_text } else { surface.win.slab.v.decl.bytes.view_of() }
+    let run_start = js.number(Planes.runs(surface.runs.view_of()).to_f64())
+    let run_count = js.number(surface.runs.len().to_f64())
+    let text_start = js.number(Planes.text(text).to_f64())
+    let text_len = js.number(text.len.to_f64())
+    let api = js.global(c"BloodRenderer")
+    let runs = js.call(api, c"readRuns", [buffer, run_start, run_count, text_start, text_len, clip_bytes, clip_count])
+    let frame = js.object()
+    js.set(frame, c"quads", quad_bytes)
+    js.set(frame, c"count", count)
+    js.set(frame, c"strokes", stroke_bytes)
+    js.set(frame, c"strokeCount", stroke_count)
+    js.set(frame, c"clips", clip_bytes)
+    js.set(frame, c"clipCount", clip_count)
+    js.set(frame, c"runs", runs)
+    let labels = js.element("labels")
+    let kind = js.text("2d")
+    let ink = js.call(labels, c"getContext", [kind])
+    let targets = js.object()
+    js.set(targets, c"baseInk", ink)
+    let w = js.number(width)
+    let h = js.number(height)
+    let ratio = js.number(scale)
+    let _ = js.call(renderer, c"1", [frame, w, h, ratio, targets])
+}

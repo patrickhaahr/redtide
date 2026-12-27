@@ -1,0 +1,10 @@
+Package {
+    name: "browser"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "_emval_*", "_embind_register_emval", "_embind_register_float",
+            "memset", "emscripten_get_now"
+        ]
+    }
+}

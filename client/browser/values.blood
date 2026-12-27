@@ -1,0 +1,211 @@
+namespace browser
+
+pub extern service Host {
+    priv fn register(id: u32) = "_embind_register_emval"
+    priv fn register_number(id: u32, name: std.ffi.CStr, size: u32) = "_embind_register_float"
+    priv fn invoker(count: u32, @ptr args: [u32], kind: u32) -> u32 = "_emval_create_invoker"
+    priv fn invoke(id: u32, receiver: u32, name: std.ffi.CStr, mut destructors: u32, @ptr args: [u64]) -> f64 = "_emval_invoke"
+    priv fn global(key: std.ffi.CStr) -> u32 = "_emval_get_global"
+    priv fn module(key: std.ffi.CStr) -> u32 = "_emval_get_module_property"
+    priv fn object() -> u32 = "_emval_new_object"
+    priv fn string(text: std.ffi.CStr) -> u32 = "_emval_new_u8string"
+    priv fn get(handle: u32, name: u32) -> u32 = "_emval_get_property"
+    priv fn set(handle: u32, name: u32, value: u32) = "_emval_set_property"
+    priv fn same(left: u32, right: u32) -> bool = "_emval_strictly_equals"
+    priv fn retain(handle: u32) = "_emval_incref"
+    priv fn release(handle: u32) = "_emval_decref"
+    priv fn address(@ptr mut bytes: [u8], byte: u32, size: u32) -> u32 = "memset"
+    fn now() -> f64 = "emscripten_get_now"
+}
+
+@derive(Copy, Eq)
+pub struct Value {
+    priv handle: u32
+}
+
+pub const UNDEFINED: Value = Value { handle: 2 }
+pub const NULL: Value = Value { handle: 4 }
+pub const TRUE: Value = Value { handle: 6 }
+pub const FALSE: Value = Value { handle: 8 }
+
+@derive(Copy)
+pub struct Bindings {
+    priv methods: [u32; 9]
+    priv constructor: u32
+    priv to_number: u32
+    priv from_number: u32
+}
+
+priv const METHOD: u32 = 1
+priv const CONSTRUCTOR: u32 = 2
+priv const CAST: u32 = 3
+priv const VALUE: u32 = 1
+priv const NUMBER: u32 = 2
+
+pub fn init() -> Bindings needs { Host } {
+    Host.register(VALUE)
+    Host.register_number(NUMBER, c"double", 8)
+    let types = [VALUE; 9]
+    let methods = [0u32; 9]
+    for i in 0..9u64 {
+        methods[i] = Host.invoker(i.to_u32() + 1, types, METHOD)
+    }
+    Bindings {
+        methods
+        constructor: Host.invoker(1, types, CONSTRUCTOR)
+        to_number: Host.invoker(2, [NUMBER, VALUE], CAST)
+        from_number: Host.invoker(2, [VALUE, NUMBER], CAST)
+    }
+}
+
+pub struct Scope {
+    priv bindings: Bindings
+    priv handles: Vec<u32> = []
+}
+
+pub fn Bindings.open(b: Bindings) -> Scope {
+    Scope { bindings: b }
+}
+
+pub fn Scope.close(move s: Scope) needs { Host } {
+    for h in s.handles { Host.release(h) }
+}
+
+priv fn own(mut s: Scope, h: u32) -> Value {
+    if h > FALSE.handle { s.handles.push(h) }
+    Value { handle: h }
+}
+
+pub fn Value.hold(v: Value) -> Value needs { Host } {
+    Host.retain(v.handle)
+    v
+}
+
+pub fn Value.release(v: Value) needs { Host } {
+    Host.release(v.handle)
+}
+
+pub fn Scope.take(mut s: Scope, handle: u32) -> Value {
+    own(mut s, handle)
+}
+
+pub fn Scope.global(mut s: Scope, name: std.ffi.CStr) -> Value needs { Host } {
+    own(mut s, Host.global(name))
+}
+
+pub fn Scope.module(mut s: Scope, name: std.ffi.CStr) -> Value needs { Host } {
+    own(mut s, Host.module(name))
+}
+
+pub fn Scope.object(mut s: Scope) -> Value needs { Host } {
+    own(mut s, Host.object())
+}
+
+pub fn Scope.construct(mut s: Scope, constructor: std.ffi.CStr) -> Value needs { Host } {
+    let target = s.global(constructor)
+    let cleanup = 0u32
+    let h = Host.invoke(s.bindings.constructor, target.handle, c"", mut cleanup, [0u64])
+    own(mut s, h.to_u32())
+}
+
+pub fn Scope.text(mut s: Scope, text: str) -> Value needs { Host } {
+    provide { std.mem.Arena } {
+        let cstr = std.ffi.CStr.from_str(text) ?? return UNDEFINED
+        own(mut s, Host.string(cstr))
+    }
+}
+
+pub fn Scope.number(mut s: Scope, value: f64) -> Value needs { Host } {
+    let cleanup = 0u32
+    let h = Host.invoke(s.bindings.from_number, 0, c"", mut cleanup, [value.to_bits()])
+    own(mut s, h.to_u32())
+}
+
+pub fn Scope.get(mut s: Scope, target: Value, name: std.ffi.CStr) -> Value needs { Host } {
+    let key = Host.string(name)
+    defer Host.release(key)
+    own(mut s, Host.get(target.handle, key))
+}
+
+pub fn Scope.set(_s: Scope, target: Value, name: std.ffi.CStr, value: Value) needs { Host } {
+    let key = Host.string(name)
+    defer Host.release(key)
+    Host.set(target.handle, key, value.handle)
+}
+
+pub fn Scope.set_text(mut s: Scope, target: Value, name: std.ffi.CStr, text: str) needs { Host } {
+    let value = s.text(text)
+    s.set(target, name, value)
+}
+
+pub fn Scope.call(mut s: Scope, target: Value, name: std.ffi.CStr, values: [Value]) -> Value needs { Host } {
+    let args = [0u64; 8]
+    for i in 0..values.len {
+        let h = values[i].handle
+        Host.retain(h)
+        args[i] = h.to_u64()
+    }
+    let cleanup = 0u32
+    let h = Host.invoke(s.bindings.methods[values.len], target.handle, name, mut cleanup, args)
+    own(mut s, h.to_u32())
+}
+
+pub fn Scope.element(mut s: Scope, id: str) -> Value needs { Host } {
+    let document = s.global(c"document")
+    let name = s.text(id)
+    s.call(document, c"getElementById", [name])
+}
+
+pub fn Scope.as_number(s: Scope, value: Value) -> f64 needs { Host } {
+    let cleanup = 0u32
+    Host.retain(value.handle)
+    Host.invoke(s.bindings.to_number, 0, c"", mut cleanup, [value.handle.to_u64()])
+}
+
+pub fn Scope.read(mut s: Scope, target: Value, name: std.ffi.CStr) -> f64 needs { Host } {
+    let value = s.get(target, name)
+    s.as_number(value)
+}
+
+pub fn Scope.as_text(mut s: Scope, value: Value) -> str needs { Host } {
+    let len = s.read(value, c"length")
+    if len <= 0.0 || len > 8388608.0 { return "" }
+    let room = len.to_u64() * 3 + 1
+    let bytes = std.bytes.Bytes.zeroed(room)
+    defer bytes.zeroize()
+    let address = Host.address(mut bytes.slice_mut(0, room), 0, 0)
+    let target = s.number(address.to_f64())
+    let cap = s.number(room.to_f64())
+    let writer = s.module(c"stringToUTF8")
+    let n = s.call(writer, c"call", [NULL, value, target, cap])
+    std.text.from_utf8_slice(bytes.view_range(0, s.as_number(n).to_u64())) ?? ""
+}
+
+pub fn Scope.read_text(mut s: Scope, target: Value, name: std.ffi.CStr) -> str needs { Host } {
+    let value = s.get(target, name)
+    s.as_text(value)
+}
+
+pub fn Scope.set_number(mut s: Scope, target: Value, name: std.ffi.CStr, value: f64) needs { Host } {
+    let n = s.number(value)
+    s.set(target, name, n)
+}
+
+pub fn Scope.place(mut s: Scope, element: Value, x: f32, y: f32, w: f32, h: f32) needs { Host } {
+    let style = s.get(element, c"style")
+    s.set_text(style, c"cssText", "left:${x}px;top:${y}px;width:${w}px;height:${h}px")
+}
+
+pub fn Scope.create(mut s: Scope, tag: str) -> Value needs { Host } {
+    let document = s.global(c"document")
+    let name = s.text(tag)
+    s.call(document, c"createElement", [name])
+}
+
+pub fn Scope.same(_s: Scope, left: Value, right: Value) -> bool needs { Host } {
+    Host.same(left.handle, right.handle)
+}
+
+pub fn discard(handle: u32) needs { Host } {
+    Host.release(handle)
+}

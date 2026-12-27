@@ -3,17 +3,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Redtide</title>
+<link rel="icon" href="data:,">
 <style>
-  :root { color-scheme: dark; font: 16px system-ui; background: #101117; color: #f5f0e9 }
-  body { margin: 0 }
-  main { height: 100dvh; overflow: hidden; touch-action: none; user-select: none }
-  #error { position: absolute; inset: 20% 8%; overflow-wrap: anywhere }
+  :root { color-scheme: dark; font: 16px system-ui; background: #0d1017; color: #faf7f1 }
+  body { margin: 0; overflow: hidden }
+  main { position: relative; height: 100dvh; overflow: hidden; touch-action: none; user-select: none }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+  video { position: absolute; z-index: 1; pointer-events: none; background: #000; object-fit: contain }
+  #controls { z-index: 2; position: absolute; inset: 0 }
+  input, button { margin: 0; border: 0; padding: 0; background: transparent; color: inherit; position: absolute; font: inherit; box-sizing: border-box; border-radius: 10px }
+  input { padding: 0 14px; caret-color: #ff6c5e }
+  input::placeholder { color: #aeb6c7 }
+  input[type="range"] { opacity: 0; cursor: pointer; padding: 0 }
+  input[type="range"]:focus-visible { opacity: 1; accent-color: #ff6c5e }
+  #notice { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  button { cursor: pointer }
+  button:hover { background: #ffffff0d }
+  button:active { background: #ffffff1a }
+  input:focus, button:focus-visible { outline: 2px solid #ff6c5e; outline-offset: 3px }
+  #status { position: absolute; inset: 40% 10%; text-align: center; overflow-wrap: anywhere }
 </style>
-<main id="surface" data-capture-scroll="true" aria-label="Redtide">
-  <canvas id="back" aria-hidden="true"></canvas>
-  <canvas id="labels" aria-hidden="true"></canvas>
-  <div id="access"></div>
+<main id="surface" aria-label="Redtide">
+  <canvas id="back" width="960" height="600" aria-hidden="true"></canvas>
+  <canvas id="labels" width="960" height="600" aria-hidden="true"></canvas>
+  <form id="controls" method="post"></form>
+  <div id="notice" aria-live="polite"></div>
+  <p id="status" role="status">Opening Redtide…</p>
 </main>
-<p id="error" role="alert" hidden></p>
-<script type="module" src="host.js"></script>
+<script src="renderer.js"></script>
+<script src="redtide.js"></script>
 </html>
