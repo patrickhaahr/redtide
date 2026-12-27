@@ -19,6 +19,7 @@ priv fn sign_in(name: str) -> str needs { media.Routes, std.sys.Fs } {
     assert logged_in.status == 204
     let header = logged_in.header("Set-Cookie") ?? ""
     assert header.contains("HttpOnly") && header.contains("SameSite=Strict") && header.contains("Secure")
+    assert (logged_in.header("X-Redtide-Session") ?? "").len == 32
     http.Cookie.get(header, "redtide") ?? ""
 }
 
@@ -51,7 +52,17 @@ priv fn exercise(root: str, scanning: view std.sync.Atomic<bool>)
         assert a != b && a.len == 64 && b.len == 64
         let progress = std.json.encode(protocol.Progress { position_ms: 90000 })
         assert api("PUT /api/progress/1", a, progress, "Origin: http://other\r\n").status == 403
-        assert api("PUT /api/progress/1", a, progress).status == 204
+        let tag = credentials.digest(a)?
+        let stale = "X-Redtide-Session: ${tag[0..32]}\r\n"
+        assert api("PUT /api/progress/1", b, progress, stale).status == 401
+        assert api("POST /api/logout", b, "", stale).status == 401
+        assert api("GET /api/session", b).status == 204
+        assert api("GET /api/library", b, "", stale).status == 401
+        assert api("PUT /api/progress/1", a, progress, "X-Redtide-Sequence: 0\r\n").status == 400
+        assert api("PUT /api/progress/1", a, progress, "X-Redtide-Sequence: -7\r\n").status == 400
+        assert api("PUT /api/progress/1", a, progress, "${stale}X-Redtide-Sequence: 4\r\n").status == 204
+        let old = std.json.encode(protocol.Progress { position_ms: 10000 })
+        assert api("PUT /api/progress/1", a, old, "X-Redtide-Sequence: 3\r\n").status == 204
         assert position(a) == 90000 && position(b) == 0
         assert api("PUT /api/progress/2", a, progress).status == 404
         assert api("GET /api/media/../private", a).status == 404

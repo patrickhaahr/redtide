@@ -10,11 +10,11 @@ priv fn status(code: u16) -> http.StaticReply {
     response(http.Response.status(code))
 }
 
-priv fn cookie(token: str, age: u64) -> http.StaticReply {
+priv fn cookie(token: str, age: u64, binding: str) -> http.StaticReply {
     let value = http.Cookie.format("redtide", token, http.CookieOptions {
         same_site: .Strict, max_age: .Some(age)
     }) ?? return status(500)
-    response(http.Response.no_content().with_header("Set-Cookie", value))
+    response(http.Response.no_content().with_header("Set-Cookie", value).with_header("X-Redtide-Session", binding))
 }
 
 priv fn login(req: http.Request, now: i64, dummy: str) -> http.StaticReply
@@ -31,7 +31,7 @@ priv fn login(req: http.Request, now: i64, dummy: str) -> http.StaticReply
     let token = credentials.token()
     let digest = credentials.digest(token) ?? return status(500)
     storage.create_session(user.id, digest, now, now + SESSION_SECONDS.to_i64())?
-    cookie(token, SESSION_SECONDS)
+    cookie(token, SESSION_SECONDS, digest[0..32])
 }
 
 priv fn item_id(path: str, prefix: str) -> Option<i64> {
@@ -75,10 +75,12 @@ priv fn route(req: http.Request, root: str, dummy: str, scanning: std.sync.Atomi
     let header = req.header("Cookie") ?? return status(401)
     let token = http.Cookie.get(header, "redtide") ?? return status(401)
     let digest = credentials.digest(token) ?? return status(401)
+    if req.header("X-Redtide-Session") is .Some(binding) && binding != digest[0..32] { return status(401) }
     let user = storage.session(digest, now)? ?? return status(401)
+    if path == "/api/session" && read { return status(204) }
     if path == "/api/logout" && method is .Post {
         storage.revoke(digest)?
-        return cookie("", 0)
+        return cookie("", 0, "")
     }
     if path == "/api/library" && read {
         let data = protocol.Library { username: user.username, items: storage.list(user.id)? }
@@ -102,7 +104,15 @@ priv fn route(req: http.Request, root: str, dummy: str, scanning: std.sync.Atomi
     if method is .Put && item_id(path, "/api/progress/") is .Some(id) {
         let data = req.json<protocol.Progress>() ?? return status(400)
         if data.position_ms > std.i64.MAX.to_u64() { return status(400) }
-        if !storage.set_position(user.id, id, data.position_ms)? { return status(404) }
+        let sequence = match req.header("X-Redtide-Sequence") {
+            .Some(raw) => {
+                let seq = std.num.parse_u32(raw) ?? return status(400)
+                if seq == 0 { return status(400) }
+                seq
+            }
+            .None => 0u32
+        }
+        if !storage.set_position(user.id, id, data.position_ms, writer: digest, sequence: sequence)? { return status(404) }
         return response(http.Response.no_content())
     }
     status(404)
