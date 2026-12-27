@@ -79,7 +79,7 @@ pub fn play(mut m: Model, path: str, title: str, start_ms: u64) {
     load(mut m)
 }
 
-priv fn seek(mut m: Model, position_ms: u64) {
+pub fn seek(mut m: Model, position_ms: u64) {
     if !active(m.status) || m.duration_ms == 0 { return }
     m.position_ms = std.num.min(position_ms, m.duration_ms)
     m.outbox.push(.Seek { position_ms: m.position_ms })
@@ -94,7 +94,11 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.save = .Idle
             m.session = .SigningOut(request(mut m, "POST", "/api/logout", ""))
         }
-        .Refresh => if m.session is .Library | .Unavailable { refresh(mut m) }
+        .Refresh => match m.session {
+            .Library => m.session = .Scanning(request(mut m, "POST", "/api/rescan", ""))
+            .Unavailable => refresh(mut m)
+            _ => {}
+        }
         .Page(page) => if m.session is .Library && page <= m.library.items.len().saturating_sub(1) / PAGE_SIZE { m.page = page }
         .Select(index) => select_video(mut m, index)
         .SaveAgain => if m.save is .Failed(index) { save(mut m, index) }

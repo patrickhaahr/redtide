@@ -20,7 +20,10 @@ priv fn button(mut v: ui.View<Msg>, key: str, text: str, width: f32, msg: Msg, p
     v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(44.0), style, align: .Center, justify: .Center }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
-        v.text("label", text, label(mut v, 14.0, ui.FACE_SEMIBOLD, if primary { background() } else { paper() }))
+        v.text_box("label", text, .Fill, .Hug, v.style(ui.Style {
+            font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center)
+            color: .Some(if primary { background() } else { paper() })
+        }))
     }
 }
 
@@ -100,6 +103,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                     let message = match m.session {
                         .SigningIn(_) => "Signing in…"
                         .SigningOut(_) => "Signing out…"
+                        .Scanning(_) => "Scanning your library…"
                         _ => "Loading library…"
                     }
                     v.text("waiting", message, label(mut v, 16.0, ui.FACE_MEDIUM, muted()))

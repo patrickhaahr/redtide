@@ -112,7 +112,8 @@ test "the library can open the final film in a thousand-item catalog at phone wi
         items.push(protocol.Video { id: i.to_i64() + 1, title: "Flight ${i + 1}", position_ms: 0 })
     }
     send(mut m, .Refresh)
-    response(mut m, 3, 200, std.json.encode(protocol.Library { username: "Ava", items: move items }))
+    response(mut m, 3, 204, "")
+    response(mut m, 4, 200, std.json.encode(protocol.Library { username: "Ava", items: move items }))
     let w = ui.Scene.open<Msg>(128, 320.0, 480.0)
     w.prefer(.Instant)
     let sh = ui.FakeShell {}
@@ -128,6 +129,28 @@ test "the library can open the final film in a thousand-item catalog at phone wi
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     assert w.rect_of(next) is .None
     send(mut m, .Select(999))
-    assert m.outbox[1] is .Load { path: "/api/media/1000", .. }
+    assert m.outbox[2] is .Load { path: "/api/media/1000", .. }
     assert m.title == "Flight 1000"
+}
+
+test "refresh scans the folder before displaying newly added videos" {
+    let m = signed_in()
+    send(mut m, .Refresh)
+    assert m.outbox[0] is .Request { method: "POST", path: "/api/rescan", .. }
+    response(mut m, 3, 204, "")
+    assert m.outbox[1] is .Request { method: "GET", path: "/api/library", .. }
+    response(mut m, 4, 200, library_json())
+    assert m.session is .Library
+}
+
+test "outlined button labels leave room for browser glyph metrics" {
+    let m = signed_in()
+    let w = ui.Scene.open<Msg>(128, 320.0, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let logout = ui.key("home").child("library").child("header").child("logout")
+    let .Some(box) = w.rect_of(logout) else { assert false; return }
+    let .Some(text) = w.rect_of(logout.child("label")) else { assert false; return }
+    assert text.w >= 74.0 && text.w <= box.w
 }

@@ -5,6 +5,7 @@ enum Session {
     Demo
     SignIn
     SigningIn(u32)
+    Scanning(u32)
     Fetching(u32)
     Library
     Unavailable
@@ -98,6 +99,11 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
                     _ => "Could not sign in. Try again."
                 }
             }
+        }
+        .Scanning(pending) if id == pending => match status {
+            204 => refresh(mut m)
+            401 => clear_session(mut m, expired)
+            _ => m.session = .Unavailable
         }
         .Fetching(pending) if id == pending => {
             if status == 401 {
