@@ -80,7 +80,7 @@ pub fn main() -> u8 {
                 1
             }
             credentials.Error.InvalidPassword => {
-                std.sys.Stdio.eprintln("Enter a password between 1 and 1024 bytes.")
+                std.sys.Stdio.eprintln("Enter 1 to 1024 bytes of UTF-8 without control characters or line separators.")
                 1
             }
             credentials.Error.Unavailable | credentials.Error.InvalidToken => {
