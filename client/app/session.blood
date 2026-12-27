@@ -2,7 +2,6 @@ namespace app
 
 @derive(Copy)
 enum Session {
-    Demo
     SignIn
     SigningIn(u32)
     Scanning(u32)
@@ -78,8 +77,6 @@ priv fn clear_session(mut m: Model, notice: str) {
     m.library = protocol.Library { username: "", items: [] }
     m.position_ms = 0
     m.duration_ms = 0
-    m.title = ""
-    m.path = ""
     m.notice = notice.clone()
 }
 
@@ -138,10 +135,8 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
 
 priv fn select_video(mut m: Model, index: u64) {
     if !(m.session is .Library) || index >= m.library.items.len() { return }
-    let item = m.library.items[index]
-    let path = "/api/media/${item.id}"
-    let title = item.title.clone()
-    let resume = item.position_ms
     m.session = .Watching(index)
-    play(mut m, path, title, resume)
+    m.position_ms = m.library.items[index].position_ms
+    m.duration_ms = 0
+    load(mut m)
 }

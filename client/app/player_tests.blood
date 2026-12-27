@@ -5,26 +5,26 @@ priv fn send(mut m: Model, move msg: Msg) {
 }
 
 test "play and pause follow decoder feedback, replay restarts at zero" {
-    let m = demo("/film.mp4")
-    send(mut m, .Toggle)
+    let m = signed_in()
+    send(mut m, .Select(0))
     assert m.status is .Loading
-    assert m.outbox[0] is .Load { epoch: 1, path: "/film.mp4", start_ms: 0 }
+    assert m.outbox[0] is .Load { epoch: 1, path: "/api/media/8", start_ms: 41000 }
     feedback(mut m, 1, .Playing, 4300, 90000)
     send(mut m, .Toggle)
     assert m.outbox[1] is .Pause { paused: true }
     feedback(mut m, 1, .Paused, 4400, 90000)
     send(mut m, .Toggle)
-    assert m.outbox[2] is .Pause { paused: false }
+    assert m.outbox[3] is .Pause { paused: false }
     feedback(mut m, 1, .Ended, 90000, 90000)
     assert m.status is .Ended
-    assert m.outbox[3] is .Close
+    assert m.outbox[5] is .Close
     send(mut m, .Toggle)
-    assert m.outbox[4] is .Load { epoch: 2, start_ms: 0, .. }
+    assert m.outbox[6] is .Load { epoch: 2, start_ms: 0, .. }
 }
 
 test "seek buttons and scrubbing remain inside the film" {
-    let m = demo("/film.mp4")
-    play(mut m, "/film.mp4", "Film", 1000)
+    let m = signed_in()
+    send(mut m, .Select(0))
     feedback(mut m, m.epoch, .Playing, 1000, 90000)
     send(mut m, .Rewind)
     assert m.outbox[1] is .Seek { position_ms: 0 }
@@ -34,14 +34,14 @@ test "seek buttons and scrubbing remain inside the film" {
 }
 
 test "cancel and retry reject old host events and late timeouts" {
-    let m = demo("/film.mp4")
-    send(mut m, .Toggle)
+    let m = signed_in()
+    send(mut m, .Select(0))
     send(mut m, .Back)
     assert m.status is .Idle
     assert m.outbox[1] is .Close
     feedback(mut m, 1, .Playing, 500, 93000)
     assert m.status is .Idle
-    send(mut m, .Toggle)
+    send(mut m, .Select(0))
     send(mut m, .Timeout(m.epoch))
     assert m.status is .Failed
     let stale = m.epoch
@@ -58,13 +58,13 @@ test "cancel and retry reject old host events and late timeouts" {
 }
 
 test "the narrow player routes buttons, timeline gestures and keyboard controls" {
-    let m = demo("/film.mp4")
+    let m = signed_in()
     let w = ui.Scene.open<Msg>(64, 320.0, 480.0)
     w.prefer(.Instant)
     let sh = ui.FakeShell {}
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     let player = ui.key("player")
-    w.input_with(mut m, .Activate { id: player.child("prompt").child("play") }, draw, on)
+    send(mut m, .Select(0))
     assert m.status is .Loading
     feedback(mut m, 1, .Playing, 4300, 90000)
     w.invalidate()
@@ -88,11 +88,11 @@ test "the narrow player routes buttons, timeline gestures and keyboard controls"
 }
 
 test "leaving the finished screen clears the previous resume point" {
-    let m = demo("/film.mp4")
-    send(mut m, .Toggle)
+    let m = signed_in()
+    send(mut m, .Select(0))
     feedback(mut m, 1, .Playing, 89900, 90000)
     feedback(mut m, 1, .Ended, 90000, 90000)
     send(mut m, .Back)
-    send(mut m, .Toggle)
-    assert m.outbox[2] is .Load { start_ms: 0, .. }
+    send(mut m, .Select(0))
+    assert m.outbox[3] is .Load { start_ms: 0, .. }
 }

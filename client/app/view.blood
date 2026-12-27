@@ -85,11 +85,11 @@ pub fn announcement(m: Model) -> str {
         .Unavailable => "Could not load your library"
         .Library if m.library.items.is_empty() => "Add MP4 files to the server folder, then select Refresh."
         .Library => "Library"
-        .Demo | .Watching(_) => match m.status {
+        .Watching(index) => match m.status {
             .Loading => "Loading video…"
             .Failed => "Could not play this video"
             .Ended => "Playback finished"
-            _ => m.title.clone()
+            _ => m.library.items[index].title.clone()
         }
     }
 }
@@ -104,7 +104,7 @@ priv fn prompt(m: Model, mut v: ui.View<Msg>) {
             }
             .Ended => button(mut v, "replay", "Replay", 132.0, .Toggle, true)
             .Loading => v.text("loading", announcement(m), label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
-            _ => button(mut v, "play", "Play", 132.0, .Toggle, true)
+            _ => {}
         }
     }
 }
@@ -114,7 +114,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     let height = v.height()
     let pad = if width < 540.0 { 12.0 } else { 24.0 }
     let base = v.style(ui.Style { bg: .Some(background()), clip_children: true })
-    if !(m.session is .Watching(_) | .Demo) {
+    let .Watching(index) = m.session else {
         v.col("home", ui.Box { h: .Fill, align: .Center, justify: .Center, style: base }) { mut v =>
             match m.session {
                 .SignIn => sign_in(m, mut v, width, pad)
@@ -131,15 +131,15 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Back)
     v.col("player", ui.Box { h: .Fill, style: base }) { mut v =>
         v.row("header", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), gap: 16.0 }) { mut v =>
-            if !(m.status is .Idle) { button(mut v, "back", "Back", 68.0, .Back, false) }
+            button(mut v, "back", "Back", 68.0, .Back, false)
             let title = label(mut v, 16.0, ui.FACE_SEMIBOLD, paper())
             v.col("title", ui.Box { h: .Fixed(21.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                v.text_box("name", m.title, .Fill, .Hug, title)
+                v.text_box("name", m.library.items[index].title, .Fill, .Hug, title)
                 v.describe_heading()
             }
             if m.save is .Failed(_) {
                 button(mut v, "retry", "Retry save", 114.0, .SaveAgain, false)
-            } else if width >= 480.0 || m.status is .Idle {
+            } else if width >= 480.0 {
                 v.text_box("brand", "Redtide", .Fixed(85.0), .Hug, label(mut v, 19.0, ui.FACE_BOLD, coral()))
             }
         }

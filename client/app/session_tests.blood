@@ -102,7 +102,7 @@ test "offline progress has a retry and expiry closes the active video" {
     response(mut m, 4, 401, "")
     assert m.outbox[3] is .Close
     assert m.session is .SignIn && m.library.items.is_empty()
-    assert m.title.is_empty() && m.path.is_empty() && m.status is .Idle
+    assert m.status is .Idle
 }
 
 test "the library can open the final film in a thousand-item catalog at phone width" {
@@ -130,7 +130,9 @@ test "the library can open the final film in a thousand-item catalog at phone wi
     assert w.rect_of(next) is .None
     send(mut m, .Select(999))
     assert m.outbox[2] is .Load { path: "/api/media/1000", .. }
-    assert m.title == "Flight 1000"
+    assert announcement(m) == "Loading video…"
+    feedback(mut m, m.epoch, .Playing, 0, 90000)
+    assert announcement(m) == "Flight 1000"
 }
 
 test "refresh scans the folder before displaying newly added videos" {

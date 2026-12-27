@@ -31,7 +31,7 @@ pub enum Msg {
 }
 
 pub struct Model {
-    session: Session = .Demo
+    session: Session
     save: Save = .Idle
     probe: Option<u32> = .None
     library: protocol.Library = protocol.Library { username: "", items: [] }
@@ -46,12 +46,6 @@ pub struct Model {
     pub position_ms: u64 = 0
     pub duration_ms: u64 = 0
     pub image: ui.ImageId = ui.ImageId.none()
-    pub title: str = ""
-    pub path: str = ""
-}
-
-pub fn demo(path: str) -> Model {
-    Model { path: path.clone(), title: std.path.file_name(path) ?? "Video" }
 }
 
 priv fn active(status: Status) -> bool {
@@ -69,18 +63,10 @@ priv fn close(mut m: Model, next: Status) {
 }
 
 priv fn load(mut m: Model) {
+    let .Watching(index) = m.session else { return }
     m.epoch += 1
     m.status = .Loading
-    m.outbox.push(.Load { epoch: m.epoch, path: m.path.clone(), start_ms: m.position_ms })
-}
-
-pub fn play(mut m: Model, path: str, title: str, start_ms: u64) {
-    close(mut m, .Idle)
-    m.path = path.clone()
-    m.title = title.clone()
-    m.position_ms = start_ms
-    m.duration_ms = 0
-    load(mut m)
+    m.outbox.push(.Load { epoch: m.epoch, path: "/api/media/${m.library.items[index].id}", start_ms: m.position_ms })
 }
 
 pub fn seek(mut m: Model, position_ms: u64) {
@@ -108,9 +94,9 @@ priv fn transition(mut m: Model, msg: Msg) {
         .SaveAgain => if m.save is .Failed(index) { save(mut m, index) }
         .Tick(epoch) => if epoch == m.epoch && active(m.status) { persist(mut m, false) }
         .Toggle => match m.status {
-            .Idle | .Failed | .Ended => load(mut m)
+            .Failed | .Ended => load(mut m)
             .Playing | .Paused => m.outbox.push(.Pause { paused: m.status is .Playing })
-            .Loading => {}
+            .Idle | .Loading => {}
         }
         .Back => {
             if active(m.status) { persist(mut m, false) }
