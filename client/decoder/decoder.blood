@@ -12,6 +12,7 @@ pub linear struct Player {
     priv status: Status = .Loading,
     priv position: u64 = 0,
     priv duration: u64 = 0,
+    priv seek_deadline_ns: Option<u64> = .None,
     priv geometry: std.bytes.Bytes = std.bytes.Bytes.zeroed(16)
 }
 
@@ -148,6 +149,8 @@ pub fn Player.seek(mut p: Player, position_ms: u64) needs { Mpv } fails { Error 
         let time = string_arg(seconds(position_ms))?
         command(p.handle, [c"seek".as_ptr(), time.as_ptr(), c"absolute+exact".as_ptr(), 0u64])?
     }
+    p.position = position_ms
+    p.seek_deadline_ns = .Some(std.perf.now_ns().saturating_add(15_000_000_000))
 }
 
 pub fn Player.position_ms(p: Player) -> u64 { p.position }
@@ -178,7 +181,9 @@ pub fn Player.poll(mut p: Player) -> Status needs { Mpv } {
             p.status = .Failed
             return .Failed
         }
-        if event.kind == MPV_EVENT_PLAYBACK_RESTART && p.status is .Loading {
+        if event.kind == MPV_EVENT_PLAYBACK_RESTART {
+            p.seek_deadline_ns = .None
+            if !(p.status is .Loading) { continue }
             let width = 0.0f64
             if Mpv.property(p.handle, c"width", MPV_FORMAT_DOUBLE, mut width) < 0 || !(width > 0.0) {
                 p.status = .Failed
@@ -188,7 +193,9 @@ pub fn Player.poll(mut p: Player) -> Status needs { Mpv } {
             p.status = .Playing
         }
     }
-    if p.status is .Playing || p.status is .Paused {
+    if p.seek_deadline_ns is .Some(deadline) {
+        if std.perf.now_ns() >= deadline { p.status = .Failed }
+    } else if p.status is .Playing || p.status is .Paused {
         p.position = time_ms(p.handle, c"time-pos", p.position)
     }
     p.status

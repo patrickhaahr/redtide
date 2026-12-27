@@ -22,15 +22,32 @@ test "play and pause follow decoder feedback, replay restarts at zero" {
     assert m.outbox[6] is .Load { epoch: 2, start_ms: 0, .. }
 }
 
+test "a burst of seeks queues only its final target and keeps pause in order" {
+    let m = signed_in()
+    send(mut m, .Select(0))
+    feedback(mut m, 1, .Playing, 1000, 90000)
+    m.outbox.clear()
+    for _i in 0..4 { send(mut m, .Forward) }
+    send(mut m, .Toggle)
+    send(mut m, .Rewind)
+    assert m.outbox.len() == 3
+    assert m.outbox[0] is .Seek { position_ms: 41000 }
+    assert m.outbox[1] is .Pause { paused: true }
+    assert m.outbox[2] is .Seek { position_ms: 31000 }
+}
+
 test "seek buttons and scrubbing remain inside the film" {
     let m = signed_in()
     send(mut m, .Select(0))
     feedback(mut m, m.epoch, .Playing, 1000, 90000)
     send(mut m, .Rewind)
     assert m.outbox[1] is .Seek { position_ms: 0 }
+    m.outbox.clear()
     send(mut m, .Seek(89000))
+    assert m.outbox[0] is .Seek { position_ms: 89000 }
+    m.outbox.clear()
     send(mut m, .Forward)
-    assert m.outbox[3] is .Seek { position_ms: 90000 }
+    assert m.outbox[0] is .Seek { position_ms: 90000 }
 }
 
 test "cancel and retry reject old host events and late timeouts" {

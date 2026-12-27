@@ -72,6 +72,8 @@ priv fn load(mut m: Model) {
 pub fn seek(mut m: Model, position_ms: u64) {
     if !active(m.status) || m.duration_ms == 0 { return }
     m.position_ms = std.num.min(position_ms, m.duration_ms)
+    let n = m.outbox.len()
+    if n > 0 && m.outbox[n - 1] is .Seek { .. } { m.outbox.truncate(n - 1) }
     m.outbox.push(.Seek { position_ms: m.position_ms })
 }
 
