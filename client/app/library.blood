@@ -67,7 +67,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
         }
         if m.session is .Unavailable {
             v.col("offline", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 18.0 }) { mut v =>
-                v.text("notice", "Could not load your library", label(mut v, 17.0, ui.FACE_SEMIBOLD, paper()))
+                v.text("notice", announcement(m), label(mut v, 17.0, ui.FACE_SEMIBOLD, paper()))
                 v.describe_live_polite()
                 button(mut v, "retry", "Retry", 132.0, .Refresh, true)
             }
@@ -83,7 +83,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
             }
         }
         if count == 0 {
-            v.text_box("empty", "Add MP4 files to the server folder, then select Refresh.", .Fill, .Hug, label(mut v, 15.0, ui.FACE_REGULAR, muted()))
+            v.text_box("empty", announcement(m), .Fill, .Hug, label(mut v, 15.0, ui.FACE_REGULAR, muted()))
             return
         }
         let first = m.page * PAGE_SIZE

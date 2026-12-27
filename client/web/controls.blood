@@ -55,6 +55,9 @@ priv fn create(mut js: browser.Scope, node: ui.engine.A11yNode, label: str, list
 }
 
 fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    let notice = js.element("notice")
+    let text = app.announcement(s.model)
+    if js.read_text(notice, c"textContent") != text { js.set_text(notice, c"textContent", text) }
     if s.video is .Some(video) {
         let visible = !s.surface.surfaces.is_empty()
         js.set(video.element, c"hidden", if visible { browser.FALSE } else { browser.TRUE })
@@ -82,6 +85,7 @@ fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
         if label == "Playback position" {
             js.set_number(el, c"max", s.model.duration_ms.to_f64())
             js.set_number(el, c"value", s.model.position_ms.to_f64())
+            js.set_text(el, c"ariaValueText", "${app.timestamp(s.model.position_ms)} of ${app.timestamp(s.model.duration_ms)}")
         }
         s.controls.push(node)
     }
@@ -158,7 +162,7 @@ priv fn swipe(mut s: State, mut js: browser.Scope, event: browser.Value, kind: s
 priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { browser.Host } {
     if js.get(event, c"isComposing") == browser.TRUE || js.get(event, c"repeat") == browser.TRUE { return }
     let target = js.get(event, c"target")
-    let field = js.read_text(target, c"tagName") == "INPUT"
+    let field = js.read_text(target, c"tagName") == "INPUT" && js.read_text(target, c"type") != "range"
     let key = js.read_text(event, c"key")
     if !field && (key == "PageDown" || key == "PageUp") {
         let _ = js.call(event, c"preventDefault", [])

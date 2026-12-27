@@ -31,7 +31,7 @@ priv fn two_digits(value: u64) -> str {
     if value < 10 { "0$value" } else { "$value" }
 }
 
-priv fn timestamp(ms: u64) -> str {
+pub fn timestamp(ms: u64) -> str {
     let seconds = ms / 1000
     let minutes = seconds / 60
     let tail = two_digits(seconds % 60)
@@ -75,15 +75,35 @@ priv fn stage(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
     }
 }
 
-priv fn prompt(status: Status, mut v: ui.View<Msg>) {
+pub fn announcement(m: Model) -> str {
+    match m.session {
+        .SignIn => m.notice.clone()
+        .SigningIn(_) => "Signing in…"
+        .SigningOut(_) => "Signing out…"
+        .Scanning(_) => "Scanning your library…"
+        .Fetching(_) => "Loading library…"
+        .Unavailable => "Could not load your library"
+        .Library if m.library.items.is_empty() => "Add MP4 files to the server folder, then select Refresh."
+        .Library => "Library"
+        .Demo | .Watching(_) => match m.status {
+            .Loading => "Loading video…"
+            .Failed => "Could not play this video"
+            .Ended => "Playback finished"
+            _ => m.title.clone()
+        }
+    }
+}
+
+priv fn prompt(m: Model, mut v: ui.View<Msg>) {
     v.col("prompt", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 20.0 }) { mut v =>
-        match status {
+        match m.status {
             .Failed => {
-                v.text("error", "Could not play this video", label(mut v, 18.0, ui.FACE_SEMIBOLD, paper()))
+                v.text("error", announcement(m), label(mut v, 18.0, ui.FACE_SEMIBOLD, paper()))
+                v.describe_live_polite()
                 button(mut v, "retry", "Retry", 132.0, .Toggle, true)
             }
             .Ended => button(mut v, "replay", "Replay", 132.0, .Toggle, true)
-            .Loading => v.text("loading", "Loading video…", label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
+            .Loading => v.text("loading", announcement(m), label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
             _ => button(mut v, "play", "Play", 132.0, .Toggle, true)
         }
     }
@@ -100,13 +120,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 .SignIn => sign_in(m, mut v, width, pad)
                 .Library | .Unavailable => catalog(m, mut v, width, pad)
                 _ => {
-                    let message = match m.session {
-                        .SigningIn(_) => "Signing in…"
-                        .SigningOut(_) => "Signing out…"
-                        .Scanning(_) => "Scanning your library…"
-                        _ => "Loading library…"
-                    }
-                    v.text("waiting", message, label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
+                    v.text("waiting", announcement(m), label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
                     v.describe_live_polite()
                 }
             }
@@ -135,7 +149,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             stage(m, mut v, width, height)
             transport(m, mut v, width, pad)
         } else {
-            prompt(m.status, mut v)
+            prompt(m, mut v)
         }
     }
 }
