@@ -42,15 +42,28 @@ priv fn run(args: [str], scanning: view std.sync.Atomic<bool>) -> u8
     if port == 0 || port > 65535 { return usage() }
     credentials.init()?
     let db = args[1]
+    let lock = std.sys.Fs.open("${db}.lock", .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking) ?? {
+        std.sys.Stdio.eprintln("Could not lock $db. Stop any other Redtide server using it.")
+        return 1
+    }
+    if create {
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            return add_user(args[2])?
+        }
+    }
+    let listener = http.listen(port.to_u16())?
+    defer std.sys.Net.close(move listener) ?? ()
     provide { sql.sqlite.Open(db, readers: 2, busy_ms: 5000) } {
         storage.migrate(db)?
-        if create { return add_user(args[2])? }
         let root = args[2]
         catalog.scan(root)?
         let dummy = credentials.hash(credentials.token())?
         provide { Server(root, dummy, scanning) } {
             std.sys.Stdio.eprintln("Redtide on http://127.0.0.1:$port")
-            media.serve(port.to_u16())?
+            media.serve(listener)
         }
     }
     0

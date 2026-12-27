@@ -101,9 +101,7 @@ priv fn worker(listener: std.os.Fd) needs { Routes, std.sys.Net, std.sys.Fs, std
     }
 }
 
-pub fn serve(port: u16) needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
-    let listener = http.listen(port)?
-    defer std.sys.Net.close(move listener) ?? ()
+pub fn serve(listener: std.os.Fd) needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } {
     scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..12 {
