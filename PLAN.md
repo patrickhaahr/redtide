@@ -33,16 +33,33 @@ Each row builds on the previous one. Only P1 starts from trunk. These are planni
 
 ## P3. Give each viewer a private session and position
 
-- [ ] Index one trusted read-only folder at startup. Skip symlinks. Keep stable IDs for unchanged relative paths across restarts. Accept only catalog IDs from clients. Remove the fixture route.
-- [ ] Store users, media and progress keyed by user ID and media ID in [SQLite](https://github.com/anomalyco/blood/tree/2be9cb629007127ce459b0fe6cb4359863f5cc9d/pkg/sql/sqlite). Create accounts locally with a hidden password prompt. Use [libsodium Argon2id](https://doc.libsodium.org/password_hashing/default_phf) through Blood FFI given [Blood's crypto warning](https://github.com/anomalyco/blood/blob/2be9cb629007127ce459b0fe6cb4359863f5cc9d/std/crypto/README.md).
+### SQLite storage
+
+Use [SQLite](https://github.com/anomalyco/blood/tree/2be9cb629007127ce459b0fe6cb4359863f5cc9d/pkg/sql/sqlite) for the single Redtide server. Keep the database and its write-ahead log on local disk even when the media lives on a NAS. Revisit PostgreSQL if multiple hosts need to write to one database or measured write contention persists after batching.
+
+- [ ] Centralize queries and migrations in `server/storage/` using Blood's `sql.Db`. Share one `sql.sqlite.Open` pool with WAL enabled, dedicated readers and a bounded wait for the writer.
+- [ ] Normalize users, media and progress into separate tables. Enforce unique case-insensitive usernames, foreign keys and one progress row per `(user_id, media_id)`.
+- [ ] Apply versioned migrations transactionally. Before upgrading an existing schema, automatically create a consistent backup that includes committed WAL data. Abort the upgrade if backup fails.
+- [ ] Index one trusted read-only folder at startup. Skip symlinks. Give each item a persistent ID independent of its path. Preserve the ID on an unambiguous rename or move within the library. Never transfer watch history based on a reused filename alone.
+- [ ] Walk the filesystem outside write transactions. Commit scan updates in short batches so viewers can save progress between batches. Accept only catalog IDs from clients. Remove the fixture route.
+
+### Accounts and sessions
+
+- [ ] Create accounts locally with a hidden password prompt. Use [libsodium Argon2id](https://doc.libsodium.org/password_hashing/default_phf) through Blood FFI given [Blood's crypto warning](https://github.com/anomalyco/blood/blob/2be9cb629007127ce459b0fe6cb4359863f5cc9d/std/crypto/README.md).
 - [ ] Define shared Blood records for login, logout, library, stream and progress. Issue random expiring sessions. Use same-origin HttpOnly SameSite cookies on web and an in-memory credential on desktop. Derive the user from the session. Authenticate every media request including seeks. Keep credentials out of URLs and logs.
+
+### Verification
+
+- [ ] Upgrade a populated fixture and restore its backup separately. Verify accounts and progress in both. Force a migration failure and confirm the old schema and data remain usable.
+- [ ] During a rescan, browse the library and save distinct positions for two viewers. Require both saves to complete before the scan ends without lock errors. Kill the server mid-batch, restart and verify the last acknowledged positions, database integrity and a clean rescan without duplicate items.
+- [ ] Rename a watched file, move it to another folder in the library and put a different video at the original path. Rescan and verify both viewers' positions follow only the original video.
 - [ ] Verify bad passwords, expired and revoked sessions, missing files, traversal attempts and isolated progress. Run two real sessions against the same film, restart the server, sign in again and check both saved positions. Confirm logout blocks the next range request.
 - [ ] Time 20 authenticated library requests during playback with 1,000 indexed items on loopback. Investigate a median above 250 ms.
 
 ## P4. Finish the viewing flow
 
 - [ ] Share login, library, player and resume screens through `pkg/ui`. Bind the P1 player to authenticated streams on each host. Keep video inside the player with working controls. Save progress periodically and on pause or exit. Clear resume on completion. Cancel outstanding work on logout.
-- [ ] Test empty library, session expiry, server loss and retry. Document startup, account creation and the supported fixture format. Default to loopback. For a second device use an explicit private address behind trusted HTTPS with Secure cookies and restrict access to the local network. Keep the service off the public internet.
+- [ ] Test empty library, session expiry, server loss and retry. Document startup, account creation, local database placement, backup and restore, and the supported fixture format. Default to loopback. For a second device use an explicit private address behind trusted HTTPS with Secure cookies and restrict access to the local network. Keep the service off the public internet.
 - [ ] Sign in as A on web, pause at 90 seconds, then resume on Linux within five seconds of that point. Sign in as B and verify a fresh start. Play concurrently, log out A and verify B can still seek. Repeat after restarting the server. Record local and LAN results separately.
 - [ ] Repeat P1's first-frame probe over loopback and investigate more than one second of added median startup time.
 
