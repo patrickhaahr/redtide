@@ -1,0 +1,117 @@
+namespace app
+
+priv fn background() -> ui.Color { ui.Color.srgb(13, 16, 23, 1.0) }
+priv fn paper() -> ui.Color { ui.Color.srgb(250, 247, 241, 1.0) }
+priv fn muted() -> ui.Color { ui.Color.srgb(174, 182, 199, 1.0) }
+priv fn coral() -> ui.Color { ui.Color.srgb(255, 108, 94, 1.0) }
+
+priv fn label(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+}
+
+priv fn button(mut v: ui.View<Msg>, key: str, text: str, width: f32, msg: Msg, primary: bool) {
+    let fill = if primary { coral() } else { ui.Color.srgb(34, 39, 51, 1.0) }
+    let style = v.style(ui.Style {
+        bg: .Some(fill)
+        hover_bg: .Some(ui.Color.over_srgb(fill, paper(), 0.14))
+        pressed_bg: .Some(ui.Color.over_srgb(fill, paper(), 0.23))
+        radius: 12.0
+    })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(44.0), style, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe_click_label(text)
+        v.text("label", text, label(mut v, 14.0, ui.FACE_SEMIBOLD, if primary { background() } else { paper() }))
+    }
+}
+
+priv fn two_digits(value: u64) -> str {
+    if value < 10 { "0$value" } else { "$value" }
+}
+
+priv fn timestamp(ms: u64) -> str {
+    let seconds = ms / 1000
+    let minutes = seconds / 60
+    let tail = two_digits(seconds % 60)
+    if minutes < 60 { "$minutes:$tail" } else { "${minutes / 60}:${two_digits(minutes % 60)}:$tail" }
+}
+
+priv fn transport(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
+    let running = m.status is .Playing
+    let clock_w = if m.duration_ms >= 3600000 { 76.0 } else { 52.0 }
+    let track_w = std.num.max(24.0, width - (pad + clock_w + 8.0) * 2.0)
+    v.col("transport", ui.Box { gap: 8.0, pad: ui.Insets.xy(pad, 12.0) }) { mut v =>
+        v.row("time", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            let time = ui.Style { color: .Some(muted()), font: ui.Font.sized(13.0, ui.FACE_MONO) }
+            v.text_box("elapsed", timestamp(m.position_ms), .Fixed(clock_w), .Hug, v.style(time))
+            let spec = ui.kit.SliderSpec { max: m.duration_ms.to_f32(), width: track_w, disabled: m.duration_ms == 0 }
+            ui.kit.slider(mut v, "timeline", "Playback position", m.position_ms.to_f32(), spec, .Dark) { t =>
+                .Seek(t.to_u64())
+            }
+            v.text_box("duration", timestamp(m.duration_ms), .Fixed(clock_w), .Hug, v.style(ui.Style {
+                text_align: .Some(.Right), ..time
+            }))
+        }
+        v.row("buttons", ui.Box { gap: 12.0, justify: .Center }) { mut v =>
+            button(mut v, "rewind", "-10 s", 68.0, .Rewind, false)
+            button(mut v, "play", if running { "Pause" } else { "Play" }, 112.0, .Toggle, true)
+            button(mut v, "forward", "+10 s", 68.0, .Forward, false)
+        }
+    }
+}
+
+priv fn stage(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let frame_w = std.num.min(width, std.num.max(0.0, height - 164.0) * 16.0 / 9.0)
+    let frame_h = frame_w * 9.0 / 16.0
+    let black = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, 1.0)), clip_children: true })
+    v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: black }) { mut v =>
+        if m.image.is_none() {
+            v.surface("film", 1, .Fixed(frame_w), .Fixed(frame_h))
+        } else {
+            v.image("frame", ui.Size { w: frame_w, h: frame_h }, m.image)
+        }
+    }
+}
+
+priv fn prompt(status: Status, mut v: ui.View<Msg>) {
+    v.col("prompt", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 20.0 }) { mut v =>
+        match status {
+            .Failed => {
+                v.text("error", "Could not play this video", label(mut v, 18.0, ui.FACE_SEMIBOLD, paper()))
+                button(mut v, "retry", "Retry", 132.0, .Toggle, true)
+            }
+            .Ended => button(mut v, "replay", "Replay", 132.0, .Toggle, true)
+            .Loading => v.text("loading", "Loading video…", label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
+            _ => button(mut v, "play", "Play", 132.0, .Toggle, true)
+        }
+    }
+}
+
+pub fn draw(m: Model, mut v: ui.View<Msg>) {
+    let width = v.width()
+    let height = v.height()
+    let pad = if width < 540.0 { 12.0 } else { 24.0 }
+    v.key(.Space, ui.Mods {}, .Toggle)
+    v.key(.Escape, ui.Mods {}, .Back)
+    let base = v.style(ui.Style { bg: .Some(background()), clip_children: true })
+    v.col("player", ui.Box { h: .Fill, style: base }) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), gap: 16.0 }) { mut v =>
+            if !(m.status is .Idle) { button(mut v, "back", "Back", 68.0, .Back, false) }
+            let title = label(mut v, 16.0, ui.FACE_SEMIBOLD, paper())
+            v.col("title", ui.Box { h: .Fixed(21.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.text_box("name", m.title, .Fill, .Hug, title)
+                v.describe_heading()
+            }
+            if width >= 480.0 || m.status is .Idle {
+                v.text_box("brand", "Redtide", .Fixed(85.0), .Hug, label(mut v, 19.0, ui.FACE_BOLD, coral()))
+            }
+        }
+        if active(m.status) {
+            v.key(.Left, ui.Mods {}, .Rewind)
+            v.key(.Right, ui.Mods {}, .Forward)
+            stage(m, mut v, width, height)
+            transport(m, mut v, width, pad)
+        } else {
+            prompt(m.status, mut v)
+        }
+    }
+}

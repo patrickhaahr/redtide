@@ -1,0 +1,226 @@
+namespace decoder
+
+@derive(Copy, Eq, Show)
+pub enum Error { InvalidSource, Init, Command, Frame }
+
+@derive(Copy, Eq, Show)
+pub enum Status { Loading, Playing, Paused, Ended, Failed }
+
+pub linear struct Player {
+    priv handle: u64,
+    priv renderer: u64,
+    priv status: Status = .Loading,
+    priv position: u64 = 0,
+    priv duration: u64 = 0,
+    priv geometry: std.bytes.Bytes = std.bytes.Bytes.zeroed(16)
+}
+
+priv const MPV_RENDER_PARAM_API_TYPE: i32 = 1
+priv const MPV_RENDER_PARAM_SW_SIZE: i32 = 17
+priv const MPV_RENDER_PARAM_SW_FORMAT: i32 = 18
+priv const MPV_RENDER_PARAM_SW_STRIDE: i32 = 19
+priv const MPV_RENDER_PARAM_SW_POINTER: i32 = 20
+priv const MPV_FORMAT_DOUBLE: i32 = 5
+priv const MPV_EVENT_NONE: i32 = 0
+priv const MPV_EVENT_SHUTDOWN: i32 = 1
+priv const MPV_EVENT_END_FILE: i32 = 7
+priv const MPV_EVENT_PLAYBACK_RESTART: i32 = 21
+priv const MPV_EVENT_QUEUE_OVERFLOW: i32 = 24
+priv const MPV_END_FILE_REASON_EOF: i32 = 0
+priv const END_TOLERANCE_MS: u64 = 1500
+
+@repr(C)
+@derive(Copy)
+priv struct RenderParam { kind: i32 = 0, data: u64 = 0 }
+
+@repr(C)
+@derive(Copy)
+priv struct Event {
+    kind: i32 = 0,
+    error: i32 = 0,
+    reply: u64 = 0,
+    data: u64 = 0,
+}
+
+pub extern service Mpv {
+    priv fn create() -> u64 = "mpv_create"
+    priv fn initialize(handle: u64) -> i32 = "mpv_initialize"
+    priv fn destroy(handle: u64) = "mpv_terminate_destroy"
+    priv fn option(handle: u64, name: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "mpv_set_option_string"
+    priv fn command(handle: u64, @ptr args: [u64]) -> i32 = "mpv_command"
+    priv fn property(handle: u64, name: std.ffi.CStr, format: i32, mut value: f64) -> i32 = "mpv_get_property"
+    priv fn wait_event(handle: u64, timeout: f64) -> u64 = "mpv_wait_event"
+    priv fn copy_event(mut event: Event, src: u64, count: u64) -> u64 = "memcpy"
+    priv fn memset(@ptr mut bytes: [u8], value: i32, count: u64) -> u64 = "memset"
+    priv fn renderer(mut renderer: u64, handle: u64, @ptr params: [RenderParam]) -> i32 = "mpv_render_context_create"
+    priv fn update(renderer: u64) -> u64 = "mpv_render_context_update"
+    priv fn render(renderer: u64, @ptr params: [RenderParam]) -> i32 = "mpv_render_context_render"
+    priv fn release(renderer: u64) = "mpv_render_context_free"
+}
+
+priv fn option(handle: u64, name: std.ffi.CStr, value: std.ffi.CStr) needs { Mpv } fails { Error } {
+    if Mpv.option(handle, name, value) < 0 { fail Error.Init }
+}
+
+priv fn command(handle: u64, args: [u64]) needs { Mpv } fails { Error } {
+    if Mpv.command(handle, args) < 0 { fail Error.Command }
+}
+
+priv fn string_arg(value: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Error } {
+    std.ffi.CStr.from_str(value) ?? { fail Error.InvalidSource }
+}
+
+priv fn seconds(ms: u64) -> str {
+    "${ms.to_f64() / 1000.0}"
+}
+
+priv fn valid_input(source: str, token: str) -> bool {
+    if source.len == 0 || source.contains("\r") || source.contains("\n") || source.contains("\0") { return false }
+    if !source.starts_with("https://") && !source.starts_with("http://") {
+        return token.len == 0 && !source.contains("://")
+    }
+    let bytes: [u8] = token
+    for ch in bytes {
+        if !std.text.is_ascii_alnum(ch) && ch != 45 && ch != 95 { return false }
+    }
+    true
+}
+
+pub fn Player.open(source: str, token: str, start_ms: u64) -> Player needs { Mpv } fails { Error } {
+    if !valid_input(source, token) { fail Error.InvalidSource }
+    let handle = Mpv.create()
+    if handle == 0 { fail Error.Init }
+    errdefer Mpv.destroy(handle)
+    option(handle, c"config", c"no")?
+    option(handle, c"load-scripts", c"no")?
+    option(handle, c"ytdl", c"no")?
+    option(handle, c"autoload-files", c"no")?
+    option(handle, c"access-references", c"no")?
+    option(handle, c"demuxer", c"lavf")?
+    option(handle, c"demuxer-lavf-format", c"mov")?
+    option(handle, c"vo", c"libmpv")?
+    option(handle, c"video-timing-offset", c"0")?
+    option(handle, c"network-timeout", c"10")?
+    option(handle, c"curl-max-redirects", c"0")?
+    option(handle, c"stream-lavf-o", c"max_redirects=0")?
+    provide { std.mem.Arena } {
+        if token.len != 0 {
+            option(handle, c"http-header-fields", string_arg("Cookie: redtide=${token}")?)?
+        }
+        if start_ms > 0 { option(handle, c"start", string_arg(seconds(start_ms))?)? }
+    }
+    if Mpv.initialize(handle) < 0 { fail Error.Init }
+    let renderer = 0u64
+    let params = [RenderParam { kind: MPV_RENDER_PARAM_API_TYPE, data: c"sw".as_ptr() }, RenderParam {}]
+    if Mpv.renderer(mut renderer, handle, params) < 0 { fail Error.Init }
+    errdefer Mpv.release(renderer)
+    provide { std.mem.Arena } {
+        let uri = if source.starts_with("/") || source.contains("://") {
+            string_arg(source)?
+        } else {
+            string_arg("./${source}")?
+        }
+        command(handle, [c"loadfile".as_ptr(), uri.as_ptr(), 0u64])?
+    }
+    Player { handle, renderer, position: start_ms }
+}
+
+pub fn Player.close(move p: Player) needs { Mpv } {
+    let Player { handle, renderer, .. } = move p
+    Mpv.release(renderer)
+    Mpv.destroy(handle)
+}
+
+pub fn Player.pause(mut p: Player, paused: bool) needs { Mpv } fails { Error } {
+    if !(p.status is .Playing || p.status is .Paused) { fail Error.Command }
+    let value = if paused { c"yes" } else { c"no" }
+    command(p.handle, [c"set".as_ptr(), c"pause".as_ptr(), value.as_ptr(), 0u64])?
+    p.status = if paused { .Paused } else { .Playing }
+}
+
+pub fn Player.seek(mut p: Player, position_ms: u64) needs { Mpv } fails { Error } {
+    if !(p.status is .Playing || p.status is .Paused) { fail Error.Command }
+    if p.duration != 0 && position_ms >= p.duration {
+        p.status = .Ended
+        return
+    }
+    provide { std.mem.Arena } {
+        let time = string_arg(seconds(position_ms))?
+        command(p.handle, [c"seek".as_ptr(), time.as_ptr(), c"absolute+exact".as_ptr(), 0u64])?
+    }
+}
+
+pub fn Player.position_ms(p: Player) -> u64 { p.position }
+pub fn Player.duration_ms(p: Player) -> u64 { p.duration }
+
+priv fn time_ms(handle: u64, name: std.ffi.CStr, fallback: u64) -> u64 needs { Mpv } {
+    let value = 0.0f64
+    if Mpv.property(handle, name, MPV_FORMAT_DOUBLE, mut value) < 0 || !(value >= 0.0 && value < 1.0e15) {
+        return fallback
+    }
+    (value * 1000.0 + 0.5).to_u64()
+}
+
+pub fn Player.poll(mut p: Player) -> Status needs { Mpv } {
+    if p.status is .Ended || p.status is .Failed { return p.status }
+    loop {
+        let event = Event {}
+        let _ = Mpv.copy_event(mut event, Mpv.wait_event(p.handle, 0.0), std.mem.size_of<Event>())
+        if event.kind == MPV_EVENT_NONE { break }
+        if event.kind == MPV_EVENT_END_FILE && event.data != 0 {
+            let reason = Event {}
+            let _ = Mpv.copy_event(mut reason, event.data, std.mem.size_of<i32>())
+            let near_end = p.duration > 0 && p.duration.saturating_sub(p.position) <= END_TOLERANCE_MS
+            p.status = if reason.kind == MPV_END_FILE_REASON_EOF && near_end { .Ended } else { .Failed }
+            return p.status
+        }
+        if event.kind == MPV_EVENT_SHUTDOWN || event.kind == MPV_EVENT_QUEUE_OVERFLOW {
+            p.status = .Failed
+            return .Failed
+        }
+        if event.kind == MPV_EVENT_PLAYBACK_RESTART && p.status is .Loading {
+            let width = 0.0f64
+            if Mpv.property(p.handle, c"width", MPV_FORMAT_DOUBLE, mut width) < 0 || !(width > 0.0) {
+                p.status = .Failed
+                return .Failed
+            }
+            p.duration = time_ms(p.handle, c"duration", 0)
+            p.status = .Playing
+        }
+    }
+    if p.status is .Playing || p.status is .Paused {
+        p.position = time_ms(p.handle, c"time-pos", p.position)
+    }
+    p.status
+}
+
+priv fn buffer_address(mut bytes: [u8]) -> u64 needs { Mpv } {
+    Mpv.memset(mut bytes, 0, 0)
+}
+
+pub fn Player.render(mut p: Player, mut rgba: [u8], width: u64, height: u64) -> bool needs { Mpv } fails { Error } {
+    if width == 0 || width > 16384 || height == 0 || height > 16384 || rgba.len != width * height * 4 {
+        fail Error.Frame
+    }
+    if Mpv.update(p.renderer) & 1 == 0 { return false }
+    p.geometry.put_u32_le(0, width.to_u32())
+    p.geometry.put_u32_le(4, height.to_u32())
+    p.geometry.put_u64_le(8, width * 4)
+    let size = buffer_address(mut p.geometry.slice_mut(0, 16))
+    let pixels = buffer_address(mut rgba)
+    if pixels & 3 != 0 || size & 7 != 0 { fail Error.Frame }
+    let params = [
+        RenderParam { kind: MPV_RENDER_PARAM_SW_SIZE, data: size },
+        RenderParam { kind: MPV_RENDER_PARAM_SW_FORMAT, data: c"rgb0".as_ptr() },
+        RenderParam { kind: MPV_RENDER_PARAM_SW_STRIDE, data: size + 8 },
+        RenderParam { kind: MPV_RENDER_PARAM_SW_POINTER, data: pixels },
+        RenderParam {}
+    ]
+    if Mpv.render(p.renderer, params) < 0 { fail Error.Frame }
+    let i = 3u64
+    while i < rgba.len {
+        rgba[i] = 255
+        i += 4
+    }
+    true
+}

@@ -1,0 +1,113 @@
+namespace app
+
+@derive(Copy, Eq)
+pub enum Status { Idle, Loading, Playing, Paused, Ended, Failed }
+
+pub enum Action {
+    Load { epoch: u32, path: str, start_ms: u64 }
+    Pause { paused: bool }
+    Seek { position_ms: u64 }
+    Close
+}
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Toggle
+    Rewind
+    Forward
+    Seek(u64)
+    Back
+    Timeout(u32)
+    Report { epoch: u32, status: Status, position_ms: u64, duration_ms: u64 }
+}
+
+pub struct Model {
+    pub outbox: Vec<Action> = []
+    pub epoch: u32 = 0
+    pub status: Status = .Idle
+    pub position_ms: u64 = 0
+    pub duration_ms: u64 = 0
+    pub image: ui.ImageId = ui.ImageId.none()
+    pub title: str = ""
+    pub path: str = ""
+}
+
+pub fn demo(path: str) -> Model {
+    Model { path: path.clone(), title: std.path.file_name(path) ?? "Video" }
+}
+
+priv fn active(status: Status) -> bool {
+    status is .Playing || status is .Paused
+}
+
+priv fn close(mut m: Model, next: Status) {
+    if active(m.status) || m.status is .Loading {
+        m.outbox.push(.Close)
+    }
+    m.status = next
+}
+
+priv fn load(mut m: Model) {
+    m.epoch += 1
+    m.status = .Loading
+    m.outbox.push(.Load { epoch: m.epoch, path: m.path.clone(), start_ms: m.position_ms })
+}
+
+pub fn play(mut m: Model, path: str, title: str, start_ms: u64) {
+    close(mut m, .Idle)
+    m.path = path.clone()
+    m.title = title.clone()
+    m.position_ms = start_ms
+    m.duration_ms = 0
+    load(mut m)
+}
+
+priv fn seek(mut m: Model, position_ms: u64) {
+    if !active(m.status) || m.duration_ms == 0 { return }
+    m.position_ms = std.num.min(position_ms, m.duration_ms)
+    m.outbox.push(.Seek { position_ms: m.position_ms })
+}
+
+priv fn transition(mut m: Model, msg: Msg) {
+    match msg {
+        .Toggle => match m.status {
+            .Idle | .Failed | .Ended => load(mut m)
+            .Playing | .Paused => m.outbox.push(.Pause { paused: m.status is .Playing })
+            .Loading => {}
+        }
+        .Back => close(mut m, .Idle)
+        .Timeout(epoch) => {
+            if m.status is .Loading && epoch == m.epoch { close(mut m, .Failed) }
+        }
+        .Seek(position_ms) => seek(mut m, position_ms)
+        .Rewind => seek(mut m, m.position_ms.saturating_sub(10000))
+        .Forward => seek(mut m, m.position_ms.saturating_add(10000))
+        .Report { epoch, status, position_ms, duration_ms } => {
+            if epoch != m.epoch || !(active(m.status) || m.status is .Loading) { return }
+            match status {
+                .Playing | .Paused => {
+                    m.status = status
+                    if duration_ms > 0 { m.duration_ms = duration_ms }
+                    m.position_ms = std.num.min(position_ms, m.duration_ms)
+                }
+                .Ended => {
+                    m.position_ms = 0
+                    close(mut m, .Ended)
+                }
+                .Failed => close(mut m, .Failed)
+                .Idle | .Loading => {}
+            }
+        }
+    }
+}
+
+pub fn feedback(mut m: Model, epoch: u32, status: Status, position_ms: u64, duration_ms: u64) {
+    transition(mut m, .Report { epoch, status, position_ms, duration_ms })
+}
+
+pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let epoch = m.epoch
+    transition(mut m, msg)
+    if m.epoch != epoch { cmds.after(std.time.millis(15000), .Timeout(m.epoch)) }
+    move cmds
+}

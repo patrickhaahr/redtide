@@ -1,0 +1,98 @@
+namespace app
+
+priv fn send(mut m: Model, move msg: Msg) {
+    let _ = on(mut m, move msg, ui.Cmds.new<Msg>())
+}
+
+test "play and pause follow decoder feedback, replay restarts at zero" {
+    let m = demo("/film.mp4")
+    send(mut m, .Toggle)
+    assert m.status is .Loading
+    assert m.outbox[0] is .Load { epoch: 1, path: "/film.mp4", start_ms: 0 }
+    feedback(mut m, 1, .Playing, 4300, 90000)
+    send(mut m, .Toggle)
+    assert m.outbox[1] is .Pause { paused: true }
+    feedback(mut m, 1, .Paused, 4400, 90000)
+    send(mut m, .Toggle)
+    assert m.outbox[2] is .Pause { paused: false }
+    feedback(mut m, 1, .Ended, 90000, 90000)
+    assert m.status is .Ended
+    assert m.outbox[3] is .Close
+    send(mut m, .Toggle)
+    assert m.outbox[4] is .Load { epoch: 2, start_ms: 0, .. }
+}
+
+test "seek buttons and scrubbing remain inside the film" {
+    let m = demo("/film.mp4")
+    play(mut m, "/film.mp4", "Film", 1000)
+    feedback(mut m, m.epoch, .Playing, 1000, 90000)
+    send(mut m, .Rewind)
+    assert m.outbox[1] is .Seek { position_ms: 0 }
+    send(mut m, .Seek(89000))
+    send(mut m, .Forward)
+    assert m.outbox[3] is .Seek { position_ms: 90000 }
+}
+
+test "cancel and retry reject old host events and late timeouts" {
+    let m = demo("/film.mp4")
+    send(mut m, .Toggle)
+    send(mut m, .Back)
+    assert m.status is .Idle
+    assert m.outbox[1] is .Close
+    feedback(mut m, 1, .Playing, 500, 93000)
+    assert m.status is .Idle
+    send(mut m, .Toggle)
+    send(mut m, .Timeout(m.epoch))
+    assert m.status is .Failed
+    let stale = m.epoch
+    send(mut m, .Toggle)
+    send(mut m, .Timeout(stale))
+    feedback(mut m, stale, .Failed, 0, 0)
+    assert m.status is .Loading
+    feedback(mut m, m.epoch, .Playing, 1500, 90000)
+    send(mut m, .Timeout(m.epoch))
+    assert m.status is .Playing
+    feedback(mut m, m.epoch, .Failed, 0, 0)
+    send(mut m, .Toggle)
+    assert m.outbox[m.outbox.len() - 1] is .Load { start_ms: 1500, .. }
+}
+
+test "the narrow player routes buttons, timeline gestures and keyboard controls" {
+    let m = demo("/film.mp4")
+    let w = ui.Scene.open<Msg>(64, 320.0, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let player = ui.key("player")
+    w.input_with(mut m, .Activate { id: player.child("prompt").child("play") }, draw, on)
+    assert m.status is .Loading
+    feedback(mut m, 1, .Playing, 4300, 90000)
+    w.invalidate()
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let transport = player.child("transport")
+    let .Some(video) = w.rect_of(player.child("stage").child("film")) else { assert false; return }
+    let .Some(controls) = w.rect_of(transport) else { assert false; return }
+    assert video.w > 300.0 && video.h > 160.0 && controls.y >= video.y + video.h
+    assert controls.y + controls.h <= 480.0
+    let .Some(bar) = w.rect_of(transport.child("time").child("timeline")) else { assert false; return }
+    let at = bar.x + bar.w / 2.0
+    w.input_with(mut m, .Down { x: at, y: bar.y + 12.0 }, draw, on)
+    w.input_with(mut m, .Up { x: at, y: bar.y + 12.0 }, draw, on)
+    assert m.position_ms >= 44000 && m.position_ms <= 46000
+    w.input_with(mut m, .Activate { id: transport.child("buttons").child("forward") }, draw, on)
+    assert m.position_ms >= 54000 && m.position_ms <= 56000
+    w.input_with(mut m, .Key { key: .Space }, draw, on)
+    assert m.outbox[m.outbox.len() - 1] is .Pause { paused: true }
+    w.input_with(mut m, .Key { key: .Escape }, draw, on)
+    assert m.outbox[m.outbox.len() - 1] is .Close
+}
+
+test "leaving the finished screen clears the previous resume point" {
+    let m = demo("/film.mp4")
+    send(mut m, .Toggle)
+    feedback(mut m, 1, .Playing, 89900, 90000)
+    feedback(mut m, 1, .Ended, 90000, 90000)
+    send(mut m, .Back)
+    send(mut m, .Toggle)
+    assert m.outbox[2] is .Load { start_ms: 0, .. }
+}

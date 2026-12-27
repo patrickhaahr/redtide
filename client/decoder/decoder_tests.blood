@@ -1,0 +1,24 @@
+namespace decoder
+
+test "playback limits file arguments and headers to one stream" {
+    assert valid_input("/home/viewer/My Movie.mp4", "")
+    assert valid_input("My Movie.mp4", "")
+    assert valid_input("http://127.0.0.1:8000/media/1", "")
+    assert valid_input("https://server.home/media/1", "Cookie_123-abc")
+    assert !valid_input("", "")
+    assert !valid_input("edl://http://other/video", "")
+    assert !valid_input("http://server/\nvideo", "")
+    assert !valid_input("/home/viewer/video.mp4", "token")
+    assert !valid_input("https://server/media/1", "abc\r\nX-Header: 1")
+    assert !valid_input("https://server/media/1", "abc,Other: 1")
+}
+
+test "an undersized frame is rejected before the renderer can write it" {
+    provide { Mpv } {
+        let player = Player.open("/dev/null", "", 0)?
+        defer player.close()
+        let pixels = std.bytes.Bytes.zeroed(3)
+        let result = try player.render(mut pixels.slice_mut(0, 3), 1, 1)
+        assert result is .Err(Error.Frame)
+    }
+}

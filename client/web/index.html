@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Redtide</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui; background: #101117; color: #f5f0e9 }
+  body { margin: 0 }
+  main { height: 100dvh; overflow: hidden; touch-action: none; user-select: none }
+  #error { position: absolute; inset: 20% 8%; overflow-wrap: anywhere }
+</style>
+<main id="surface" data-capture-scroll="true" aria-label="Redtide">
+  <canvas id="back" aria-hidden="true"></canvas>
+  <canvas id="labels" aria-hidden="true"></canvas>
+  <div id="access"></div>
+</main>
+<p id="error" role="alert" hidden></p>
+<script type="module" src="host.js"></script>
+</html>

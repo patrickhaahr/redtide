@@ -1,0 +1,145 @@
+namespace desktop
+
+priv const WIDTH: u64 = 960
+priv const HEIGHT: u64 = 540
+
+priv linear struct Playback {
+    decoder: decoder.Player
+    epoch: u32
+    opened_ns: u64
+}
+
+priv fn close(move current: Option<Playback>, mut window: ui.Window, mut model: app.Model)
+    needs { ui.WindowHost, decoder.Mpv } {
+    if move current is .Some(playback) {
+        let Playback { decoder: player, .. } = move playback
+        player.close()
+    }
+    window.release_image(model.image)
+    model.image = ui.ImageId.none()
+}
+
+priv fn command(move current: Option<Playback>, action: app.Action, mut window: ui.Window, mut model: app.Model)
+    -> Option<Playback> needs { ui.WindowHost, decoder.Mpv, std.sys.Stdio } {
+    match action {
+        .Close => {
+            close(move current, mut window, mut model)
+            .None
+        }
+        .Load { epoch, path, start_ms } => {
+            close(move current, mut window, mut model)
+            let player = decoder.Player.open(path, "", start_ms) catch {
+                err => {
+                    std.sys.Stdio.eprintln("Could not open video ($err)")
+                    app.feedback(mut model, epoch, .Failed, 0, 0)
+                    return .None
+                }
+            }
+            .Some(Playback { decoder: move player, epoch, opened_ns: std.perf.now_ns() })
+        }
+        _ => {
+            let .Some(active) = move current else { return .None }
+            try {
+                match action {
+                    .Pause { paused } => active.decoder.pause(paused)?
+                    .Seek { position_ms } => active.decoder.seek(position_ms)?
+                    _ => {}
+                }
+            } catch {
+                err => {
+                    std.sys.Stdio.eprintln("Playback control failed ($err)")
+                    app.feedback(mut model, active.epoch, .Failed, 0, 0)
+                    close(.Some(move active), mut window, mut model)
+                    return .None
+                }
+            }
+            .Some(move active)
+        }
+    }
+}
+
+priv fn update(mut active: Playback, mut window: ui.Window, mut model: app.Model, mut pixels: std.bytes.Bytes)
+    -> bool needs { ui.WindowHost, decoder.Mpv } fails { decoder.Error } {
+    let elapsed = std.perf.now_ns() - active.opened_ns
+    let status: app.Status = match active.decoder.poll() {
+        .Loading if elapsed >= 15_000_000_000 => .Failed
+        .Loading => .Loading
+        .Playing => .Playing
+        .Paused => .Paused
+        .Ended => .Ended
+        .Failed => .Failed
+    }
+    let position = active.decoder.position_ms()
+    let duration = active.decoder.duration_ms()
+    let changed = status != model.status || position != model.position_ms || duration != model.duration_ms
+    if status is .Playing || status is .Paused {
+        let frame = pixels.slice_mut(0, WIDTH * HEIGHT * 4)
+        if active.decoder.render(mut frame, WIDTH, HEIGHT)? {
+            let image = window.replace_image(model.image, pixels.view_of(), WIDTH, HEIGHT)
+            if image.is_none() {
+                app.feedback(mut model, active.epoch, .Failed, 0, 0)
+                return true
+            }
+            model.image = image
+            changed = true
+        }
+    }
+    if changed { app.feedback(mut model, active.epoch, status, position, duration) }
+    changed
+}
+
+priv fn run(path: str) -> u8 needs { ui.WindowHost, decoder.Mpv, std.sys.Stdio } {
+    let window = ui.Window.open(1100.0, 760.0, "Redtide", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !window.is_open() {
+        std.sys.Stdio.eprintln("Redtide could not open a window. Check Wayland and Vulkan.")
+        return 2
+    }
+    defer window.close()
+    let scene = ui.Scene.new<app.Msg>(1100.0, 760.0)
+    let model = app.demo(path)
+    let current: Option<Playback> = .None
+    let pixels = std.bytes.Bytes.zeroed(WIDTH * HEIGHT * 4)
+    let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    loop {
+        let actions = std.mem.take(mut model.outbox)
+        for action in actions {
+            current = command(move current, action, mut window, mut model)
+            scene.invalidate()
+        }
+        if move current is .Some(active) {
+            let changed = update(mut active, mut window, mut model, mut pixels) catch {
+                err => {
+                    std.sys.Stdio.eprintln("Could not render video ($err)")
+                    app.feedback(mut model, active.epoch, .Failed, 0, 0)
+                    true
+                }
+            }
+            if changed { scene.invalidate() }
+            current = .Some(move active)
+        } else {
+            current = .None
+        }
+        let kind = scene.step_host_with(model, mut window, app.draw)
+        if !(kind is .Idle) || window.has_pending_submit() {
+            let _ = window.present(mut scene, kind, scene.wants_frame_now())
+        }
+        let wait: u64 = if current.is_some() || scene.wants_frame_now() { 12 } else { 200 }
+        let buffer = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
+        if !window.poll_inputs_with(wait, mut buffer, mut scene, mut model, ui.OutlineText {}, app.draw, app.on) {
+            break
+        }
+    }
+    close(move current, mut window, mut model)
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost, decoder.Mpv } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("Usage: redtide FILE_OR_URL")
+            return 2
+        }
+        run(args[0])
+    }
+}
