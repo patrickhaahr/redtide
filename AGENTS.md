@@ -1,0 +1,7 @@
+# Redtide development
+
+- Keep application logic in Blood. The host dependencies are the pinned Blood renderer, Emscripten's runtime, libmpv and libsodium. Keep generated output in `out/`. The Nix environment pins Blood 0.0.25, and `package.lock` pins the corresponding package sources.
+- Run `devenv shell -- just check` at the repository root. For one package, use `devenv shell -- blood test client/app/` after fetching dependencies with `devenv shell -- just deps`. Tests live beside their packages. Run the server from the root so it finds `out/web`.
+- `client/app` owns the shared screens, player transitions, session and save requests. `client/desktop` and `client/web` deliver those requests and report decoder events with the opening epoch. Keep the browser bindings in `client/browser` independent of Redtide's API and UI. The Wasm linker and runtime imports are coupled to the pinned toolchain.
+- `server/service` authenticates each request. `server/media` handles bounded HTTP transfers. `server/catalog` identifies local files. `server/storage` owns migrations and queries. Keep filesystem walks outside write transactions. Preserve stable media IDs and the distinction between per-user progress and per-session request order.
+- For playback changes, use a temporary private database, two local accounts and `devenv shell -- just fixture`. Check pause in one client, resume in the other, isolation after logout, completion, retry and restart. Keep real credentials, databases, recordings and media out of Git.
