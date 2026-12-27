@@ -33,6 +33,7 @@ pub enum Msg {
 pub struct Model {
     session: Session = .Demo
     save: Save = .Idle
+    probe: Option<u32> = .None
     library: protocol.Library = protocol.Library { username: "", items: [] }
     next_id: u32 = 0
     page: u64 = 0
@@ -62,6 +63,9 @@ priv fn close(mut m: Model, next: Status) {
         m.outbox.push(.Close)
     }
     m.status = next
+    if next is .Failed && m.session is .Watching(_) {
+        m.probe = .Some(request(mut m, "GET", "/api/session", ""))
+    }
 }
 
 priv fn load(mut m: Model) {

@@ -43,7 +43,13 @@ priv fn persist(mut m: Model, always: bool) {
 }
 
 pub fn exit(mut m: Model) {
-    if active(m.status) { persist(mut m, true) }
+    let .Watching(index) = m.session else { return }
+    if !active(m.status) { return }
+    let pending = match m.save {
+        .Saving { index: item, .. } | .Failed(item) => index == item
+        .Idle => false
+    }
+    persist(mut m, pending)
 }
 
 priv fn login(mut m: Model) {
@@ -66,6 +72,7 @@ priv fn clear_session(mut m: Model, notice: str) {
     close(mut m, .Idle)
     m.session = .SignIn
     m.save = .Idle
+    m.probe = .None
     m.username = ""
     m.password.set("")
     m.library = protocol.Library { username: "", items: [] }
@@ -79,6 +86,11 @@ priv fn clear_session(mut m: Model, notice: str) {
 pub fn response(mut m: Model, id: u32, status: u16, body: str) {
     let offline = "Cannot reach the server. Try again."
     let expired = "Session expired. Sign in again."
+    if m.probe == .Some(id) {
+        m.probe = .None
+        if status == 401 { clear_session(mut m, expired) }
+        return
+    }
     if m.save is .Saving { id: pending, index } && id == pending {
         if status == 401 {
             clear_session(mut m, expired)

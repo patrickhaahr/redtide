@@ -154,3 +154,29 @@ test "outlined button labels leave room for browser glyph metrics" {
     let .Some(text) = w.rect_of(logout.child("label")) else { assert false; return }
     assert text.w >= 74.0 && text.w <= box.w
 }
+
+test "leaving an acknowledged pause cannot overwrite a different device's newer position" {
+    let m = signed_in()
+    send(mut m, .Select(0))
+    feedback(mut m, m.epoch, .Paused, 50000, 64000)
+    response(mut m, 3, 204, "")
+    m.outbox.clear()
+    exit(mut m)
+    assert m.outbox.is_empty()
+    send(mut m, .Rewind)
+    assert m.outbox[0] is .Seek { position_ms: 40000 }
+    m.outbox.clear()
+    exit(mut m)
+    assert m.outbox.len() == 1
+    assert m.outbox[0] is .Request { body: "{\"position_ms\":40000}", .. }
+}
+
+test "an expired session on the first media request returns to sign in" {
+    let m = signed_in()
+    send(mut m, .Select(0))
+    feedback(mut m, m.epoch, .Failed, 0, 0)
+    assert m.outbox.len() == 3
+    assert m.outbox[2] is .Request { method: "GET", path: "/api/session", .. }
+    response(mut m, 3, 401, "")
+    assert m.session is .SignIn && m.library.items.is_empty()
+}
