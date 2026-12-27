@@ -1,0 +1,57 @@
+namespace catalog
+
+priv fn identity(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let stat = std.sys.Fs.stat_fd(fd)?
+    if !(stat.kind is .File) || stat.file_id().is_none() {
+        fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+    }
+    let block = 4096u64
+    let expected = std.num.min(stat.len, block * 3)
+    let sample = std.bytes.Bytes.with_capacity(expected)
+    if stat.len == expected {
+        let _ = std.sys.Fs.read_at(fd, 0, expected, mut sample)?
+    } else {
+        for offset in [0u64, (stat.len - block) / 2, stat.len - block] {
+            let _ = std.sys.Fs.read_at(fd, offset, block, mut sample)?
+        }
+    }
+    if sample.len() != expected {
+        fail std.sys.IoError { kind: .UnexpectedEof, path: path.clone() }
+    }
+    let digest = std.hash.xxh64(sample.view_of(), 0)
+    "${stat.dev}:${stat.inode}:${stat.inode_hi}:${stat.len}:${stat.modified.ns}:$digest"
+}
+
+priv fn discover(root: str) -> Vec<storage.File> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<storage.File> = []
+    let pending: Vec<str> = [""]
+    loop {
+        let dir = pending.pop() ?? break
+        let full = std.path.join(root, dir)
+        let end = std.num.max(1u64, std.path.trim_slashes(full))
+        if full.is_empty() || !(std.sys.Fs.stat(full[0..end])?.kind is .Dir) {
+            fail std.sys.IoError { kind: .NotDir, path: move full }
+        }
+        for item in std.sys.Fs.list(full)? {
+            if item.kind is .Dir {
+                pending.push(std.path.join(dir, item.name))
+            } else if item.kind is .File && std.text.eq_ignore_ascii_case(std.path.extension(item.name) ?? "", "mp4") {
+                let path = std.path.join(dir, item.name)
+                let key = identity(std.path.join(root, path))?
+                let title = std.path.with_extension(item.name, "") ?? item.name.clone()
+                files.push(storage.File { path: move path, title: move title, identity: move key })
+            }
+        }
+    }
+    files.sort_by { a, b => a.path.cmp(b.path) }
+    let seen: Set<str> = Set.new()
+    files.retain { file => seen.insert_str_view(file.identity) }
+    move files
+}
+
+pub fn scan(root: str) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
+    let files = discover(root)?
+    storage.sync(files.view_of())?
+}

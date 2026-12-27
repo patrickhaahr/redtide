@@ -1,0 +1,61 @@
+namespace storage
+
+priv fn schema() -> Vec<sql.Migration> {
+    [
+        sql.Migration {
+            version: 1
+            name: "library"
+            up: """
+                CREATE TABLE users (
+                    id INTEGER PRIMARY KEY,
+                    username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                    password_hash TEXT NOT NULL
+                );
+                CREATE TABLE sessions (
+                    digest TEXT NOT NULL PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    expires INTEGER NOT NULL
+                );
+                CREATE TABLE media (
+                    id INTEGER PRIMARY KEY,
+                    identity TEXT NOT NULL UNIQUE,
+                    path TEXT UNIQUE,
+                    title TEXT NOT NULL
+                );
+                CREATE TABLE progress (
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                    position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
+                    PRIMARY KEY (user_id, media_id)
+                );
+            """
+        }
+    ]
+}
+
+priv fn apply(db: str, changes: [sql.Migration])
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    let initialized = sql"SELECT count(*) FROM sqlite_schema WHERE name = 'schema_migrations'".scalar<i64>()? > 0
+    if initialized {
+        let version = sql"SELECT max(version) FROM schema_migrations".scalar_opt<i64>()? ?? 0
+        let latest = changes[changes.len() - 1].version
+        if version > latest { fail sql.Error.MigrationMismatch { version } }
+        if version > 0 && version < latest {
+            let status = sql.sqlite.Sqlite.wal_checkpoint_mode(.Truncate)?
+            if status.busy != 0 || status.log != 0 || status.checkpointed != 0 { fail sql.Error.Busy }
+            let backup = "${db}.v${version}.bak"
+            let _ = std.sys.Fs.copy_file(db, backup)?
+            let fd = std.sys.Fs.open(backup, .ReadWriteNoFollow)?
+            defer std.sys.Fs.close(move fd) ?? ()
+            std.sys.Fs.sync(fd, .Stable)?
+            std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(backup) ?? "."))?
+        }
+    }
+    let _ = sql.migrate(changes)?
+}
+
+pub fn migrate(db: str)
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    sql.sqlite.Sqlite.pragma_exec("synchronous = FULL")?
+    apply(db, schema())?
+}

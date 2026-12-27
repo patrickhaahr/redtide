@@ -1,0 +1,64 @@
+namespace catalog
+
+test "scan keeps relative MP4 paths, Unicode titles and one deterministic name per hard link" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-library")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        std.sys.Fs.make_dir_all("$root/År")?
+        std.sys.write_text("$root/År/Del 1.Mp4", "A")?
+        std.sys.write_text("$root/År/Del 1.mp4.txt", "B")?
+        std.sys.write_text("$root/Summer.2026.mp4", "A")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$root/Summer.2026.mp4"), std.path.OsPath.from_str("$root/År/alias.mp4"))?
+        std.sys.Fs.symlink("$root/År", "$root/loop")?
+        std.sys.Fs.symlink("$root/Summer.2026.mp4", "$root/alias.mp4")?
+        std.sys.Fs.symlink("$root/missing", "$root/broken.mp4")?
+        let films = discover("$root/")?
+        assert films.len() == 2
+        assert films[0].path == "Summer.2026.mp4" && films[0].title == "Summer.2026"
+        assert films[1].path == "År/Del 1.Mp4" && films[1].title == "Del 1"
+        assert films[0].identity != films[1].identity
+        assert (try discover("$root/loop/")) is .Err(std.sys.IoError { kind: .NotDir, .. })
+    }
+}
+
+test "moves keep identity, path reuse and same-size edits with restored mtime do not" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-moves")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        std.sys.Fs.make_dir_all("$root/new")?
+        let path = "$root/First.mp4"
+        std.sys.write_text(path, "old")?
+        let before = discover(root)?
+        std.sys.Fs.rename(path, "$root/new/Second.mp4")?
+        std.sys.write_text(path, "new")?
+        let moved = discover(root)?
+        assert moved.len() == 2
+        assert moved[0].identity != before[0].identity
+        assert moved[1].identity == before[0].identity
+        let stamp = std.sys.Fs.stat(path)?.modified
+        let file = std.sys.Fs.open(path, .WriteOnly)?
+        defer std.sys.Fs.close(move file) ?? ()
+        std.sys.Fs.write_all(file, b"now")?
+        std.sys.Fs.set_times(path, .Omit, .At { value: stamp })?
+        assert discover(root)?[0].identity != moved[0].identity
+    }
+}
+
+test "large sparse files with identical headers keep distinct identities after a middle edit" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-sparse")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = std.path.join(temp.path(), "Long.mp4")
+        let file = std.sys.Fs.open(path, .CreateNew)?
+        defer std.sys.Fs.close(move file) ?? ()
+        let size = 1_100_000_000u64
+        std.sys.Fs.truncate(file, size)?
+        let stamp = std.sys.Fs.stat(path)?.modified
+        let first = identity(path)?
+        let _ = std.sys.Fs.write_at(file, size / 2, b"changed")?
+        std.sys.Fs.set_times(path, .Omit, .At { value: stamp })?
+        assert identity(path)? != first
+    }
+}

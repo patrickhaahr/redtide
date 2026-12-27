@@ -1,0 +1,136 @@
+namespace storage
+
+priv fn film() -> File {
+    File { path: "Orbit.mp4", title: "Orbit", identity: "first" }
+}
+
+priv fn populate() -> i64 needs { sql.Db } fails { sql.Error } {
+    assert create_user("rhea", "hash")?
+    assert !create_user("RHEA", "other")?
+    assert create_user("jules", "another")?
+    sync([film()])?
+    let user = credentials("rhea")? ?? fail sql.Error.NotFound
+    let video = list(user.id)?[0]
+    assert set_position(user.id, video.id, 1000)?
+    assert set_position(user.id, video.id, 90500)?
+    video.id
+}
+
+priv fn check_library(id: i64) needs { sql.Db } fails { sql.Error } {
+    let a = credentials("rhea")? ?? fail sql.Error.NotFound
+    let b = credentials("jules")? ?? fail sql.Error.NotFound
+    assert a.password_hash == "hash"
+    assert list(a.id)?[0].id == id
+    assert list(a.id)?[0].position_ms == 90500
+    assert list(b.id)?[0].position_ms == 0
+}
+
+test "authenticated progress survives a move without following a reused filename" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let id = populate()?
+        check_library(id)?
+        let moved = File { path: "new/Orbit.mp4", ..film() }
+        let replacement = File { identity: "second", ..film() }
+        let files = [moved, replacement]
+        sync(files)?
+        sync(files)?
+        let a = credentials("rhea")? ?? fail sql.Error.NotFound
+        let rows = list(a.id)?
+        assert rows.len() == 2
+        for row in rows {
+            if row.id == id { assert row.position_ms == 90500 }
+            else { assert row.position_ms == 0 }
+        }
+        assert path(id)? == .Some("new/Orbit.mp4")
+        sync(files[1..2])?
+        assert path(id)? is .None
+        assert !set_position(a.id, id, 1000)?
+        sync(files[0..1])?
+        check_library(id)?
+        assert set_position(a.id, id, 0)?
+        assert list(a.id)?[0].position_ms == 0
+        assert (try set_position(444, id, 100)) is .Err(.ForeignKeyViolation)
+    }
+}
+
+test "a multi-batch rescan can swap paths, empty the catalog and rediscover the same IDs" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let files: Vec<File> = []
+        let moved: Vec<File> = []
+        for i in 0..(BATCH + 1) {
+            files.push(File { path: "$i.mp4", title: "$i", identity: "$i" })
+            let next = (i + 1) % (BATCH + 1)
+            moved.push(File { path: "$next.mp4", title: "$next", identity: "$i" })
+        }
+        sync(files.view_of())?
+        let rows = list(1)?
+        assert rows.len() == files.len()
+        let id = rows[0].id
+        assert path(id)? == .Some("0.mp4")
+        sync(moved.view_of())?
+        assert path(id)? == .Some("1.mp4")
+        assert list(1)?.len() == files.len()
+        sync([])?
+        assert list(1)?.is_empty()
+        sync(files.view_of())?
+        assert path(id)? == .Some("0.mp4")
+        assert sql"SELECT count(*) FROM media".scalar<u64>()? == files.len()
+    }
+}
+
+test "only unexpired unrevoked sessions identify a user" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        assert create_user("jules", "hash")?
+        let owner = credentials("jules")? ?? fail sql.Error.NotFound
+        create_session(owner.id, "tokenhash", 200, 300)?
+        let active = session("tokenhash", 299)? ?? fail sql.Error.NotFound
+        assert active.username == "jules" && active.id == owner.id
+        assert session("tokenhash", 300)? is .None
+        assert session("missing", 299)? is .None
+        revoke("tokenhash")?
+        assert session("tokenhash", 299)? is .None
+    }
+}
+
+test "file upgrade backs up the latest WAL commits and rolls back a failed migration" {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-storage")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db = std.path.join(std.r#test.TempDir.path(dir), "test.db")
+        let backup = "${db}.v1.bak"
+        let id = provide { sql.sqlite.Open(db, readers: 2) } {
+            migrate(db)?
+            let media_id = populate()?
+            migrate(db)?
+            assert !std.sys.Fs.exists(backup)?
+            let v2 = [sql.Migration { version: 2, name: "test", up: "CREATE TABLE test(id INTEGER PRIMARY KEY)" }]
+            std.sys.Fs.create_dir(backup)?
+            let blocked: Option<()> = try apply(db, v2)
+            assert blocked is .None
+            assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 1
+            check_library(media_id)?
+            std.sys.Fs.remove_tree(backup)?
+            let owner = credentials("rhea")? ?? fail sql.Error.NotFound
+            create_session(owner.id, "wal", 200, 300)?
+            apply(db, v2)?
+            check_library(media_id)?
+            assert std.sys.Fs.exists(backup)?
+            let v3 = sql.Migration { version: 3, name: "invalid", up: "DELETE FROM progress; INSERT INTO missing VALUES(1)" }
+            let failed: Option<()> = try apply(db, [v3])
+            assert failed is .None
+            assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 2
+            check_library(media_id)?
+            let downgrade: Option<()> = try migrate(db)
+            assert downgrade is .None
+            media_id
+        }
+        provide { sql.sqlite.Open(backup, readers: 2) } {
+            assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 1
+            check_library(id)?
+            assert session("wal", 250)? is .Some(_)
+        }
+    }
+}

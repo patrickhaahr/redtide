@@ -1,0 +1,43 @@
+namespace storage
+
+@derive(sql.Row)
+pub struct Credentials {
+    pub id: i64
+    pub password_hash: str
+}
+
+@derive(sql.Row)
+pub struct User {
+    pub id: i64
+    pub username: str
+}
+
+pub fn create_user(username: str, password_hash: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"""
+        INSERT INTO users(username, password_hash) VALUES ($username, $password_hash)
+        ON CONFLICT(username) DO NOTHING
+    """.exec()? == 1
+}
+
+pub fn credentials(username: str) -> Option<Credentials> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, password_hash FROM users WHERE username = $username".query_opt<Credentials>()?
+}
+
+pub fn create_session(user_id: i64, digest: str, now: i64, expires: i64) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write() { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM sessions WHERE expires <= $now")?
+        let _ = tx.exec(sql"INSERT INTO sessions(user_id, digest, expires) VALUES ($user_id, $digest, $expires)")?
+    }?
+}
+
+pub fn session(digest: str, now: i64) -> Option<User> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT users.id, users.username
+        FROM sessions JOIN users ON sessions.user_id = users.id
+        WHERE sessions.digest = $digest AND sessions.expires > $now
+    """.query_opt<User>()?
+}
+
+pub fn revoke(digest: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM sessions WHERE digest = $digest".exec()?
+}

@@ -1,0 +1,81 @@
+namespace storage
+
+pub struct File {
+    pub path: str
+    pub title: str
+    pub identity: str
+}
+
+@derive(sql.Row)
+priv struct Stored {
+    id: i64
+    identity: str
+    path: str
+}
+
+@derive(sql.Row)
+priv struct Video {
+    id: i64
+    title: str
+    position_ms: u64
+}
+
+priv const BATCH: u64 = 32
+
+pub fn sync(files: [File]) needs { sql.Db } fails { sql.Error } {
+    let previous = sql"SELECT id, identity, path FROM media WHERE path IS NOT NULL".query_as<Stored>()?
+    let pending = Map.with_capacity<str, u64>(files.len())
+    for i in 0..files.len() { pending.insert(files[i].identity.clone(), i) }
+    let unavailable: Vec<i64> = []
+    for row in previous {
+        if pending.get_view(row.identity) is .Some(i) && files[i].path == row.path {
+            let _ = pending.remove(row.identity)
+        } else {
+            unavailable.push(row.id)
+        }
+    }
+    let first = 0u64
+    while first < unavailable.len() {
+        let end = std.num.min(first + BATCH, unavailable.len())
+        let ids = unavailable.view_of()[first..end]
+        let _ = sql"UPDATE media SET path = NULL WHERE id IN ${sql.list(ids)}".exec()?
+        first = end
+    }
+    let changed = pending.values_view()
+    first = 0
+    while first < changed.len() {
+        let end = std.num.min(first + BATCH, changed.len())
+        sql.tx_write() { mut tx =>
+            for i in first..end {
+                let file = files[changed[i]]
+                let _ = tx.exec(sql"""
+                    INSERT INTO media(identity, path, title) VALUES (${file.identity}, ${file.path}, ${file.title})
+                    ON CONFLICT(identity) DO UPDATE SET path = excluded.path, title = excluded.title
+                """)?
+            }
+        }?
+        first = end
+    }
+}
+
+pub fn path(media_id: i64) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT path FROM media WHERE id = $media_id".scalar_opt<str>()?
+}
+
+pub fn list(user_id: i64) -> Vec<protocol.Video> needs { sql.Db } fails { sql.Error } {
+    let items = sql"""
+        SELECT m.id, m.title, coalesce(p.position_ms, 0) AS position_ms
+        FROM media m LEFT JOIN progress p ON p.media_id = m.id AND p.user_id = $user_id
+        WHERE m.path IS NOT NULL
+        ORDER BY m.title COLLATE NOCASE, m.id
+    """.query_as<Video>()?
+    items.map { item => protocol.Video { id: item.id, title: item.title.clone(), position_ms: item.position_ms } }
+}
+
+pub fn set_position(user_id: i64, media_id: i64, position_ms: u64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"""
+        INSERT INTO progress(user_id, media_id, position_ms)
+        SELECT $user_id, id, $position_ms FROM media WHERE id = $media_id AND path IS NOT NULL
+        ON CONFLICT(user_id, media_id) DO UPDATE SET position_ms = excluded.position_ms
+    """.exec()? == 1
+}

@@ -1,0 +1,25 @@
+namespace protocol
+
+@derive(std.Json)
+pub struct Login {
+    pub username: str
+    pub password: str
+}
+
+@derive(std.Json)
+pub struct Video {
+    pub id: i64
+    pub title: str
+    pub position_ms: u64
+}
+
+@derive(std.Json)
+pub struct Library {
+    pub username: str
+    pub items: Vec<Video>
+}
+
+@derive(std.Json, Copy)
+pub struct Progress {
+    pub position_ms: u64
+}

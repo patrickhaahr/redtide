@@ -1,0 +1,9 @@
+Package {
+    name: "catalog"
+    caps: [.Clock, .Fs, .Stdio]
+    test_caps: [.Env]
+    deps: [
+        Dep { name: "storage", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+}
