@@ -25,8 +25,7 @@ priv fn request(raw: str) -> str needs { Routes, std.sys.Clock, std.sys.Fs, std.
     defer std.sys.Net.close(move client) ?? ()
     std.sys.Net.send(client, raw)?
     let peer = http.Socket.from_fd(std.sys.Net.accept(listener)?)?
-    let conversions = std.sync.Atomic.new(0u64)
-    defer { let _ = std.sync.Atomic.into_inner(move conversions) }
+    let conversions = conversion_slots()
     let probes = previews.ProbeCache.new()
     defer previews.ProbeCache.close(move probes)
     if move read_request(mut peer) is .Some(req) {
@@ -172,5 +171,88 @@ test "a household artwork burst leaves request workers free and every poster sti
             started: std.sync.Atomic.new(0u64)
             open: std.sync.Atomic.new(false)
         })?
+    }
+}
+
+priv layer Movies(path: str, started: std.sync.Atomic<u64>): Routes needs { std.sys.Fs } {
+    fn artwork(req: http.Request) -> bool { false }
+
+    fn handle(req: http.Request, probes: previews.ProbeCache) -> Transfer {
+        let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .Static(.Reply(http.Response.status(404)))
+        let _ = started.fetch_add(1, .AcqRel)
+        .Convert { file: move file, identity: "movie", start_ms: 0, audio: 0, height: 0 }
+    }
+}
+
+priv fn open_movie(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    if (try std.sys.Net.send(client, "GET /movie HTTP/1.1\r\nHost: local\r\n\r\n")) is .Err(err) {
+        std.sys.Net.close_quiet(move client)
+        fail err
+    }
+    move client
+}
+
+priv fn status_is(client: std.os.Fd, status: u16) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    let data = std.bytes.Bytes.new()
+    while data.len() < 13 {
+        if std.sys.Net.recv(client, mut data)? == 0 { return false }
+    }
+    std.bytes.Bytes.into_str_lossy(move data).starts_with("HTTP/1.1 $status ")
+}
+
+priv fn replace_movie(port: u16, started: std.sync.Atomic<u64>) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let first = open_movie(port)?
+    defer std.sys.Net.close_quiet(move first)
+    let second = open_movie(port)?
+    defer std.sys.Net.close_quiet(move second)
+    assert status_is(first, 200)? && status_is(second, 200)?
+    let replacement = {
+        let playing = open_movie(port)?
+        defer std.sys.Net.close_quiet(move playing)
+        assert status_is(playing, 200)?
+        let next = open_movie(port)?
+        let deadline = std.sys.Clock.now().saturating_add(5_000_000_000)
+        while count(started) < 4 {
+            assert std.sys.Clock.now() < deadline
+            std.sys.Clock.sleep(std.time.millis(2))
+        }
+        std.sys.Clock.sleep(std.time.millis(30))
+        move next
+    }
+    defer std.sys.Net.close_quiet(move replacement)
+    assert status_is(replacement, 200)?
+    let excess = open_movie(port)?
+    defer std.sys.Net.close_quiet(move excess)
+    assert status_is(excess, 503)?
+}
+
+priv fn run_streams(listener: std.os.Fd, started: std.sync.Atomic<u64>)
+    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    let port = std.sys.Net.local_port(listener)?
+    scope {
+        let server = fork { serve(listener) }
+        let ok = (try replace_movie(port, started)) is .Ok(_)
+        std.tasks.scope_token().cancel()
+        std.tasks.Task.join_ok(move server)
+        assert ok
+    }
+}
+
+priv fn exercise_replacement(path: str, started: view std.sync.Atomic<u64>)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = http.listen(0)?
+    defer std.sys.Net.close_quiet(move listener)
+    provide { Movies(path, started) } { run_streams(listener, started)? }
+}
+
+test "a seek can replace a closing stream without allowing a fourth conversion" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-seek")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/movie.mkv"
+        let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=60",
+            "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-g", "2", path.clone()])?
+        exercise_replacement(path, std.sync.Atomic.new(0u64))?
     }
 }
