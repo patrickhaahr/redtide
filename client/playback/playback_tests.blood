@@ -28,7 +28,8 @@ test "an absent media URL cannot leave playback loading" {
         command(mut player, .Load { epoch: 5, path: "", start_ms: 0, options: app.Options {} }, mut model, 0, "", "token")
         assert model.status is .Failed
         assert !pending(player)
-        assert !update(mut player, mut model, 0, ui.Scene.new<app.Msg>(320.0, 480.0))
+        let scene = ui.Scene.new<app.Msg>(320.0, 480.0)
+        assert !update(mut player, mut model, 0, mut scene)
     }
 }
 

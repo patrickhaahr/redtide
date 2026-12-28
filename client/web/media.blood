@@ -166,7 +166,7 @@ fn seek(mut s: State, mut js: browser.Scope, position_ms: u64) needs { browser.H
         .Stream { duration_ms, .. } => {
             if position_ms >= duration_ms {
                 close_video(mut s, mut js)
-                app.feedback(mut s.model, video.epoch, .Ended, 0, 0)
+                app.playback_ended(mut s.model, mut s.surface.win, video.epoch)
                 s.surface.win.invalidate()
                 return
             }

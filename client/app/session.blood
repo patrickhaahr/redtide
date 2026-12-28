@@ -59,6 +59,10 @@ priv fn save(mut m: Model, index: u64, playing: bool = false) {
     m.saves.push(Checkpoint { media, position_ms, watched, state: .Sending(id) })
 }
 
+pub fn paused_at_checkpoint(m: Model) -> bool {
+    m.status is .Paused && !m.reported_playing && m.session is .Watching(index) && m.library.items[index].position_ms == m.position_ms
+}
+
 priv fn persist(mut m: Model, always: bool, playing: bool = true) {
     let .Watching(index) = m.session else { return }
     let running = playing && m.status is .Playing

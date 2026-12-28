@@ -258,11 +258,16 @@ pub fn feedback(mut m: Model, epoch: u32, status: Status, position_ms: u64, dura
     transition(mut m, .Report { epoch, status, position_ms, duration_ms })
 }
 
+pub fn playback_ended(mut m: Model, mut scene: ui.Scene<Msg>, epoch: u32) {
+    ui.dispatch_with(mut scene, mut m, .Report { epoch, status: .Ended, position_ms: 0, duration_ms: 0 }, draw, on)
+}
+
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let epoch = m.epoch
+    let remaining = m.countdown
     transition(mut m, msg)
     if m.epoch != epoch { cmds.after(std.time.millis(15000), .Timeout(m.epoch)) }
-    if m.session is .Watching(_) && (m.epoch != epoch || (msg is .Countdown(t) && t == m.epoch && (active(m.status) || m.status is .Loading || m.countdown > 0))) {
+    if m.countdown > 0 && m.countdown != remaining {
         cmds.after(std.time.millis(1000), .Countdown(m.epoch))
     }
     if m.session is .Watching(_) && (m.epoch != epoch || (msg is .Tick(t) && t == m.epoch && (active(m.status) || m.status is .Loading))) {

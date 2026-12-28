@@ -258,7 +258,7 @@ priv fn report(mut s: State, mut js: browser.Scope, event: browser.Value) needs 
         .Waiting => return
         .Playing { position_ms, duration_ms } => app.feedback(mut s.model, epoch, .Playing, position_ms, duration_ms)
         .Paused { position_ms, duration_ms } => app.feedback(mut s.model, epoch, .Paused, position_ms, duration_ms)
-        .Ended => app.feedback(mut s.model, epoch, .Ended, 0, 0)
+        .Ended => app.playback_ended(mut s.model, mut s.surface.win, epoch)
         .Failed => app.feedback(mut s.model, epoch, .Failed, 0, 0)
     }
     s.surface.win.invalidate()

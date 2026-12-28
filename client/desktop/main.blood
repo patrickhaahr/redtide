@@ -33,6 +33,7 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
     let handle = window.host_handle()
     let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let running = true
+    let ticking = false
     loop {
         if network.poll(mut client, mut model) { scene.invalidate() }
         if !running { app.exit(mut model) }
@@ -57,15 +58,30 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
             scene.invalidate()
         }
         if !running { break }
-        if playback.update(mut player, mut model, handle, scene) { scene.invalidate() }
+        if playback.update(mut player, mut model, handle, mut scene) { scene.invalidate() }
         let kind = scene.step_host_with(model, mut window, app.draw)
-        if !(kind is .Idle) || window.has_pending_submit() {
-            let _ = window.present(mut scene, kind, scene.wants_frame())
+        let pending = playback.pending(player)
+        let resting = model.status is .Paused && !pending
+        let active = if resting { scene.wants_frame_now() } else { scene.wants_frame() }
+        if !(kind is .Idle) || window.has_pending_submit() || (ticking && !active) {
+            let _ = window.present(mut scene, kind, active)
+            ticking = active
         }
         if art.update(mut cache, mut model, handle, scene, client.token) { scene.invalidate() }
-        let wait: u64 = if playback.pending(player) || scene.wants_frame_now() { 12 } else { 50 }
+        let wait: u64 = if pending && model.status is .Paused { 3 }
+            else if pending || scene.wants_frame_now() { 12 }
+            else if !resting { 50 }
+            else if !(kind is .Idle) || network.pending(client) || art.pending(cache) || !model.outbox.is_empty() { 12 }
+            else { 500 }
+        if resting && scene.next_deadline_ns() is .Some(deadline_ns) {
+            wait = ui.Wakeup.wait_ms(.At { deadline_ns }, ui.WindowHost.now_ns(), wait)
+        }
         let buffer = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
         running = window.poll_inputs_with(wait, mut buffer, mut scene, mut model, ui.OutlineText {}, app.draw, app.on)
+        if running && resting && scene.next_deadline_ns() is .Some(deadline) {
+            let now_ns = ui.WindowHost.now_ns()
+            if now_ns >= deadline { scene.input_with(mut model, .Tick { now_ns }, app.draw, app.on) }
+        }
     }
     playback.close(mut player, mut model, handle)
     art.close(move cache, mut model, handle)

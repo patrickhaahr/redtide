@@ -11,6 +11,7 @@ priv linear struct Active {
     roots: Option<i32>
     epoch: u32
     opened_ns: u64
+    settle_ns: Option<u64> = .None
     pixels: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 
@@ -89,7 +90,9 @@ pub fn close(mut player: Player, mut model: app.Model, handle: u64) needs { deco
 }
 
 pub fn pending(player: Player) -> bool {
-    player.current.is_some()
+    let .Some(active) = player.current else { return false }
+    let .Some(deadline) = active.settle_ns else { return true }
+    std.perf.now_ns() < deadline
 }
 
 pub fn command(mut player: Player, action: app.Action, mut model: app.Model, handle: u64, source: str, token: str)
@@ -107,6 +110,7 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
         }
         _ => {
             let .Some(active) = std.mem.replace(mut player.current, .None) else { return }
+            active.settle_ns = .None
             let failed = match action {
                 .Pause { paused } => (try active.decoder.pause(paused)) is .Err(_)
                 .Seek { position_ms } => (try active.decoder.seek(position_ms)) is .Err(_)
@@ -119,7 +123,7 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
     }
 }
 
-priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Platform, stage: Option<ui.Rect>)
+priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Platform, mut scene: ui.Scene<app.Msg>)
     -> bool needs { decoder.Mpv, ui.WindowHost } fails { decoder.Error } {
     let elapsed = std.perf.now_ns() - active.opened_ns
     let status: app.Status = match active.decoder.poll() {
@@ -127,7 +131,10 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
         .Loading { .. } => .Loading
         .Playing => .Playing
         .Paused => .Paused
-        .Ended => .Ended
+        .Ended => {
+            app.playback_ended(mut model, mut scene, active.epoch)
+            return true
+        }
         .Failed => .Failed
     }
     let position = active.decoder.position_ms()
@@ -143,7 +150,8 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
         app.caption_failed(mut model, active.epoch)
         changed = true
     }
-    if handle != 0 && (status is .Playing || status is .Paused) && stage is .Some(rect) {
+    let root = if platform is .Android { ui.key("android").child("player") } else { ui.key("player") }
+    if handle != 0 && (status is .Playing || status is .Paused) && scene.rect_of(root.child("stage")) is .Some(rect) {
         let metrics: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
         let density = if ui.WindowHost.window_display(handle, mut metrics) == 1 { metrics[0].scale } else { 0.0 }
         let (w, h) = active.decoder.dimensions()
@@ -162,16 +170,20 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
     changed
 }
 
-pub fn update(mut player: Player, mut model: app.Model, handle: u64, scene: ui.Scene<app.Msg>)
+pub fn update(mut player: Player, mut model: app.Model, handle: u64, mut scene: ui.Scene<app.Msg>)
     -> bool needs { decoder.Mpv, TrustFile, ui.WindowHost } {
     let .Some(active) = std.mem.replace(mut player.current, .None) else { return false }
-    let root = if player.platform is .Android { ui.key("android").child("player") } else { ui.key("player") }
-    let changed = match try poll(mut active, mut model, handle, player.platform, scene.rect_of(root.child("stage"))) {
+    let changed = match try poll(mut active, mut model, handle, player.platform, mut scene) {
         .Ok(value) => value
         .Err(_) => {
             app.feedback(mut model, active.epoch, .Failed, 0, 0)
             true
         }
+    }
+    if changed || !active.decoder.settled() || model.image.is_none() || (player.platform is .Android && !app.paused_at_checkpoint(model)) {
+        active.settle_ns = .None
+    } else if active.settle_ns.is_none() {
+        active.settle_ns = .Some(std.perf.now_ns().saturating_add(300_000_000))
     }
     release(std.mem.replace(mut player.current, .Some(move active)))
     changed

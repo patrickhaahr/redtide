@@ -213,6 +213,10 @@ pub fn Player.position_ms(p: Player) -> u64 { p.position }
 pub fn Player.duration_ms(p: Player) -> u64 { p.duration }
 pub fn Player.dimensions(p: Player) -> (u64, u64) { (p.width, p.height) }
 
+pub fn Player.settled(p: Player) -> bool {
+    p.status is .Paused && p.seek_deadline_ns.is_none() && !(p.external is .Adding(_))
+}
+
 pub fn Player.silent_output(p: Player) -> bool needs { Mpv } {
     let output = Mpv.text(p.handle, c"current-ao")
     if output == 0 { return false }

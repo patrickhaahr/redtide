@@ -144,6 +144,31 @@ test "player panel routes volume, tracks, timing, speed and quality without cove
     assert m.menu is .Closed && m.status is .Playing
 }
 
+test "autoplay counts six seconds from the end of the episode at every tenth of a second" {
+    for tenth in 0..10u64 {
+        let m = episode_player()
+        let w = ui.Scene.open<Msg>(128, 640.0, 360.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        ui.dispatch_with(mut w, mut m, .Back, draw, on)
+        w.input_with(mut m, .Tick { now_ns: 1_000_000_000 }, draw, on)
+        ui.dispatch_with(mut w, mut m, .Select(0), draw, on)
+        response(mut m, m.next_id, 200, std.json.encode(m.info))
+        feedback(mut m, m.epoch, .Playing, 0, 7200000)
+        assert w.next_deadline_ns() == .Some(6_000_000_000)
+        let end = 3_000_000_000 + tenth * 100_000_000
+        w.input_with(mut m, .Tick { now_ns: end }, draw, on)
+        playback_ended(mut m, mut w, m.epoch)
+        for i in 1..7u64 {
+            let due = end + i * 1_000_000_000
+            w.input_with(mut m, .Tick { now_ns: due - 1 }, draw, on)
+            assert m.status is .Ended && m.countdown.to_u64() == 7 - i
+            w.input_with(mut m, .Tick { now_ns: due }, draw, on)
+        }
+        assert m.status is .Loading && m.session is .Watching(1)
+    }
+}
+
 test "player end actions cancel autoplay then allow the next episode or replay" {
     for replay in [false, true] {
         let m = episode_player()
