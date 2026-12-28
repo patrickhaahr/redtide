@@ -85,7 +85,8 @@ pub fn announcement(m: Model) -> str {
         .SigningIn(_) => "Signing in…"
         .SigningOut(_) => "Signing out…"
         .Scanning(_) => "Scanning your library…"
-        .Fetching(_) => "Loading library…"
+        .Fetching { retries: 0, .. } => "Loading library…"
+        .Fetching { .. } => "Scanning your library…"
         .Unavailable => "Could not load your library"
         .Library if m.library.items.is_empty() => "Add videos to the server folder, then select Refresh."
         .Library if m.browse.tiles.is_empty() => {

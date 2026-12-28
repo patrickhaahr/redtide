@@ -1,6 +1,7 @@
 namespace redtide
 
 priv struct Maintenance {
+    indexed: std.sync.Latch
     scanning: std.sync.Atomic<bool>
     last_scan: std.sync.Atomic<i64>
     last_backup: std.sync.Atomic<i64>
@@ -8,6 +9,7 @@ priv struct Maintenance {
 
 priv fn maintenance() -> Maintenance {
     Maintenance {
+        indexed: std.sync.Latch.new(1)
         scanning: std.sync.Atomic.new(false)
         last_scan: std.sync.Atomic.new(0i64)
         last_backup: std.sync.Atomic.new(0i64)
@@ -22,6 +24,7 @@ priv fn scan_library(state: Maintenance) -> bool needs { sql.Db, std.sys.Fs, std
     let ok = (try catalog.scan_folders()) is .Ok(_)
     let now = wall_seconds()
     state.last_scan.store(if ok { now } else { -now }, .Release)
+    state.indexed.count_down()
     ok
 }
 

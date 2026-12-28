@@ -47,7 +47,7 @@ priv fn exercise(root: str, scanning: view Maintenance)
     assert storage.create_user("ria", hash)?
     assert storage.create_user("max", hash)?
     std.sys.write_text("$root/Shore.mp4", "original")?
-    catalog.scan(root)?
+    catalog.prepare_folders([root.clone()])?
     provide { Server(root, "$root/.art", hash, scanning) } {
         assert api("GET /api/media/1").status == 401
         assert api("GET /api/info/1").status == 401
@@ -61,6 +61,10 @@ priv fn exercise(root: str, scanning: view Maintenance)
         let a = sign_in("RIA")
         let b = sign_in("max")
         assert a != b && a.len == 64 && b.len == 64
+        assert api("GET /api/library", a).status == 202
+        assert api("GET /api/session", b).status == 204
+        assert scan_library(scanning)
+        assert api("GET /api/library", a).status == 200
         let old_browser = sign_in("ria")
         let pending = credentials.digest(old_browser)?
         let marker = "redtide_logout=${pending[0..32]}"

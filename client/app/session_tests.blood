@@ -51,6 +51,26 @@ test "typing, tab, masked paste, backspace and enter submit a single login" {
     assert body == std.json.encode(protocol.Login { username: "a", password: "☀y" })
 }
 
+test "initial indexing retries only the current request and always reaches a library or recovery" {
+    for pending in 0..62u32 {
+        let m = start()
+        for id in 1..pending + 1 {
+            response(mut m, id, 202, "")
+            response(mut m, id, 200, library_json())
+            assert !(m.session is .Library)
+        }
+        response(mut m, pending + 1, 200, library_json())
+        if pending <= 60 {
+            assert m.session is .Library && m.library.items.len() == 1
+        } else {
+            assert m.session is .Unavailable
+            send(mut m, .Refresh)
+            response(mut m, pending + 1, 200, library_json())
+            assert m.session is .Library
+        }
+    }
+}
+
 test "late login, offline library, refresh, logout and denied requests leave no prior account data" {
     let m = signed_in()
     send(mut m, .Refresh)
@@ -58,7 +78,7 @@ test "late login, offline library, refresh, logout and denied requests leave no 
     assert m.session is .Unavailable
     send(mut m, .Refresh)
     response(mut m, 3, 401, "")
-    assert m.session is .Fetching(4)
+    assert m.session is .Fetching { id: 4, retries: 0 }
     response(mut m, 4, 200, std.json.encode(protocol.Library { username: "Ava", items: [] }))
     assert m.session is .Library && m.library.items.is_empty()
     send(mut m, .Logout)

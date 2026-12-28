@@ -6,7 +6,7 @@ enum Session {
     Settings
     SigningIn(u32)
     Scanning(u32)
-    Fetching(u32)
+    Fetching { id: u32, retries: u32 }
     Library
     Unavailable
     Watching(u64)
@@ -100,8 +100,8 @@ priv fn login(mut m: Model) {
     m.session = .SigningIn(request(mut m, "POST", "/api/login", move body))
 }
 
-priv fn refresh(mut m: Model) {
-    m.session = .Fetching(request(mut m, "GET", "/api/library", ""))
+priv fn refresh(mut m: Model, retries: u32 = 0) {
+    m.session = .Fetching { id: request(mut m, "GET", "/api/library", ""), retries }
 }
 
 priv fn clear_session(mut m: Model, notice: str) {
@@ -177,11 +177,12 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
             401 => clear_session(mut m, expired)
             _ => m.session = .Unavailable
         }
-        .Fetching(pending) if id == pending => {
+        .Fetching { id: pending, retries } if id == pending => {
             if status == 401 {
                 clear_session(mut m, if m.library.username.is_empty() { "" } else { expired })
                 return
             }
+            if status == 202 && retries < 60 { return refresh(mut m, retries + 1) }
             m.session = .Unavailable
             if status != 200 { return }
             m.library = std.json.decode<protocol.Library>(body) catch { std.json.Bad { .. } => return }
