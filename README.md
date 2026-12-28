@@ -1,8 +1,8 @@
 # Redtide
 
-Redtide plays local MP4s in a browser or a Linux window. Everyone sees the same library. Each account has its own watch history, so you can pause in one client and resume in the other.
+Redtide is a private media server for MP4 and MKV files. Browse movies and shows, search by title, or open **Continue watching** to resume. Each account has its own watch history. The same library works in a mobile or desktop browser and a Linux window. An Android APK is available to build.
 
-The server, both clients and the browser playback bindings are written in [Blood](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). Both clients use the same `pkg/ui` screens and player state. The browser build runs WebAssembly with Emscripten's generated JavaScript runtime and Blood's upstream renderer. Redtide has no handwritten JavaScript or C.
+The server, clients and browser bindings are written in [Blood](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). All clients share the `pkg/ui` screens and player state. The WebAssembly build uses Emscripten's generated JavaScript runtime and Blood's upstream renderer. Native clients use libmpv. Redtide has no handwritten JavaScript, Java, Kotlin or C.
 
 ## Try it locally
 
@@ -14,10 +14,10 @@ devenv shell -- just fixture
 mkdir ~/.local/share/redtide
 chmod 700 ~/.local/share/redtide
 ./out/redtide-server user-add ~/.local/share/redtide/library.sqlite alex
-./out/redtide-server serve ~/.local/share/redtide/library.sqlite out/library
+devenv shell -- ./out/redtide-server serve ~/.local/share/redtide/library.sqlite out/library
 ```
 
-The password prompt hides input. The fixture is a 128-second test pattern with a quiet tone. Skip the fixture command and replace `out/library` with your own folder, such as `~/Videos`, to use your videos.
+The password prompt hides input. The fixture is a 128-second test pattern with a quiet tone. To use your videos, skip the fixture command and replace `out/library` with a trusted folder such as `~/Videos`. Run the server inside the development environment so it can find FFmpeg and ffprobe.
 
 Open [Redtide in the browser](http://127.0.0.1:8787/) or run the desktop client from another terminal in the same directory.
 
@@ -32,15 +32,48 @@ Use **Refresh** to rescan after adding or moving videos. Space toggles playback,
 - Stop the server with Ctrl+C before running `user-add` again. Use the same database and a different username. Usernames are case-insensitive and accept 1–64 ASCII letters, digits, periods, underscores or hyphens. Passwords accept 1–1024 bytes of UTF-8 without control characters or line separators.
 - Sign in separately in each client. Sessions expire after seven days. Use separate browser profiles for simultaneous viewers. Tabs in one profile share a cookie, and an older tab must sign in again after the profile changes accounts.
 - The server listens on `127.0.0.1` and serves the browser files from `out/web`. To change the port, append the same number to the server's `serve` command and `./out/redtide`. Use the matching port in your browser.
-- Keep the service private. For a second device, a trusted HTTPS reverse proxy on the server machine can forward a private LAN address to the loopback port. Preserve the original Host header and restrict access to your LAN. The desktop client connects to loopback only. LAN access has not been tested.
+- The Linux client connects to loopback. For a phone or another computer, use a trusted HTTPS proxy such as Tailscale Serve on the server machine. Forward to `http://127.0.0.1:8787`, preserve the original Host header and restrict access to your private network. Keep the service off the public internet.
+- Open the private HTTPS address on your phone. The web client has a home screen icon, swipe scrolling, touch seeking and landscape playback. Playback requires a connection to the server.
 
 ## Media and data
 
-Use MP4 files containing H.264 video and AAC audio. Playback depends on each client's available decoders. Redtide streams the original file with byte-range requests. It does not transcode. The Linux client uses libmpv, and the browser uses its video element.
+Redtide indexes MP4 and MKV files recursively. It skips hidden entries, symlinks and incomplete downloads. Use folders like `movies/Orbit (2026)/Orbit.mkv` and `shows/Coast (2026)/Season 01/Coast S01E02.mkv` for movie years and grouped seasons. Unnumbered videos keep a readable title. Renaming or moving an unchanged file within a filesystem preserves its identity when the match is unambiguous. Editing, replacing or copying it can create a new item.
 
-The [Blood playback library](client/browser/playback.blood) wraps the browser's video element. `Video.open` takes a browser scope, a container, a playback ID, a URL, a starting position and an event listener. The ID lets [the web client](client/web/main.blood) ignore late events after switching videos. The library exposes play, pause, seek and close, and reports playback state, position and duration. It uses the Emscripten bindings in [values.blood](client/browser/values.blood) and the linker settings in [devenv.nix](devenv.nix).
+Native clients stream the original file with HTTP byte ranges. Browsers do the same for compatible H.264/AAC MP4 files. For MKV and other supported inputs, FFmpeg converts the first video and audio tracks on demand to H.264 and stereo AAC at up to 1280×720. Seeking starts a new stream at the requested time. Conversion uses CPU on the server. It leaves the original files untouched. There is no subtitle or audio track picker.
 
-Redtide scans one trusted folder recursively and skips symlinks. It displays filenames as titles. Renaming or moving an unchanged file within the same filesystem preserves its identity. Copying, replacing or editing a file can create a new item. Keep the SQLite database on local disk, outside the media folder, even if the videos live on a network share.
+The [Blood playback library](client/browser/playback.blood) wraps the browser video element. It exposes play, pause, seek and close, translates the [stream timeline](client/browser/timeline.blood) to media time and tags events so the client ignores stale callbacks. It uses the [Blood browser bindings](client/browser/values.blood) and [Emscripten linker settings](devenv.nix).
+
+Keep the SQLite database on local disk outside the media folder. Redtide generates thumbnails from video frames on demand and caches them beside the database in `library.sqlite.art/`. Protect that directory like the library. You can remove it with the server stopped to rebuild thumbnails.
+
+## Run as a NixOS user service
+
+The [service](deploy/redtide.service) expects a mounted share at `/mnt/media` with a regular file named `.media-online` and two directories named `movies` and `shows`. On a marked share, Redtide indexes only those two directories. It refuses to replace an existing marked catalog if the marker disappears. A read-only mount is sufficient.
+
+Create the account and database as above, build the clients you want, and stop any foreground server. Then run the following from the repository root.
+
+```nu
+devenv shell -- just deploy
+systemctl --user status redtide
+```
+
+Deployment copies the current binaries and web assets to `~/.local/share/redtide/out`, pins their runtime with a Nix GC root, enables the unit and restarts it. Repeat after rebuilding. The service runs with the systemd user manager. Check `loginctl show-user $env.USER -p Linger` for startup without an interactive login. Use `systemctl --user stop redtide` before account maintenance or backups and `systemctl --user start redtide` afterwards. Configure private HTTPS separately.
+
+## Build the Android APK
+
+Use the Android SDK in `ANDROID_HOME` with platform 35, build tools 37.0.0 and the Linux x86-64 NDK. Set the private server's HTTPS origin using a fully qualified DNS name with no trailing slash. This example uses NDK r27b.
+
+```nu
+with-env {
+    ANDROID_NDK_HOME: ($env.ANDROID_HOME | path join ndk 27.1.12297006)
+    REDTIDE_ORIGIN: "https://media.example.net:8787"
+} {
+    devenv shell -- just android
+}
+```
+
+The build checks and tests the Blood keyboard, packages the upstream `pkg/ui/android` NativeActivity host with [libmpv](mobile/android/NOTICE), and signs and verifies `out/redtide.apk`. It targets ARM64 devices with Android 11 or later and Vulkan 1.1. The on-screen keyboard includes English and Danish letters. The APK has been built and inspected. Device playback remains unverified.
+
+The APK includes the origin, with no login credentials. Preserve `out/android/debug.keystore` privately to sign updates with the same key. This is a personal debug build. When the APK is present in the server's `out` directory, anyone with access to the private endpoint can download `/redtide.apk` before signing in. The media library still requires authentication.
 
 ### Back up and restore
 
@@ -58,11 +91,11 @@ Expect `ok`. To restore, copy the snapshot to an unused database name with no ex
 
 ```nu
 cp -n ~/.local/share/redtide/backup.sqlite ~/.local/share/redtide/restored.sqlite
-./out/redtide-server serve ~/.local/share/redtide/restored.sqlite out/library
+devenv shell -- ./out/redtide-server serve ~/.local/share/redtide/restored.sqlite out/library
 ```
 
 Before upgrading an older schema, Redtide checkpoints the log and writes a sibling backup such as `library.sqlite.v1.bak`. An unsuccessful backup stops the upgrade. Treat backups as private account data. They include password hashes, session records and watch history.
 
 ## Development
 
-`devenv shell -- just check` fetches the pinned dependencies, checks and lints Blood, runs the tests and builds all three targets. [The release plan](PLAN.md) records the verified flows and remaining work. Native mobile packaging, plugins, metadata downloads, subtitles and transcoding are deferred.
+`devenv shell -- just check` fetches the pinned dependencies, checks and lints Blood, runs the tests and builds the server, Linux client and web bundle. The Android workspace has its own checks in `just android`. [The release plan](PLAN.md) records the verified flows and remaining work.

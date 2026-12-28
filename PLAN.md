@@ -1,8 +1,8 @@
 # Redtide first release
 
-[Run Redtide locally](README.md) with the browser and Linux clients. Two people can sign in to a local server, browse the same folder of videos and watch the same film at different positions. Pause in the browser, open the Linux client and resume under the same account. The other viewer keeps their own place.
+[Run Redtide locally](README.md) on one server with SQLite on local disk and video files on local or read-only network storage. Two people can browse the same library and watch at different positions. Pause on one client and resume on another with the same account.
 
-Start with direct playback of an MP4 containing H.264 video and AAC audio on machines with those decoders. Use filenames for titles. Show a clear playback error and a way back to the library when decoding fails. Defer transcoding, metadata downloads, subtitles, mobile packages and plugins. Keep scanning separate from playback so a future metadata plugin can enrich a library item without handling credentials or file access.
+Use Blood for the application, including the browser bridge. Share the UI and player state across web, Linux and Android. Stream originals to native players and compatible MP4 files to browsers. Convert other supported files on demand for the web. Keep metadata parsing separate from playback so future plugins can enrich a title without handling credentials. Defer plugin loading, online metadata, subtitle selection and iOS packaging.
 
 ## Implementation status
 
@@ -12,8 +12,10 @@ Start with direct playback of an MP4 containing H.264 video and AAC audio on mac
 | P2 | `server/media` | Bounded streaming with HTTP byte ranges |
 | P3 | `server/service`, `server/catalog`, `server/storage`, `server/credentials`, `shared` | Protected media, local accounts, SQLite watch history |
 | P4 | `client/desktop`, `client/web` | Browser and Linux sign-in, library and resume |
+| P5 | `server/previews`, `server/media`, `server/catalog`, `deploy` | Read-only media share, private HTTPS, thumbnails and seekable web conversion |
+| P6 | `client/app`, `client/transport`, `client/art`, `client/playback`, `mobile/android` | Responsive mobile web player and signed ARM64 APK |
 
-Tests live beside the Blood packages. The [verification record](#local-verification) separates automated observations from the owner review still due before merging. Limit each QA run to 30 minutes.
+Tests live beside the Blood packages. The [verification record](#local-verification) distinguishes builds from observed playback. Limit each QA run to 30 minutes.
 
 ## P1. Prove playback before building the library
 
@@ -62,12 +64,25 @@ Use [SQLite](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75
 - [x] Share login, library, player and resume screens through `pkg/ui`. Bind the P1 player to authenticated streams on each host. Keep video inside the player with working controls. Save progress periodically and on pause or exit. Clear resume on completion. Cancel outstanding work on logout.
 - [x] Test empty library, session expiry, server loss and retry. Document startup, account creation, local database placement, backup and restore, and the supported fixture format. Default to loopback and keep the service off the public internet.
 - [x] Sign in as A on web, pause at 90 seconds, then resume on Linux within five seconds of that point. Sign in as B and verify a fresh start. Play concurrently, log out A and verify B can still seek. Repeat after restarting the server on loopback.
-- [ ] Separately verify a second device on a private LAN behind trusted HTTPS. Keep Secure cookies and restrict access to the local network.
+- [x] Verify access from a second host over private HTTPS with Secure cookies and the original Host header. Confirm logout blocks subsequent media access.
 - [x] Repeat P1's first-frame probe over loopback and investigate more than one second of added median startup time.
+
+## P5. Serve a mounted library
+
+- [x] Index MP4 and MKV files from a read-only share. Restrict a marked share to movies and shows, preserve the catalog if the marker disappears, and avoid reopening unchanged files on a warm scan.
+- [x] Group series and seasons, distinguish extras and editions, and generate private thumbnails from local video frames.
+- [x] Deliver authenticated, seekable H.264/AAC conversions for MKV and other supported browser inputs. Test completion when a subtitle track outlasts the video.
+- [x] Enable a local systemd user service with a pinned runtime and a private HTTPS proxy. Leave media and credentials outside the checkout.
+
+## P6. Mobile web and Android
+
+- [x] Verify smartphone layouts, swipe scrolling, search, filters, seeking, rotation, fullscreen, browser back, resume, logout and failed playback recovery.
+- [x] Package the shared Blood screens with [ui.android](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/ui/android), a Blood touch keyboard and libmpv. Verify the signed APK and the private download.
+- [ ] In a future device run, check installation, sign-in, touch input, video and audio output, seeking, rotation, suspend and audio focus. Current validation stops at the APK build and mobile web.
 
 ## Local verification
 
-The first release targets x86-64 Linux. Checks used an isolated Wayland compositor and audio sink, Chromium 159, temporary accounts and loopback HTTP. No persistent service, public address or LAN endpoint was configured.
+The first checks used x86-64 Linux, an isolated Wayland compositor and audio sink, Chromium 159, temporary accounts and loopback HTTP. The mounted-library checks also used a persistent private service, a second host and Ardia.
 
 - Build from a clean checkout with `devenv shell -- just check`. Run `devenv shell -- just fixture` to make the 128-second H.264/AAC pattern in `out/library`. The [README](README.md) gives the commands to create accounts and run both clients.
 - For the large-file check, run `mkdir out/large` and `devenv shell -- ffmpeg -stream_loop 48 -i out/library/Orbit.mp4 -map 0 -c copy -movflags +faststart out/large/Orbit.mp4`. Serve `out/large` in isolation. Compare a full transfer and selected byte ranges with the file while other clients stall. Measure memory and open descriptors in `/proc`.
@@ -86,6 +101,15 @@ The first release targets x86-64 Linux. Checks used an isolated Wayland composit
 | Storage at `09e5d8a` | Two saves completed during a 1,000-item scan. After a forced stop, restart rebuilt the index and retained progress. Twenty authenticated library reads during streaming had a 0.69 ms median. A database made by `d46c14c` upgraded from schema 1 with outstanding WAL commits. Its independent backup and the upgraded database passed integrity checks. |
 | Setup at `10b7700` | The Nushell setup and restore commands ran in a temporary home. The restored account signed in and read its 58.031 s position. |
 
-## Mobile follow-up
+### Results on 2026-12-28
 
-Blood lists [Android and Apple compilation targets](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/docs/targets.md). Test the same UI with [ui.android](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/ui/android) and [ui.ios](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/ui/ios) before considering [Blood Native](https://github.com/erkamyaman/blood-native), which uses Expo and Fabric. Verify touch seeking, rotation, backgrounding and audio focus on devices. Compiler targets alone do not prove mobile playback.
+| Check | Observation |
+| --- | --- |
+| Clean build | All 78 main tests ran and passed with zero lint findings. Built the server, Linux desktop and WebAssembly bundle. The Android workspace passed both keyboard tests and produced a v3-signed ARM64 APK. The clean build reproduced both native libraries byte for byte. Signature verification, 16 KiB alignment and the private download comparison passed. |
+| Private service | The user service started with a read-only network mount. A second host retrieved the library, a JPEG and an exact byte range over HTTPS. The same range returned HTTP 401 after logout. SQLite reported a clean integrity check. |
+| Mobile web | Ardia showed the real library at phone width, decoded audio and video from a movie and an episode, and displayed the landscape player. Touch tests in Chromium covered 320, 375, 390, 430 and 844 pixel widths. An MKV seek past one hour resumed at the saved position. |
+| Playback and isolation | Two temporary accounts kept separate positions across a server restart. Restoring a SQLite backup preserved their positions of 65.100 s and 0.573 s on the same MP4. Tests also covered converted MKV, delayed subtitle end, failed decoding, blocked autoplay, retry, fullscreen, back and replay. No Android device or emulator was used for playback. |
+
+## Future platforms
+
+Blood lists [Android and Apple compilation targets](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/docs/targets.md). The Android build uses the upstream host directly. For iOS, evaluate [ui.ios](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/ui/ios) before considering [Blood Native](https://github.com/erkamyaman/blood-native).
