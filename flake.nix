@@ -18,6 +18,7 @@
       packages.${system} = {
         inherit redtide;
         default = redtide;
+        image = pkgs.callPackage ./nix/docker.nix { inherit redtide; };
       };
 
       devShells.${system}.default = pkgs.mkShell {

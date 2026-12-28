@@ -103,6 +103,10 @@ Use embedded tracks or matching `.srt`, `.ass` or `.ssa` files up to 4 MiB besid
 
 Burn-in uses mpv, libass and software H.264/AAC encoding on the server. It takes one of the three conversion slots and can use substantial CPU on high-resolution video. The packaged server includes DejaVu and Noto CJK fallback fonts. Redtide waits half a second after the last timing adjustment before replacing a burned stream. If that stream fails, the player tries once without captions and keeps the saved language. The original file stays unchanged.
 
+## Docker Compose
+
+The [Compose guide](deploy/compose.md) builds a local image with Nix and runs the same packaged server on x86-64 Linux. The service runs as a non-root user, binds to loopback, reads media from a read-only mount and keeps its database and plugins under `/data`. It accepts the same `REDTIDE_ALLOW_SIGNUPS` override.
+
 ## Native Nix package
 
 The [flake](flake.nix) builds the server, web player and Linux desktop player on x86-64 Linux. The package includes its web assets and locates FFmpeg and ffprobe automatically. No development shell is needed to run it. From the checkout, with Nix flakes enabled, run

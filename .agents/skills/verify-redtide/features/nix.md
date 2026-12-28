@@ -27,6 +27,10 @@ Use the absolute package path from a disposable working directory. Run the serve
 
 For changes to the module, use a disposable NixOS VM with two lingering users and a non-default port. Set the first as the owner. Verify startup skips an absent database. Create both users' libraries through `user-add` and try to start each user unit. Only the configured owner's unit should run. Verify a media path with spaces, a literal dollar sign and a percent sign. Check loopback access, authentication, the web bundle and the SQLite file's permissions. Reboot without a desktop login and confirm service recovery and the same session.
 
+## Compose
+
+Follow the [Compose guide](../../../../deploy/compose.md) with an unused project name, local tag and loopback port. Use disposable state and media directories. Check the user is non-root, the media mount is read-only and the service is unreachable on non-loopback interfaces. Test signup open, closed and managed across restarts. Enable **Release details**, check the metadata, trigger a backup and inspect a decoded frame of a burned ASS stream. Include a Japanese and a Chinese cue with different characters to detect missing fonts. Remove just this test project and its unique image tag afterward.
+
 ## Gotchas
 
 A user-local service file can shadow the module. Inspect the active `FragmentPath` and `ExecStart`, including after activation. Keep private artifacts outside the store. A service upgrade must preserve the existing user, database, folder order, private download and account sessions. Never run a live deployment to test the package.

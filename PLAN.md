@@ -15,6 +15,7 @@ Use Blood for the application, including the browser bridge. Share the UI and pl
 | Library | Film and series details, shelves, local NFO fields and JPEG artwork, frame extraction, search and optional [metadata plugins](plugins/README.md) |
 | Delivery | Direct byte ranges, compatible track copying, video size limits, VA-API with software fallback and accurate converted seeks |
 | Operations | Multiple roots, periodic scans, offline folders, device and stream activity, storage totals, verified daily snapshots and restore |
+| Packaging | Native Nix package, NixOS user service and [Docker Compose](deploy/compose.md) for a private x86-64 Linux host |
 | Android | Native touch controls, portrait and landscape layouts, background pause, private HTTPS build and emulator build |
 
 ### Release checks

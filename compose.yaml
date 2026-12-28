@@ -1,0 +1,26 @@
+services:
+  redtide:
+    image: ${REDTIDE_IMAGE:-redtide:local}
+    pull_policy: never
+    user: "${REDTIDE_USER:-1000:1000}"
+    command: [serve, library.sqlite, /media, "${REDTIDE_PORT:-8787}"]
+    environment:
+      - REDTIDE_ALLOW_SIGNUPS
+    network_mode: host
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ${REDTIDE_DATA:?Set REDTIDE_DATA to a private local directory}
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${REDTIDE_MEDIA:?Set REDTIDE_MEDIA to your media directory}
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
