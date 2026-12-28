@@ -3,6 +3,7 @@ namespace app
 @derive(Copy)
 enum Session {
     SignIn
+    Settings
     SigningIn(u32)
     Scanning(u32)
     Fetching(u32)
@@ -14,9 +15,23 @@ enum Session {
 
 @derive(Copy)
 enum Save {
-    Idle
-    Saving { id: u32, index: u64 }
-    Failed(u64)
+    Sending(u32)
+    Failed
+}
+
+@derive(Copy)
+struct Checkpoint {
+    media: i64
+    position_ms: u64
+    watched: bool
+    state: Save
+}
+
+priv fn unsaved(m: Model) -> Option<i64> {
+    for checkpoint in m.saves {
+        if checkpoint.state is .Failed { return .Some(checkpoint.media) }
+    }
+    .None
 }
 
 priv fn request(mut m: Model, method: str, path: str, move body: str) -> u32 {
@@ -25,30 +40,52 @@ priv fn request(mut m: Model, method: str, path: str, move body: str) -> u32 {
     m.next_id
 }
 
-pub fn start() -> Model { Model { session: .SignIn } }
-
-priv fn save(mut m: Model, index: u64) {
-    let item = m.library.items[index]
-    let body = std.json.encode(protocol.Progress { position_ms: item.position_ms })
-    let id = request(mut m, "PUT", "/api/progress/${item.id}", move body)
-    m.save = .Saving { id, index }
+pub fn start(restore: bool = true) -> Model {
+    let m = Model { session: .SignIn }
+    if restore { refresh(mut m) }
+    move m
 }
 
-priv fn persist(mut m: Model, always: bool) {
+priv fn save(mut m: Model, index: u64, playing: bool = false) {
+    m.latest = m.latest.saturating_add(1)
+    m.library.items[index].updated_at = m.latest
+    let item = m.library.items[index]
+    let media = item.id
+    let position_ms = item.position_ms
+    let watched = item.watched
+    let body = std.json.encode(protocol.Progress { position_ms, watched, playing, instance: m.library.instance.clone() })
+    let id = request(mut m, "PUT", "/api/progress/$media", move body)
+    m.saves.retain { prior => prior.media != media }
+    m.saves.push(Checkpoint { media, position_ms, watched, state: .Sending(id) })
+}
+
+priv fn persist(mut m: Model, always: bool, playing: bool = true) {
     let .Watching(index) = m.session else { return }
-    if !always && m.library.items[index].position_ms == m.position_ms { return }
+    let running = playing && m.status is .Playing
+    if !always && m.library.items[index].position_ms == m.position_ms && (!m.reported_playing || running) { return }
+    m.reported_playing = running
     m.library.items[index].position_ms = m.position_ms
-    save(mut m, index)
+    if m.position_ms > 0 { m.library.items[index].watched = false }
+    save(mut m, index, running)
 }
 
 pub fn exit(mut m: Model) {
     let .Watching(index) = m.session else { return }
     if !active(m.status) { return }
-    let pending = match m.save {
-        .Saving { index: item, .. } | .Failed(item) => index == item
-        .Idle => false
+    let retry = unsaved(m) == .Some(m.library.items[index].id)
+    persist(mut m, retry, false)
+}
+
+pub fn suspend_playback(mut m: Model) {
+    m.countdown = 0
+    if m.inspection.is_some() {
+        transition(mut m, .Back)
+    } else if m.status is .Playing | .Loading {
+        m.outbox.push(.Pause { paused: true })
+        exit(mut m)
+    } else if m.status is .Paused {
+        exit(mut m)
     }
-    persist(mut m, pending)
 }
 
 priv fn login(mut m: Model) {
@@ -57,7 +94,7 @@ priv fn login(mut m: Model) {
         m.notice = "Enter your username and password."
         return
     }
-    let body = std.json.encode(protocol.Login { username: m.username.trim().clone(), password: m.password.value.clone() })
+    let body = std.json.encode(protocol.Login { username: m.username.trim().clone(), password: m.password.value.clone(), device: m.device.clone() })
     m.password.set("")
     m.notice = ""
     m.session = .SigningIn(request(mut m, "POST", "/api/login", move body))
@@ -70,8 +107,14 @@ priv fn refresh(mut m: Model) {
 priv fn clear_session(mut m: Model, notice: str) {
     close(mut m, .Idle)
     m.session = .SignIn
-    m.save = .Idle
+    m.saves.clear()
+    m.reported_playing = false
     m.probe = .None
+    m.preferences_requests.clear()
+    m.settings = SettingsState {}
+    m.options = Options {}
+    m.info = protocol.Info { duration_ms: 0, direct: false }
+    m.warning = ""
     m.username = ""
     m.password.set("")
     m.browse = Browse {}
@@ -84,16 +127,35 @@ priv fn clear_session(mut m: Model, notice: str) {
 pub fn response(mut m: Model, id: u32, status: u16, body: str) {
     let offline = "Cannot reach the server. Try again."
     let expired = "Session expired. Sign in again."
+    if m.inspection == .Some(id) {
+        m.inspection = .None
+        if status == 401 {
+            clear_session(mut m, expired)
+        } else if status == 200 && (try std.json.decode<protocol.Info>(body)) is .Ok(info) && info.duration_ms > 0 {
+            open_movie(mut m, move info)
+        } else { close(mut m, .Failed) }
+        return
+    }
+    if m.preferences_requests.contains(id) {
+        m.preferences_requests.retain { pending => pending != id }
+        if status == 401 { clear_session(mut m, expired) }
+        else if status != 204 { m.warning = "Could not save your preferences." }
+        return
+    }
+    if settings_response(mut m, id, status, body) { return }
     if m.probe == .Some(id) {
         m.probe = .None
         if status == 401 { clear_session(mut m, expired) }
         return
     }
-    if m.save is .Saving { id: pending, index } && id == pending {
+    for i in 0..m.saves.len() {
+        if !(m.saves[i].state is .Sending(pending) && pending == id) { continue }
         if status == 401 {
             clear_session(mut m, expired)
+        } else if status == 204 {
+            let _ = m.saves.remove(i) ?? return
         } else {
-            m.save = if status == 204 { .Idle } else { .Failed(index) }
+            m.saves[i].state = .Failed
         }
         return
     }
@@ -111,20 +173,31 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
             }
         }
         .Scanning(pending) if id == pending => match status {
-            204 => refresh(mut m)
+            204 | 409 => refresh(mut m)
             401 => clear_session(mut m, expired)
             _ => m.session = .Unavailable
         }
         .Fetching(pending) if id == pending => {
             if status == 401 {
-                clear_session(mut m, expired)
+                clear_session(mut m, if m.library.username.is_empty() { "" } else { expired })
                 return
             }
             m.session = .Unavailable
             if status != 200 { return }
             m.library = std.json.decode<protocol.Library>(body) catch { std.json.Bad { .. } => return }
+            m.latest = 0
+            for item in m.library.items { m.latest = std.num.max(m.latest, item.updated_at) }
+            let prior = std.mem.take(mut m.saves)
+            for entry in move prior {
+                for i in 0..m.library.items.len() {
+                    if m.library.items[i].id != entry.media { continue }
+                    m.library.items[i].position_ms = entry.position_ms
+                    m.library.items[i].watched = entry.watched
+                    m.saves.push(move entry)
+                    break
+                }
+            }
             m.session = .Library
-            m.save = .Idle
             m.browse.location = .Library
             update_tiles(mut m.browse, m.library.items)
         }
@@ -136,9 +209,11 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
 }
 
 priv fn select_video(mut m: Model, index: u64) {
-    if !(m.session is .Library) || index >= m.library.items.len() { return }
+    if !(m.session is .Library) || index >= m.library.items.len() || !m.library.items[index].available { return }
     m.session = .Watching(index)
+    m.reported_playing = false
     m.position_ms = m.library.items[index].position_ms
     m.duration_ms = 0
+    m.options.delay_ms = 0
     load(mut m)
 }

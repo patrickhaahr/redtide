@@ -25,9 +25,23 @@ test "an absent media URL cannot leave playback loading" {
         let model = app.start()
         model.status = .Loading
         model.epoch = 5
-        command(mut player, .Load { epoch: 5, path: "", start_ms: 0 }, mut model, 0, "", "token")
+        command(mut player, .Load { epoch: 5, path: "", start_ms: 0, options: app.Options {} }, mut model, 0, "", "token")
         assert model.status is .Failed
         assert !pending(player)
         assert !update(mut player, mut model, 0)
+    }
+}
+
+test "native frames fit the canvas without downscaling supported source widths" {
+    for platform in [Platform.Desktop, Platform.Android] {
+        let limit = if platform is .Android { 1920u64 } else { 3840u64 }
+        for w in 1u64..65537 {
+            let (width, height) = frame_size(platform, w, (w * 9) / 16)
+            assert width * 9 == height * 16
+            assert width >= std.num.min(limit, w) && width <= limit && width < w + 16
+            let (portrait_w, portrait_h) = frame_size(platform, w / 2, w)
+            assert portrait_w * 9 == portrait_h * 16 && portrait_w <= limit
+            assert portrait_h >= std.num.min(limit * 9 / 16, w) && portrait_h < w + 9
+        }
     }
 }

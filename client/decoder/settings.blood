@@ -1,0 +1,73 @@
+namespace decoder
+
+priv const FIRST_SIDECAR: u32 = 10001
+
+priv fn subtitle_track(id: u32) -> str {
+    if id == 0 || id >= FIRST_SIDECAR { "no" } else { "$id" }
+}
+
+priv fn set(handle: u64, name: std.ffi.CStr, value: str) needs { Mpv } fails { Error } {
+    provide { std.mem.Arena } {
+        let arg = string_arg(value)?
+        command(handle, [c"set".as_ptr(), name.as_ptr(), arg.as_ptr(), 0u64])?
+    }
+}
+
+priv fn apply_settings(handle: u64, before: Settings, after: Settings) needs { Mpv } fails { Error } {
+    if after.volume != before.volume { set(handle, c"volume", "${after.volume}")? }
+    if after.muted != before.muted { set(handle, c"mute", if after.muted { "yes" } else { "no" })? }
+    if after.speed != before.speed { set(handle, c"speed", "${after.speed.to_f64() / 100.0}")? }
+    if after.audio != before.audio { set(handle, c"aid", if after.audio == 0 { "auto" } else { "${after.audio}" })? }
+    if after.delay_ms != before.delay_ms { set(handle, c"sub-delay", "${after.delay_ms.to_f64() / 1000.0}")? }
+}
+
+priv fn subtitle_base(source: str, token: str) -> str {
+    if token.is_empty() { return "" }
+    let media = source.split_once("/api/media/") ?? { return "" }
+    let id = std.num.parse_i64(media.after) ?? 0
+    if id <= 0 || media.after != "$id" { return "" }
+    "${media.before}/api/subtitle/$id/"
+}
+
+priv fn select_subtitle(mut p: Player) needs { Mpv } {
+    if p.external is .Adding(_) { return }
+    if p.external is .Selected {
+        let _ = Mpv.command(p.handle, [c"sub-remove".as_ptr(), 0u64])
+    }
+    p.external = .Idle
+    let id = p.settings.subtitle
+    set(p.handle, c"sid", subtitle_track(id)) ?? { p.external = .Failed; return }
+    if id == 0 || p.status is .Loading { .. } { return }
+    if id < FIRST_SIDECAR {
+        if p.status is .Paused && p.position < p.duration { p.seek(p.position) ?? { p.external = .Failed } }
+        return
+    }
+    if p.subtitle_base.is_empty() { p.external = .Failed; return }
+    provide { std.mem.Arena } {
+        let url = string_arg("${p.subtitle_base}$id") ?? { p.external = .Failed; return }
+        let args = [c"sub-add".as_ptr(), url.as_ptr(), c"select".as_ptr(), 0u64]
+        p.external = if Mpv.command_async(p.handle, id.to_u64(), args) < 0 { .Failed } else { .Adding(id) }
+    }
+}
+
+priv fn subtitle_reply(mut p: Player, event: Event) needs { Mpv } {
+    let .Adding(id) = p.external else { return }
+    if event.reply != id.to_u64() { return }
+    p.external = if event.error < 0 { .Failed } else { .Selected }
+    if id != p.settings.subtitle { select_subtitle(mut p) }
+}
+
+pub fn Player.caption_failed(mut p: Player) -> bool {
+    if !(p.external is .Failed) { return false }
+    p.settings.subtitle = 0
+    p.external = .Idle
+    true
+}
+
+pub fn Player.configure(mut p: Player, settings: Settings) needs { Mpv } fails { Error } {
+    if p.status is .Ended | .Failed { return }
+    let previous = p.settings
+    apply_settings(p.handle, previous, settings)?
+    p.settings = settings
+    if settings.subtitle != previous.subtitle { select_subtitle(mut p) }
+}

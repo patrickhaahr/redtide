@@ -1,0 +1,87 @@
+namespace browser
+
+@derive(Copy)
+enum Captions {
+    Off
+    Loading(Value)
+    Showing { element: Value, cues: Value }
+}
+
+pub fn Video.clear_subtitles(mut video: Video, mut js: Scope) needs { Host } {
+    let element = match video.captions {
+        .Off => return
+        .Loading(element) => element
+        .Showing { element, cues } => {
+            cues.release()
+            element
+        }
+    }
+    video.captions = .Off
+    defer element.release()
+    js.set(element, c"onload", NULL)
+    js.set(element, c"onerror", NULL)
+    let track = js.get(element, c"track")
+    js.set_text(track, c"mode", "disabled")
+    let _ = js.call(element, c"remove", [])
+}
+
+pub fn Video.subtitles(mut video: Video, mut js: Scope, path: str, language: str, label: str, listener: Value)
+    needs { Host } {
+    video.clear_subtitles(mut js)
+    let element = js.create("track")
+    js.set_text(element, c"kind", "subtitles")
+    js.set_text(element, c"srclang", if language.is_empty() { "und" } else { language })
+    js.set_text(element, c"label", label)
+    js.set(element, c"onload", listener)
+    js.set(element, c"onerror", listener)
+    js.set_text(element, c"src", path)
+    let _ = js.call(video.element, c"appendChild", [element])
+    let track = js.get(element, c"track")
+    js.set_text(track, c"mode", "hidden")
+    video.captions = .Loading(element.hold())
+}
+
+priv fn shift(mut js: Scope, cues: Value, seconds: f64) needs { Host } {
+    if seconds == 0.0 { return }
+    let count = js.read(cues, c"length").to_u64()
+    for i in 0..count {
+        let local = js.bindings.open()
+        defer local.close()
+        let index = local.number(i.to_f64())
+        let cue = local.call(cues, c"at", [index])
+        let start = local.read(cue, c"startTime")
+        let end = local.read(cue, c"endTime")
+        local.set_number(cue, c"startTime", start + seconds)
+        local.set_number(cue, c"endTime", end + seconds)
+    }
+}
+
+pub fn Video.subtitle_event(mut video: Video, mut js: Scope, event: Value, delay_ms: i32) -> bool needs { Host } {
+    let .Loading(element) = video.captions else { return true }
+    let target = js.get(event, c"target")
+    if !js.same(target, element) { return true }
+    let track = js.get(element, c"track")
+    let list = js.get(track, c"cues")
+    if js.read(element, c"readyState") != 2.0 || list == NULL || js.read(list, c"length") == 0.0 {
+        video.clear_subtitles(mut js)
+        return false
+    }
+    let array = js.global(c"Array")
+    let cues = js.call(array, c"from", [list])
+    shift(mut js, cues, video.timeline.subtitle_shift(delay_ms))
+    js.set_text(track, c"mode", "showing")
+    video.captions = .Showing { element, cues: cues.hold() }
+    true
+}
+
+pub fn Video.delay_subtitles(video: Video, mut js: Scope, previous_ms: i32, delay_ms: i32) needs { Host } {
+    let .Showing { cues, .. } = video.captions else { return }
+    shift(mut js, cues, (delay_ms.to_f64() - previous_ms.to_f64()) / 1000.0)
+}
+
+fn Video.refresh_subtitles(video: Video, mut js: Scope) needs { Host } {
+    let .Showing { element, .. } = video.captions else { return }
+    let track = js.get(element, c"track")
+    js.set_text(track, c"mode", "hidden")
+    js.set_text(track, c"mode", "showing")
+}

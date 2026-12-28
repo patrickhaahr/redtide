@@ -2,9 +2,20 @@ namespace network
 
 pub layer Live = { std.sys.Host, std.sys.Threads.Live, http.DnsLookup }
 
+priv const ORDINARY_LIMIT: u64 = 4
+
+@derive(Copy)
+priv struct Flight {
+    wanted: Option<u32> = .None
+    current: Operation = .Read
+    deadline: u64 = 0
+}
+
 pub linear struct Client {
     priv origin: str
+    priv session_file: str = ""
     pub token: str = ""
+    priv flight: std.sync.Shared<std.sync.Mutex<Flight>>
     priv jobs: std.sync.Sink<Request>
     priv replies: std.sync.Channel<Reply>
     priv thread: Option<std.sys.Thread<()>>
@@ -12,23 +23,70 @@ pub linear struct Client {
 }
 
 priv linear struct Queue {
+    flight: std.sync.Shared<std.sync.Mutex<Flight>>
     jobs: std.sync.Channel<Request>
     replies: std.sync.Sink<Reply>
 }
 
 priv fn release(move queue: Queue) {
-    let Queue { jobs, replies } = move queue
+    let Queue { flight, jobs, replies } = move queue
+    std.sync.Shared.release_mutex(move flight)
     std.sync.Channel.release(move jobs)
     std.sync.Sink.release(move replies)
+}
+
+priv fn allowed(jobs: std.sync.Channel<Request>, state: std.sync.Shared<std.sync.Mutex<Flight>>, begin: Option<Operation> = .None) -> bool needs { std.sys.Clock } {
+    let closed = jobs.is_closed()
+    let now = if closed { std.sys.Clock.now() } else { 0u64 }
+    let more = closed && jobs.len() > 0
+    state.with_mutex { mut flight =>
+        if begin is .Some(operation) {
+            flight.current = operation
+            flight.deadline = 0
+        }
+        match flight.current {
+            .Read | .Login => !closed
+            .Inspection(id) => !closed && flight.wanted == .Some(id)
+            .Write => {
+                if !closed { return true }
+                if flight.deadline == 0 {
+                    let grace: u64 = if more { 32000000 } else { 150000000 }
+                    flight.deadline = now + grace
+                }
+                now < flight.deadline
+            }
+        }
+    }
+}
+
+priv layer RequestPoll(jobs: std.sync.Channel<Request>, state: std.sync.Shared<std.sync.Mutex<Flight>>): std.sys.Poll needs { std.sys.Poll, std.sys.Clock } {
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
+        if !allowed(jobs, state) { fail std.sys.io(.TimedOut, "") }
+        std.sys.Poll.wait(mut p, mut out, .Some(std.num.min<u64>(timeout_ns ?? std.u64.MAX, 16000000)))?
+    }
+    ..
+}
+
+priv fn worker(queue: Queue) needs { std.sys.Clock, http.Client } {
+    loop {
+        let job = queue.jobs.recv() ?? { break }
+        let reply = if allowed(queue.jobs, queue.flight, .Some(job.operation)) {
+            execute(move job)
+        } else {
+            http.internal.zeroize_client_request(mut job.http)
+            Reply { id: job.id }
+        }
+        if queue.replies.send(move reply) is .Err(_) { break }
+    }
 }
 
 priv fn serve(move queue: Queue)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     defer release(move queue)
-    provide {
-        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
-    } {
-        worker(queue.jobs, queue.replies)
+    provide { RequestPoll(queue.jobs, queue.flight) } {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            worker(queue)
+        }
     }
 }
 
@@ -55,12 +113,13 @@ priv fn checked_origin(origin: str) -> str {
     ""
 }
 
-pub fn start(origin: str) -> Client
-    needs { std.sys.Threads, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let requests = std.sync.Channel.new<Request>(4)
+pub fn start(origin: str, directory: str = "") -> Client
+    needs { std.sys.Fs, std.sys.Threads, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let requests = std.sync.Channel.new<Request>(ORDINARY_LIMIT + 1)
+    let flight = std.sync.Shared.new_mutex<Flight>(Flight {})
     let jobs = requests.sink()
     let replies = std.sync.Channel.new<Reply>(0)
-    let queue = Queue { jobs: move requests, replies: replies.sink() }
+    let queue = Queue { flight: flight.share(), jobs: move requests, replies: replies.sink() }
     let thread: Option<std.sys.Thread<()>> = match std.sys.Thread.spawn(move queue, std.sys.Thread.Options {}, serve) {
         .Ok(t) => .Some(move t)
         .Err(err) => {
@@ -68,19 +127,47 @@ pub fn start(origin: str) -> Client
             .None
         }
     }
-    Client { origin: checked_origin(origin), jobs: move jobs, replies: move replies, thread: move thread }
+    let trusted = checked_origin(origin)
+    let path = session_path(directory, trusted)
+    let token = read_session(path)
+    Client {
+        origin: move trusted
+        session_file: move path
+        token: move token
+        flight: move flight
+        jobs: move jobs
+        replies: move replies
+        thread: move thread
+    }
 }
 
 pub fn origin(client: Client) -> str { client.origin.clone() }
 
 pub fn pending(client: Client) -> bool { client.outstanding > 0 }
 
-pub fn submit(mut client: Client, mut model: app.Model, id: u32, method: str, path: str, move body: str, flush: bool = false) {
-    let built: Option<Request> = try request(client.origin, client.token, id, method, path, move body)
-    if path == "/api/logout" { std.text.zeroize(mut client.token) }
+priv fn forget(mut client: Client) needs { std.sys.Fs } {
+    if !client.token.is_empty() && read_session(client.session_file) == client.token {
+        std.sys.Fs.remove(client.session_file) ?? ()
+    }
+    std.text.zeroize(mut client.token)
+}
+
+priv fn select_movie(client: Client, id: Option<u32>) {
+    client.flight.with_mutex { mut flight => flight.wanted = id }
+}
+
+pub fn submit(mut client: Client, mut model: app.Model, id: u32, method: str, path: str, move body: str, final_save: bool = false)
+    needs { std.sys.Fs } {
+    let built: Option<Request> = try request(client.origin, client.token, id, method, path, move body, .Some(model.device.clone()))
+    if path == "/api/logout" { forget(mut client) }
     if move built is .Some(req) {
-        let result = if flush { client.jobs.send(move req) } else { client.jobs.try_send(move req) }
-        match move result {
+        if req.operation is .Inspection(_) { select_movie(client, model.inspection) }
+        if client.outstanding >= ORDINARY_LIMIT && !(final_save && path.starts_with("/api/progress/")) {
+            http.internal.zeroize_client_request(mut req.http)
+            app.response(mut model, id, 0, "")
+            return
+        }
+        match client.jobs.try_send(move req) {
             .Ok(_) => {
                 client.outstanding += 1
                 return
@@ -91,12 +178,17 @@ pub fn submit(mut client: Client, mut model: app.Model, id: u32, method: str, pa
     app.response(mut model, id, 0, "")
 }
 
-pub fn poll(mut client: Client, mut model: app.Model) -> bool {
+pub fn poll(mut client: Client, mut model: app.Model) -> bool needs { std.sys.Fs } {
+    if pending(client) { select_movie(client, model.inspection) }
     let changed = false
     while client.replies.try_recv() is .Ok(reply) {
         client.outstanding -= 1
-        if reply.status == 401 { std.text.zeroize(mut client.token) }
-        if !reply.token.is_empty() { client.token = move reply.token }
+        if reply.status == 401 { forget(mut client) }
+        if !reply.token.is_empty() {
+            std.text.zeroize(mut client.token)
+            client.token = move reply.token
+            write_session(client.session_file, client.token)
+        }
         app.response(mut model, reply.id, reply.status, reply.body)
         changed = true
     }
@@ -104,7 +196,8 @@ pub fn poll(mut client: Client, mut model: app.Model) -> bool {
 }
 
 pub fn close(move client: Client) {
-    let Client { token, jobs, replies, thread, .. } = move client
+    let Client { token, flight, jobs, replies, thread, .. } = move client
+    std.sync.Shared.release_mutex(move flight)
     std.text.zeroize(mut token)
     std.sync.Sink.release(move jobs)
     if move thread is .Some(t) { std.sys.Thread.join(move t) }

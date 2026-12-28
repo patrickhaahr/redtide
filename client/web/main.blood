@@ -22,6 +22,7 @@ struct State {
     timer: f64 = 0.0
     queue: Vec<Request> = []
     network: Network = .Idle
+    inspection_abort: browser.Value = browser.UNDEFINED
     session: str = ""
     playback: Playback = .Idle
     generation: u32 = 0
@@ -41,7 +42,8 @@ const RECEIVED: u32 = 5
 const BODY: u32 = 6
 priv const OFFLINE: u32 = 7
 const STALLED: u32 = 8
-const PLAY_FAILED: u32 = 9
+const SUBTITLE: u32 = 9
+const PLAY_FAILED: u32 = 10
 
 fn callback(mut js: browser.Scope, handle: u64, kind: u32) -> browser.Value needs { browser.Host } {
     let dispatch = js.module(c"dispatch")
@@ -79,6 +81,7 @@ pub fn type_name(_id: u32) -> u32 needs { Events } {
 }
 
 priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser.Value) needs { browser.Host } {
+    s.model.web = true
     s.renderer = renderer.hold()
     s.listener = callback(mut js, handle, INPUT).hold()
     s.received = callback(mut js, handle, RECEIVED).hold()
@@ -117,12 +120,17 @@ priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool)
     for action in move actions {
         match move action {
             .Request { id, method, path, body } => {
-                if method == "PUT" { s.queue.retain({ pending => pending.path != path }) }
+                if path == "/api/logout" && s.session.len == 32 {
+                    let doc = js.global(c"document")
+                    js.set_text(doc, c"cookie", "redtide_logout=${s.session}; Path=/api; Max-Age=2592000; SameSite=Strict; Secure")
+                }
+                if path.starts_with("/api/progress/") { s.queue.retain({ pending => pending.path != path }) }
                 s.queue.push(Request { id, method, path, body })
             }
-            .Load { epoch, path, start_ms } => inspect(mut s, mut js, epoch, path, start_ms)
+            .Load { epoch, path, start_ms, options } => load_video(mut s, mut js, handle, epoch, path, start_ms, options)
+            .Configure(options) => configure(mut s, mut js, handle, options)
             .Pause { paused } => if s.playback is .Open { video, .. } {
-                if paused { video.pause(mut js) }
+                if paused { pause(mut s, mut js) }
                 else { play(mut s, mut js, handle, video) }
             }
             .Seek { position_ms } => seek(mut s, mut js, handle, position_ms)
@@ -169,9 +177,9 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         }
         INPUT => {
             let event = js.read_text(data, c"type")
-            if !idle && event.starts_with("pointer") { return }
-            leaving = input(mut s, mut js, handle, event, data)
+            leaving = input(mut s, mut js, event, data)
         }
+        SUBTITLE => subtitle_event(mut s, mut js, data)
         RECEIVED | BODY | OFFLINE => receive(mut s, mut js, kind, data)
         TICK => s.timer = 0.0
         _ => playback_error(mut s, mut js, kind, data)

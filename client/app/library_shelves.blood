@@ -1,0 +1,129 @@
+namespace app
+
+priv fn collection_name(filter: Filter) -> str {
+    match filter {
+        .All => "Library"
+        .Movies => "Movies"
+        .Shows => "Shows"
+        .Continue => "Continue watching"
+    }
+}
+
+priv fn card_subtitle(item: protocol.Video, tile: Tile) -> str {
+    if !item.available { return "Offline" }
+    if tile.episodes != 0 {
+        if tile.watched == tile.episodes { return "Watched" }
+        if resumable(item) { return "${episode_code(item)} · ${timestamp(item.position_ms)}" }
+        if tile.watched != 0 { return "${tile.watched} of ${tile.episodes} watched" }
+        return episode_count(tile.episodes)
+    }
+    let code = if item.series.is_empty() { "" } else { "${episode_code(item)} · " }
+    if item.watched { return "${code}Watched" }
+    if resumable(item) {
+        let time = timestamp(item.position_ms)
+        return if code.is_empty() { "Resume · $time" } else { "${code}$time" }
+    }
+    if !item.series.is_empty() { return episode_code(item) }
+    if item.year != 0 { return "${item.year}" }
+    if !item.released.is_empty() { return item.released.clone() }
+    if !item.format.is_empty() { std.text.upper(item.format) } else { "Movie" }
+}
+
+priv fn card(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32, landscape: bool) {
+    let item = m.library.items[tile.index]
+    let name = if tile.episodes != 0 { item.series.clone() } else if item.series.is_empty() {
+        item.title.clone()
+    } else { "${item.series} · ${item.title}" }
+    let detail = card_subtitle(item, tile)
+    let size: f32 = if width < 168.0 { 14.0 } else { 16.0 }
+    let show = tile.episodes != 0
+    let resume = landscape && item.available && resumable(item)
+    let action = if resume { "Resume" } else { "Open" }
+    v.col_ix(tile.index, ui.Box { w: .Fixed(width), gap: 8.0, style: navigation_style(mut v) }) { mut v =>
+        v.on_click(if show { .Series(tile.index) } else if resume { .Select(tile.index) } else { .Detail(tile.index) })
+        v.describe_click_label("$action $name, $detail")
+        if landscape {
+            cover(m, mut v, tile.index, .Frame, width, width * 9.0 / 16.0)
+        } else {
+            cover(m, mut v, tile.index, .Poster, width, width * 1.5)
+        }
+        v.col("details", ui.Box {
+            gap: 3.0, pad: ui.Insets { left: 2.0, right: 2.0, top: 0.0, bottom: 6.0 }
+        }) { mut v =>
+            let columns = ((width - 4.0) / (size * 0.64)).to_u64()
+            let text = ui.tokens.fit(name, columns * 2, .Right)
+            wrapped_text(mut v, "name", text, columns, label(mut v, size, ui.FACE_SEMIBOLD, paper()))
+            let ink = if !item.available || resumable(item) { coral() } else { muted() }
+            v.text_box("info", detail, .Fill, .Hug, label(mut v, 13.0, ui.FACE_MEDIUM, ink))
+        }
+    }
+}
+
+priv fn columns_for(content: f32, landscape: bool) -> u64 {
+    let target: f32 = if landscape { 260.0 } else if content < 560.0 { 150.0 } else { 178.0 }
+    std.num.max(2u64, ((content + 14.0) / target).to_u64())
+}
+
+priv fn card_row(m: Model, mut v: ui.View<Msg>, tiles: Vec<Tile>, from: u64, last: u64, content: f32, landscape: bool) {
+    let gap: f32 = if content < 560.0 { 12.0 } else { 18.0 }
+    let columns = columns_for(content, landscape)
+    let width = (content + gap) / columns.to_f32() - gap
+    v.row_ix(from, ui.Box { gap }) { mut v =>
+        for i in from..std.num.min(from + columns, last) {
+            card(m, mut v, tiles[i], width, landscape)
+        }
+    }
+}
+
+priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, filter: Filter, row: u32, content: f32) {
+    let count = row_items.tiles.len()
+    if count == 0 { return }
+    let name = collection_name(filter)
+    let landscape = filter is .Continue
+    let columns = columns_for(content, landscape)
+    let total = (count + columns - 1) / columns
+    let page = std.num.min(row_items.page, total - 1)
+    v.col_ix(row.to_u64(), ui.Box { gap: 8.0 }) { mut v =>
+        v.row("section", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            v.row("all", ui.Box { h: .Fixed(44.0), align: .Center, gap: 4.0, style: navigation_style(mut v) }) { mut v =>
+                v.on_click(.Filter(filter))
+                v.describe_click_label("$name, view all")
+                let size: f32 = if content < 335.0 { 16.0 } else if content < 400.0 { 17.0 } else { 22.0 }
+                v.text("heading", name, label(mut v, size, ui.FACE_BOLD, paper()))
+                v.describe_heading()
+                icon(mut v, .Right, coral())
+            }
+            if total > 1 {
+                if content >= 540.0 {
+                    v.text("page", "${page + 1} / $total", label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+                }
+                if page > 0 {
+                    navigation_icon(mut v, "prev", "Previous in $name", .Left, .Shelf { row, page: page - 1 })
+                }
+                if page + 1 < total {
+                    navigation_icon(mut v, "next", "Next in $name", .Right, .Shelf { row, page: page + 1 })
+                }
+            }
+        }
+        card_row(m, mut v, row_items.tiles, page * columns, count, content, landscape)
+    }
+}
+
+priv fn grid(m: Model, mut v: ui.View<Msg>, content: f32) {
+    let landscape = m.browse.filter is .Continue
+    let columns = columns_for(content, landscape)
+    let first = m.browse.page * PAGE_SIZE
+    let last = std.num.min(first + PAGE_SIZE, m.browse.tiles.len())
+    let rows = (last - first + columns - 1) / columns
+    let key = "videos-${m.browse.filter}-${m.browse.page}-${m.browse.query}"
+    v.scroll(key, ui.Box { h: .Fill, gap: if content < 560.0 { 12.0 } else { 20.0 } }) { mut v =>
+        v.row("heading", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            let title = if m.browse.query.trim().is_empty() { collection_name(m.browse.filter) } else { "Search results" }
+            library_heading(mut v, title, if content < 500.0 { 21.0 } else { 28.0 })
+            v.text("count", "${m.browse.tiles.len()}", label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
+        }
+        for row in 0..rows {
+            card_row(m, mut v, m.browse.tiles, first + columns * row, last, content, landscape)
+        }
+    }
+}

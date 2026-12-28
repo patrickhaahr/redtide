@@ -1,0 +1,73 @@
+namespace web
+
+test "playback path and absolute timeline cover every audio and height selection" {
+    let heights = [0u32, 480u32, 720u32, 1080u32]
+    for compatible in 0..2u32 {
+        for preferred in 0..4u32 {
+            let info = protocol.Info { duration_ms: 128000, direct: compatible == 1 }
+            for id in 1..4u32 {
+                info.audio.push(protocol.Track { id, preferred: id == preferred })
+            }
+            for audio in 0..4u32 {
+                for height in heights {
+                    let options = app.Options { audio, height }
+                    for step in 0..128u64 {
+                        let time = step * 1000
+                        let (url, timeline) = source(info, options, 123, time)
+                        if compatible == 1 && preferred < 2 && audio <= 1 && height == 0 {
+                            assert url == "/api/media/123"
+                            assert timeline is .Direct { start_ms, duration_ms: 128000 } && start_ms == time
+                        } else {
+                            assert url == "/api/play/123/$time/$audio/$height"
+                            assert timeline is .Stream { offset_ms, duration_ms: 128000 } && offset_ms == time
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "caps at or above the source height keep compatible primary audio on the original file" {
+    for pixels in 0..2161u32 {
+        let info = protocol.Info { duration_ms: 128000, direct: true, height: pixels }
+        for height in [0u32, 480u32, 720u32, 1080u32] {
+            let original = height == 0 || (pixels > 0 && pixels <= height)
+            for audio in 0..3u32 {
+                let options = app.Options { audio, height }
+                assert direct(info, options) == (original && audio <= 1)
+            }
+        }
+    }
+}
+
+test "switching or resuming past the selected stream end restarts at a valid file position" {
+    let info = protocol.Info {
+        duration_ms: 12000
+        stream_ms: 6000
+        direct: true
+        height: 1080
+        audio: [
+            protocol.Track { id: 1, duration_ms: 6000 }
+            protocol.Track { id: 2, duration_ms: 4500 }
+            protocol.Track { id: 3, duration_ms: 9500 }
+            protocol.Track { id: 4 }
+        ]
+    }
+    for time in 0..12001u64 {
+        let (_, file) = source(info, app.Options {}, 5, time)
+        assert file is .Direct { start_ms, duration_ms: 12000 } && start_ms == (if time < 12000 { time } else { 0 })
+        for audio in 0..5u32 {
+            let options = app.Options { audio, height: 480 }
+            let end: u64 = match audio {
+                2 => 4500
+                3 => 9500
+                _ => 6000
+            }
+            let start = if time < end { time } else { 0 }
+            let (url, stream) = source(info, options, 5, time)
+            assert stream is .Stream { offset_ms, duration_ms } && offset_ms == start && duration_ms == end
+            assert url == "/api/play/5/$start/$audio/480"
+        }
+    }
+}

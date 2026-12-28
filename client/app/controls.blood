@@ -1,0 +1,126 @@
+namespace app
+
+@derive(Copy, Eq)
+pub enum Menu { Closed, Playback, Audio, Subtitles, Speed, Quality }
+
+priv fn shortcuts(m: Model, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .Escape)
+    if !active(m.status) { return }
+    if m.menu is .Closed { v.key(.Space, ui.Mods {}, .Toggle) }
+    v.key(.Left, ui.Mods {}, .Rewind)
+    v.key(.Right, ui.Mods {}, .Forward)
+    v.key(.Up, ui.Mods {}, .Louder)
+    v.key(.Down, ui.Mods {}, .Quieter)
+    v.key(.Char('j'), ui.Mods {}, .Rewind)
+    v.key(.Char('k'), ui.Mods {}, .Toggle)
+    v.key(.Char('l'), ui.Mods {}, .Forward)
+    v.key(.Char('m'), ui.Mods {}, .Mute)
+    v.key(.Char('c'), ui.Mods {}, .Menu(if m.menu is .Subtitles { .Closed } else { .Subtitles }))
+    if m.fullscreen_available { v.key(.Char('f'), ui.Mods {}, .Fullscreen) }
+}
+
+priv fn mute_button(m: Model, mut v: ui.View<Msg>) {
+    v.row("mute", ui.Box {
+        w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: button_style(mut v, false)
+    }) { mut v =>
+        v.on_click(.Mute)
+        v.describe_click_label(if m.options.muted { "Unmute" } else { "Mute" })
+        v.canvas_static("speaker", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+            let line = ui.canvas.StrokeStyle { width: 1.8, ink: paper(), caps: ui.CAP_ROUND }
+            c.line(pt(1.0, 7.0), pt(1.0, 13.0), line)
+            c.line(pt(1.0, 7.0), pt(4.5, 7.0), line)
+            c.line(pt(1.0, 13.0), pt(4.5, 13.0), line)
+            c.line(pt(4.5, 7.0), pt(10.0, 3.0), line)
+            c.line(pt(4.5, 13.0), pt(10.0, 17.0), line)
+            c.line(pt(10.0, 3.0), pt(10.0, 17.0), line)
+            if m.options.muted || m.options.volume == 0 {
+                c.line(pt(14.0, 7.5), pt(19.0, 12.5), line)
+                c.line(pt(14.0, 12.5), pt(19.0, 7.5), line)
+            } else {
+                c.arc(pt(10.0, 10.0), 5.0, -0.65, 0.65, line)
+                if m.options.volume > 50 { c.arc(pt(10.0, 10.0), 9.0, -0.75, 0.75, line) }
+            }
+        }
+    }
+}
+
+priv fn volume_slider(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let spec = ui.kit.SliderSpec { max: 100.0, step: 1.0, width }
+    ui.kit.slider(mut v, "volume", "Volume", m.options.volume.to_f32(), spec, .Dark) { t => .Volume(t.to_u32()) }
+}
+
+priv fn cc_button(m: Model, mut v: ui.View<Msg>) {
+    let on = m.options.subtitle != 0
+    v.col("cc", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, style: button_style(mut v, false) }) { mut v =>
+        v.on_click(.Menu(.Subtitles))
+        v.describe_click_label(if on { "Subtitles, on" } else { "Subtitles, off" })
+        v.text_box("label", "CC", .Fill, .Fixed(if on { 40.0 } else { 44.0 }), v.style(ui.Style {
+            font: ui.Font.aligned(16.0, ui.FACE_BOLD, .Center), color: .Some(if on { coral() } else { paper() })
+        }))
+        if on {
+            v.rect("enabled", ui.Box { w: .Fixed(22.0), h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(coral()), radius: 1.5 }) })
+        }
+    }
+}
+
+priv fn playback_menu_button(mut v: ui.View<Msg>) {
+    icon_button(mut v, "options", "Playback settings", .Settings, .Menu(.Playback), false)
+}
+
+priv fn playback_buttons(mut v: ui.View<Msg>, running: bool) {
+    let width: f32 = if v.width() < 360.0 { 48.0 } else { 56.0 }
+    button(mut v, "rewind", "-10 s", width, .Rewind, false)
+    icon_button(mut v, "play", if running { "Pause" } else { "Play" }, if running { .Pause } else { .Play }, .Toggle, true)
+    button(mut v, "forward", "+10 s", width, .Forward, false)
+}
+
+priv fn fullscreen_button(m: Model, mut v: ui.View<Msg>) {
+    icon_button(mut v, "fullscreen", if m.fullscreen { "Exit fullscreen" } else { "Fullscreen" }, .Fullscreen, .Fullscreen, false)
+}
+
+priv fn toolbar(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let sound = width >= 660.0
+    let cc = width >= 716.0
+    let slider = width >= 836.0
+    let occupied: f32 = 24.0 + 3.0 * 52.0 + 2.0 * 64.0
+    if m.fullscreen_available { occupied += 52.0 }
+    if sound { occupied += 52.0 }
+    if cc { occupied += 52.0 }
+    if slider { occupied += 108.0 }
+    v.row("transport", ui.Box { h: .Fixed(56.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
+        icon_button(mut v, "back", "Back", .Left, .Back, false)
+        playback_buttons(mut v, m.status is .Playing)
+        timeline(m, mut v, width - occupied)
+        if sound { mute_button(m, mut v) }
+        if slider { volume_slider(m, mut v, 100.0) }
+        if cc { cc_button(m, mut v) }
+        playback_menu_button(mut v)
+        if m.fullscreen_available { fullscreen_button(m, mut v) }
+    }
+}
+
+priv fn compact_player(m: Model, width: f32, height: f32) -> bool {
+    unsaved(m).is_none() && (m.fullscreen || height < 360.0 || (width >= 560.0 && height < 500.0))
+}
+
+priv fn transport(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
+    let compact = compact_player(m, width, v.height())
+    let content = width - pad * 2.0
+    let tight = compact && content < 356.0
+    v.col("transport", ui.Box { gap: 8.0, pad: ui.Insets.xy(pad, 12.0) }) { mut v =>
+        timeline(m, mut v, content)
+        v.row("buttons", ui.Box { gap: if tight { 4.0 } else { 8.0 }, justify: .Center, align: .Center }) { mut v =>
+            if compact { icon_button(mut v, "back", "Back", .Left, .Back, false) }
+            playback_buttons(mut v, m.status is .Playing)
+            if content >= 560.0 && next_episode(m).is_some() {
+                icon_button(mut v, "next", "Next episode", .Last, .Next, false)
+            }
+            if !tight { v.space() }
+            if !compact || content >= 400.0 { mute_button(m, mut v) }
+            if content >= 480.0 && !compact { volume_slider(m, mut v, 120.0) }
+            if content >= (if compact { 456.0 } else { 336.0 }) { cc_button(m, mut v) }
+            playback_menu_button(mut v)
+            if compact && m.fullscreen_available { fullscreen_button(m, mut v) }
+        }
+    }
+}

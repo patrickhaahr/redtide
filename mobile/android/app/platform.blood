@@ -1,0 +1,95 @@
+namespace android
+
+fn files_directory() -> str needs { std.sys.Fs } {
+    let uid = std.os.current_euid() ?? return ""
+    let directory = "/data/user/${uid / 100000}/io.redtide.app/files"
+    std.sys.Fs.create_dir_mode(directory, 0o700) ?? ()
+    directory
+}
+
+fn subtitle_fonts(files: str) -> str needs { std.sys.Fs } {
+    if files.is_empty() { return "" }
+    let dir = "$files/subtitle-fonts"
+    if !(std.sys.Fs.exists(dir) ?? false) { std.sys.Fs.create_dir_mode(dir, 0o700) ?? return "" }
+    for name in ["Roboto-Regular.ttf", "Roboto-Bold.ttf", "NotoSansCJK-Regular.ttc", "NotoSansArabic-Regular.ttf", "NotoSansThai-Regular.ttf"] {
+        let source = "/system/fonts/$name"
+        if std.sys.Fs.exists(source) ?? false {
+            std.sys.Fs.symlink(source, "$dir/$name") ?? ()
+        }
+    }
+    dir
+}
+
+layer ArmFiles: std.sys.Fs needs { std.sys.Fs, std.os.Libc } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if !(how is .ReadNonBlockNoFollow) { return std.sys.Fs.open(path, how)? }
+        let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.o_nofollow_for(true, .Aarch64)
+        std.os.open(path, flags, 0) catch { std.os.Errno { code } => fail std.sys.io_of(code, path) }
+    }
+
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } {
+        if std.os.host_cpu() is .Aarch64 { return std.sys.Fs.stat_fd(fd)? }
+        let raw = fd.fstat() catch { std.os.Errno { code } => fail std.sys.io_of(code, "") }
+        let arm = std.sys.linux_stat_layout(.Aarch64)
+        let host = std.sys.stat_layout()
+        let attributes = raw.words[arm.mode_at]
+        raw.words[host.mode_at] = attributes & 0xffff
+        raw.words[host.nlink_at] = attributes >> 32
+        std.sys.stat_meta(raw)
+    }
+
+    ..
+}
+
+shareable extern service Directory {
+    fn open(path: std.ffi.CStr) -> u64 = "opendir"
+    fn next(handle: u64, mut entry: std.sys.CDirent, mut result: u64) -> i32 = "readdir_r"
+    fn close(handle: u64) -> i32 = "closedir"
+}
+
+priv fn certificates(path: str) -> Vec<str> needs { Directory, std.mem.Arena } fails { std.sys.IoError } {
+    let name = std.ffi.CStr.from_str(path) ?? fail std.sys.io(.Invalid, path)
+    let handle = Directory.open(name)
+    if handle == 0 { fail std.sys.io(.Denied, path) }
+    defer { let _ = Directory.close(handle) }
+    let names: Vec<str> = []
+    let entry = std.sys.CDirent { ino: 0, rest: [0; 1040] }
+    loop {
+        let result: u64 = 0
+        let code = Directory.next(handle, mut entry, mut result)
+        if code != 0 { fail std.sys.io_of(code, path) }
+        if result == 0 { break }
+        let kind = std.sys.entry_type(entry)
+        if kind != 8 && kind != 10 && kind != 0 { continue }
+        let start = std.sys.dirent_layout().name_at - 8
+        let end = std.bytes.find_byte(entry.rest, start, start + 256, 0)
+        let file = std.text.from_utf8_slice(entry.rest[start..end]) ?? fail std.sys.io(.Invalid, path)
+        if file.is_empty() || file == "." || file == ".." { continue }
+        if names.len() >= 4096 || file.contains("/") { fail std.sys.io(.Invalid, path) }
+        names.push(move file)
+    }
+    names.sort()
+    names
+}
+
+fn bundle(path: str) -> std.sys.RootSource needs { std.sys.Fs, Directory } fails { std.sys.IoError } {
+    let names = provide { std.mem.Arena } { certificates(path)? }
+    let pem = std.bytes.Bytes.new()
+    for name in names {
+        let data = std.sys.Fs.read_regular_bounded(std.path.join(path, name), 16_777_216 - pem.len())?
+        if data.len() == 0 { continue }
+        if pem.len() + data.len() >= 16_777_216 { fail std.sys.io(.Invalid, path) }
+        pem.push_bytes(data.view_of())
+        pem.push_byte(10)
+    }
+    if pem.len() == 0 { fail std.sys.io(.NotFound, path) }
+    .Pem { bytes: move pem }
+}
+
+layer AndroidRoots: std.sys.TlsRoots needs { std.sys.Fs, Directory } {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        let apex = "/apex/com.android.conscrypt/cacerts"
+        let path = if std.sys.Fs.exists(apex)? { apex } else { "/system/etc/security/cacerts" }
+        bundle(path)?
+    }
+}

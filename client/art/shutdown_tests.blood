@@ -1,0 +1,19 @@
+namespace art
+
+test "closing artwork cancels a stalled image read" {
+    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, ui.WindowHost } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let origin = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let req = request(origin, "session", 42)?
+        let cache = start(origin)
+        let model = app.start(false)
+        assert cache.jobs.try_send(move req) is .Ok(_)
+        let peer = try { http.Socket.from_fd(std.sys.Net.accept(listener)?)? } catch { _ => { close(move cache, mut model, 0); assert false; return } }
+        defer peer.close()
+        assert (peer.read_line_str(4096, std.sys.Clock.now() + 2000000000) ?? .None) == .Some("GET /api/art/42 HTTP/1.1")
+        let begin = std.sys.Clock.now()
+        close(move cache, mut model, 0)
+        assert std.sys.Clock.now() - begin < 1000000000
+    }
+}

@@ -47,7 +47,7 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
         for surface in scene.surfaces() {
             if !surface.visible { continue }
             let .Some(id) = app.art_id(model, surface.slot_id) else { continue }
-            if id > 0 && !cache.visible.contains(id) { cache.visible.push(id) }
+            if id != 0 && !cache.visible.contains(id) { cache.visible.push(id) }
             if cache.visible.len() == 24 { break }
         }
     }

@@ -1,0 +1,278 @@
+namespace app
+
+priv fn change_title(s: SettingsState, change: Change) -> str {
+    match change {
+        .Password => "Change password"
+        .Add => "Add user"
+        .Reset(_) => "Reset password"
+        .Access(i) => {
+            if s.data is .Some(data) && data.users[i].disabled { return "Enable user" }
+            "Disable user"
+        }
+        .Revoke(_) => "Sign out device"
+        .Folder(i) => {
+            if s.activity is .Some(activity) && activity.folders[i].enabled { return "Disable folder" }
+            "Enable folder"
+        }
+        .Scan => "Scan now"
+        .Backup => "Back up now"
+    }
+}
+
+priv fn settings_announcement(m: Model) -> str {
+    let s = m.settings
+    match s.phase {
+        .Loading(_) => if s.tab is .Server { "Loading server activity…" } else { "Loading settings…" }
+        .Saving { change: .Backup, .. } => "Backing up the database…"
+        .Saving { change: .Scan | .Folder(_), .. } => "Scanning library…"
+        .Saving { .. } => "Saving changes…"
+        .Editing(change) => if s.notice.is_empty() { change_title(s, change) } else { s.notice.clone() }
+        .Ready => {
+            if s.data.is_none() { return "Could not load settings." }
+            if s.tab is .Server && s.activity.is_none() { return "Could not load server activity." }
+            if s.tab is .Account && !m.warning.is_empty() { return m.warning.clone() }
+            if !s.notice.is_empty() { return s.notice.clone() }
+            "Settings, ${settings_name(s.tab)}"
+        }
+    }
+}
+
+priv fn settings_text(mut v: ui.View<Msg>, key: str, text: str, bright: bool = false) {
+    let style = if bright { label(mut v, 16.0, ui.FACE_SEMIBOLD, paper()) } else { label(mut v, 14.0, ui.FACE_REGULAR, muted()) }
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+priv fn settings_panel(mut v: ui.View<Msg>) -> ui.Box {
+    let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(23, 29, 42, 1.0)), radius: 18.0 })
+    ui.Box { style, gap: 12.0, pad: ui.Insets.all(14.0) }
+}
+
+priv fn settings_heading(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text_box(key, text, .Fill, .Hug, label(mut v, 20.0, ui.FACE_BOLD, paper()))
+    v.describe_heading()
+}
+
+priv fn settings_name(tab: SettingsTab) -> str {
+    match tab {
+        .Account => "Account"
+        .Devices => "Devices"
+        .Users => "Users"
+        .Server => "Server"
+    }
+}
+
+priv fn settings_tabs(mut v: ui.View<Msg>, active: SettingsTab, admin: bool, width: f32) {
+    let count: f32 = if admin { 4.0 } else { 2.0 }
+    let item = (width + 4.0) / count - 4.0
+    v.row("tabs", ui.Box { gap: 4.0 }) { mut v =>
+        for tab in [SettingsTab.Account, .Devices, .Users, .Server] {
+            if !admin && tab is .Users | .Server { continue }
+            let name = settings_name(tab)
+            navigation_tab(mut v, active == tab, name, name, item, .Manage(.Tab(tab)))
+        }
+    }
+}
+
+priv fn autoplay_switch(mut v: ui.View<Msg>, on: bool) {
+    v.stack("autoplay", ui.Box { h: .Fixed(44.0), align: .Center }) { mut v =>
+        v.button_box("toggle", "Autoplay next episode", .Fill, .Fill, label(mut v, 14.0, ui.FACE_REGULAR, muted()), .Autoplay)
+        v.describe_switch(on)
+        let style = v.style(ui.Style {
+            radius: 16.0
+            bg: .Some(if on { coral() } else { ui.Color.srgb(80, 90, 110, 1.0) })
+        })
+        v.row("indicator", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+            v.row("switch", ui.Box { w: .Fixed(54.0), h: .Fixed(30.0), align: .Center, pad: ui.Insets.all(4.0), style }) { mut v =>
+                if on { v.space() }
+                let knob = v.style(ui.Style { bg: .Some(if on { background() } else { paper() }), radius: 11.0 })
+                v.rect("knob", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: knob })
+            }
+        }
+    }
+}
+
+priv fn account_settings(m: Model, data: protocol.Settings, mut v: ui.View<Msg>, width: f32) {
+    v.row("identity", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        v.col("profile", ui.Box { gap: 4.0 }) { mut v =>
+            wrapped_text(mut v, "name", data.username, ((width - 106.0) / 13.0).to_u64(), label(mut v, 20.0, ui.FACE_BOLD, paper()))
+            settings_text(mut v, "role", if data.admin { "Administrator" } else { "Viewer" })
+        }
+        button(mut v, "logout", "Sign out", 94.0, .Logout, false)
+    }
+    v.col("playback", settings_panel(mut v)) { mut v =>
+        settings_text(mut v, "title", "Playback", true)
+        autoplay_switch(mut v, m.library.preferences.autoplay)
+    }
+    v.col("security", settings_panel(mut v)) { mut v =>
+        if v.height() >= 440.0 {
+            wrapped_text(mut v, "help", "Changing your password signs you out on other devices.",
+                ((width - 28.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, muted()))
+        }
+        button(mut v, "password", "Change password", 166.0, .Manage(.Edit(.Password)), false)
+    }
+}
+
+priv fn activity_time(seconds: i64) -> str {
+    if seconds <= 0 { return "Never" }
+    let value = std.time.format_rfc3339(std.time.Timestamp { ns: seconds.saturating_mul(1_000_000_000) })
+    "${value[0..10]}  ${value[11..16]} UTC"
+}
+
+priv fn device_settings(data: protocol.Settings, mut v: ui.View<Msg>) {
+    let count: u64 = 0
+    for device in data.devices {
+        if !device.playing.is_empty() { count += 1 }
+    }
+    v.col("summary", ui.Box { gap: 4.0 }) { mut v =>
+        settings_heading(mut v, "title", "Connected devices")
+        settings_text(mut v, "streams", if count == 1 { "1 active stream" } else { "$count active streams" })
+    }
+    if data.devices.is_empty() { settings_text(mut v, "empty", "No connected devices.") }
+    for i in 0..data.devices.len() {
+        let device = data.devices[i]
+        v.col_at("device", device.id.to_u64(), settings_panel(mut v)) { mut v =>
+            v.row("identity", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("details", ui.Box { gap: 4.0 }) { mut v =>
+                    let name = if device.current { "${device.device} · This device" } else { device.device.clone() }
+                    settings_text(mut v, "name", name, true)
+                    settings_text(mut v, "user", device.username)
+                }
+                if !device.current {
+                    button(mut v, "revoke", "Sign out", 92.0, .Manage(.Edit(.Revoke(i))), false,
+                        "Sign out ${device.username} on ${device.device}, last seen ${activity_time(device.seen)}")
+                }
+            }
+            if !device.playing.is_empty() {
+                v.text_box("stream", "Playing · ${device.playing}", .Fill, .Hug, label(mut v, 15.0, ui.FACE_MEDIUM, coral()))
+            }
+            settings_text(mut v, "seen", "Last seen · ${activity_time(device.seen)}")
+        }
+    }
+}
+
+priv fn user_settings(data: protocol.Settings, mut v: ui.View<Msg>) {
+    v.row("summary", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        settings_heading(mut v, "title", "Users")
+        button(mut v, "add", "Add user", 110.0, .Manage(.Edit(.Add)), true)
+    }
+    for i in 0..data.users.len() {
+        let user = data.users[i]
+        v.col_at("user", user.id.to_u64(), settings_panel(mut v)) { mut v =>
+            let own = user.username == data.username
+            v.col("identity", ui.Box { gap: 4.0 }) { mut v =>
+                settings_text(mut v, "name", if own { "${user.username} · You" } else { user.username.clone() }, true)
+                let role = if user.admin { "Administrator" } else { "Viewer" }
+                settings_text(mut v, "role", if user.disabled { "$role · Disabled" } else { role })
+            }
+            if !own {
+                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                    let verb = if user.disabled { "Enable" } else { "Disable" }
+                    button(mut v, "reset", "Reset password", 152.0, .Manage(.Edit(.Reset(i))), false, "Reset password for ${user.username}")
+                    button(mut v, "access", verb, 94.0, .Manage(.Edit(.Access(i))), false, "$verb ${user.username}")
+                }
+            }
+        }
+    }
+}
+
+priv fn storage_size(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    let scale: u64 = 1024
+    for unit in ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
+        if bytes / scale < 1024 {
+            let tenth = (bytes % scale) * 10 / scale
+            return "${bytes / scale}.$tenth $unit"
+        }
+        scale *= 1024
+    }
+    ""
+}
+
+priv fn server_settings(activity: protocol.Activity, mut v: ui.View<Msg>, width: f32) {
+    let bytes: u64 = 0
+    for folder in activity.folders { bytes = bytes.saturating_add(folder.bytes) }
+    v.col("storage", ui.Box { gap: 6.0 }) { mut v =>
+        settings_heading(mut v, "title", "Storage")
+        settings_text(mut v, "usage", "Media · ${storage_size(bytes)}     Database · ${storage_size(activity.database_bytes)}")
+    }
+    v.col("activity", settings_panel(mut v)) { mut v =>
+        v.row("scan", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("details", ui.Box { gap: 4.0 }) { mut v =>
+                let status = if activity.scanning { "Scanning…" } else if activity.scan_failed { "Scan failed" } else { "Last scan" }
+                settings_text(mut v, "label", status, true)
+                if !activity.scan_failed && !activity.scanning { settings_text(mut v, "time", activity_time(activity.last_scan)) }
+            }
+            if !activity.scanning { button(mut v, "scan", "Scan now", 114.0, .Manage(.Edit(.Scan)), false) }
+        }
+        v.row("backup", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("details", ui.Box { gap: 4.0 }) { mut v =>
+                settings_text(mut v, "label", if activity.backup_failed { "Backup failed" } else { "Last backup" }, true)
+                if !activity.backup_failed { settings_text(mut v, "time", activity_time(activity.last_backup)) }
+            }
+            button(mut v, "backup", "Back up now", 114.0, .Manage(.Edit(.Backup)), false)
+        }
+    }
+    settings_heading(mut v, "folders", "Media folders")
+    if activity.folders.is_empty() { settings_text(mut v, "empty", "No folders configured.") }
+    for i in 0..activity.folders.len() {
+        let folder = activity.folders[i]
+        v.col_at("folder", i, settings_panel(mut v)) { mut v =>
+            wrapped_text(mut v, "path", folder.root, ((width - 28.0) / 10.0).to_u64(), label(mut v, 16.0, ui.FACE_SEMIBOLD, paper()))
+            v.row("details", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("stats", ui.Box { gap: 4.0 }) { mut v =>
+                    let state = if !folder.enabled { "Disabled" } else if folder.online { "Online" } else { "Offline" }
+                    settings_text(mut v, "status", state)
+                    let files = if folder.files == 1 { "1 file" } else { "${folder.files} files" }
+                    settings_text(mut v, "size", "$files · ${storage_size(folder.bytes)}")
+                }
+                if !activity.scanning {
+                    let verb = if folder.enabled { "Disable" } else { "Enable" }
+                    button(mut v, "toggle", verb, 92.0, .Manage(.Edit(.Folder(i))), false, "$verb folder ${folder.root}")
+                }
+            }
+        }
+    }
+}
+
+priv fn settings_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let s = m.settings
+    let inset: f32 = if width < 540.0 { 12.0 } else { 24.0 }
+    let content = std.num.min(712.0, width - inset * 2.0)
+    let gap: f32 = if height < 400.0 { 8.0 } else { 16.0 }
+    v.key(.Escape, ui.Mods {}, .Back)
+    if s.phase is .Editing(change) {
+        settings_form(s, change, mut v, std.num.min(432.0, content), height)
+        return
+    }
+    v.col("settings", ui.Box { w: .Fixed(content), h: .Fill, pad: ui.Insets.xy(0.0, gap), gap }) { mut v =>
+        v.row("header", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            navigation_icon(mut v, "back", "Back to library", .Left, .Back)
+            library_heading(mut v, "Settings", 24.0)
+            if s.phase is .Ready {
+                navigation_icon(mut v, "refresh", "Refresh settings", .Refresh, .Manage(.Refresh))
+            }
+        }
+        if !(s.phase is .Ready) {
+            v.col("waiting", ui.Box { h: .Fill, justify: .Center }) { mut v => notice(m, mut v) }
+            return
+        }
+        if s.data is .Some(data) { settings_tabs(mut v, s.tab, data.admin, content) }
+        if s.data.is_none() || (s.tab is .Server && s.activity.is_none()) {
+            v.col("failure", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+                notice(m, mut v)
+                button(mut v, "retry", "Retry", 120.0, .Manage(.Refresh), true)
+            }
+            return
+        }
+        let .Some(data) = s.data else { return }
+        if !s.notice.is_empty() || (s.tab is .Account && !m.warning.is_empty()) { notice(m, mut v) }
+        v.scroll(settings_name(s.tab), ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+            match s.tab {
+                .Account => account_settings(m, data, mut v, content)
+                .Devices => device_settings(data, mut v)
+                .Users => user_settings(data, mut v)
+                .Server => if s.activity is .Some(activity) { server_settings(activity, mut v, content) }
+            }
+        }
+    }
+}

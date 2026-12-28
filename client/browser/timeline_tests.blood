@@ -1,7 +1,7 @@
 namespace browser
 
 test "file positions already include native seeks" {
-    let file = Timeline.Direct { start_ms: 90000 }
+    let file = Timeline.Direct { start_ms: 90000, duration_ms: 120000 }
     assert file.time(90.5, 120.0) == .Some((90500, 120000))
     assert file.time(0.0, 0.0).is_none()
 }
@@ -13,4 +13,51 @@ test "each streamed seek uses the new absolute offset and ignores the partial du
     let second = Timeline.Stream { offset_ms: 80500, duration_ms: 120000 }
     assert second.time(1.0, 39.5) == .Some((81500, 120000))
     assert second.time(39.6, 39.6) == .Some((120000, 120000))
+}
+
+test "subtitle timing follows the file clock for every supported millisecond of delay" {
+    let file = Timeline.Direct { start_ms: 3600000, duration_ms: 7200000 }
+    for i in 0..60001u64 {
+        let delay = i.to_i32() - 30000
+        let offset_ms = 3570000 + i
+        let stream = Timeline.Stream { offset_ms, duration_ms: 7200000 }
+        let direct = 3600.0 + file.subtitle_shift(delay)
+        let converted = 3600.0 + stream.subtitle_shift(delay)
+        let difference = direct - converted - offset_ms.to_f64() / 1000.0
+        assert converted > -0.000001 && converted < 0.000001
+        assert difference > -0.000001 && difference < 0.000001
+    }
+}
+
+test "only paused conversions become stale across the server idle window" {
+    let direct = Timeline.Direct { start_ms: 7500, duration_ms: 120000 }
+    let stream = Timeline.Stream { offset_ms: 7500, duration_ms: 120000 }
+    let paused_at = 3600000.0
+    for ms in 0..90001u64 {
+        let now = paused_at + ms.to_f64()
+        assert !direct.stale(.Some(paused_at), now)
+        assert !stream.stale(.None, now)
+        assert stream.stale(.Some(paused_at), now) == (ms >= 30000)
+    }
+}
+
+test "every converted seek resumes locally only when the buffer covers the remaining timeline" {
+    for offset_ms in 0..120000u64 {
+        let stream = Timeline.Stream { offset_ms, duration_ms: 120000 }
+        let remaining = (120000 - offset_ms).to_f64() / 1000.0
+        let paused = remaining / 2.0
+        assert stream.buffered(paused, 0.0, remaining)
+        assert !stream.buffered(paused, 0.0, remaining - 0.001)
+        assert !stream.buffered(paused, paused + 0.001, remaining)
+    }
+}
+
+test "every millisecond reported at a source switch survives a seconds round trip" {
+    let file = Timeline.Direct { start_ms: 0, duration_ms: 180000 }
+    let stream = Timeline.Stream { offset_ms: 60000, duration_ms: 180000 }
+    for ms in 0..120001u64 {
+        let seconds = ms.to_f64() / 1000.0
+        assert file.time(seconds, 180.0) == .Some((ms, 180000))
+        assert stream.time(seconds, 120.0) == .Some((ms + 60000, 180000))
+    }
 }

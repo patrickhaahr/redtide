@@ -1,8 +1,11 @@
 namespace network
 
+@derive(Copy)
+enum Operation { Login, Read, Inspection(u32), Write }
+
 struct Request {
     id: u32
-    login: bool
+    operation: Operation
     http: http.ClientRequest
 }
 
@@ -15,13 +18,11 @@ struct Reply {
 
 fn session_token(header: str) -> str {
     let pair = header.split_once(";") ?? std.text.Pair { before: header.clone(), after: "" }
-    let token = pair.before.strip_prefix("redtide=") ?? ""
-    if token.len != 64 { return "" }
-    let bytes: [u8] = token
-    for ch in bytes {
-        if !std.text.is_ascii_digit(ch) && !(ch >= 'a' && ch <= 'f') { return "" }
-    }
-    token
+    checked_token(pair.before.strip_prefix("redtide=") ?? "")
+}
+
+fn checked_token(move token: str) -> str {
+    if token.len == 64 && std.enc.is_lower_hex(token) { token } else { "" }
 }
 
 pub fn media_url(client: Client, path: str) -> str {
@@ -31,7 +32,7 @@ pub fn media_url(client: Client, path: str) -> str {
     "${client.origin}/api/media/$id"
 }
 
-fn request(origin: str, token: str, id: u32, method: str, path: str, move body: str)
+fn request(origin: str, token: str, id: u32, method: str, path: str, move body: str, device: Option<str> = .None)
     -> Request fails { http.InvalidHeader, std.Malformed } {
     if origin.is_empty() || !path.starts_with("/api/") { fail std.Malformed { at: 0 } }
     let url = "$origin$path"
@@ -42,33 +43,39 @@ fn request(origin: str, token: str, id: u32, method: str, path: str, move body: 
         _ => fail std.Malformed { at: 0 }
     }
     let login = path == "/api/login"
-    let req = http.ClientRequest.new(verb, url).with_timeout(http.ClientTimeout { total_ms: 5000 })
+    let library = path == "/api/library"
+    let maintenance = path == "/api/rescan" || path == "/api/backup" || path == "/api/folder"
+    let timeout: u64 = if maintenance || library { 30000 } else { 12000 }
+    let req = http.ClientRequest.new(verb, url).with_timeout(http.ClientTimeout { total_ms: timeout })
+    if library {
+        req.max_response_bytes = 32 * 1024 * 1024
+        if device is .Some(name) && (name == "Linux" || name == "Android") {
+            req.headers.set("X-Redtide-Device", name)?
+        }
+    }
     if !(verb is .Get) {
         req.headers.set("Content-Type", "application/json")?
         if verb is .Put { req.headers.set("X-Redtide-Sequence", "$id")? }
         req.body = .Json { data: move body }
     }
     if !login && !token.is_empty() { req.headers.set("Cookie", "redtide=$token")? }
-    Request { id, login, http: move req }
+    let operation: Operation = if login { .Login }
+        else if path.starts_with("/api/info/") { .Inspection(id) }
+        else if verb is .Get { .Read }
+        else { .Write }
+    Request { id, operation, http: move req }
 }
 
 fn execute(move job: Request) -> Reply needs { http.Client } {
-    let Request { id, login, http: req } = move job
+    let Request { id, operation, http: req } = move job
     defer http.internal.zeroize_client_request(mut req)
     let reply = http.Client.execute(req) ?? { return Reply { id } }
     defer http.internal.zeroize_client_response(mut reply)
-    if login && reply.status == 204 {
+    if operation is .Login && reply.status == 204 {
         let header = reply.header("Set-Cookie") ?? ""
         let token = session_token(header)
         if token.is_empty() { return Reply { id } }
         return Reply { id, status: 204, token: move token }
     }
     Reply { id, status: reply.status, body: reply.text() ?? "" }
-}
-
-fn worker(jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Reply>) needs { http.Client } {
-    loop {
-        let job = jobs.recv() ?? { break }
-        if replies.send(execute(move job)) is .Err(_) { break }
-    }
 }

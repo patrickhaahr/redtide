@@ -6,21 +6,23 @@ priv linear struct Worker {
 }
 
 fn request(origin: str, token: str, id: i64) -> http.ClientRequest fails { http.InvalidHeader } {
-    let req = http.ClientRequest.get("$origin/api/art/$id")
-    req.max_response_bytes = 256 * 1024
-    req.timeout.total_ms = 3000
+    let path = app.art_path(id)
+    let req = http.ClientRequest.get("$origin$path")
+    req.max_response_bytes = if path.starts_with("/api/art/") { 256 * 1024 } else { 2 * 1024 * 1024 }
+    req.timeout.total_ms = 15000
     req.headers.set("Cookie", "redtide=$token")?
     req
 }
 
 fn fetch(move req: http.ClientRequest) -> Option<image.Image> needs { http.Client } {
     defer http.internal.zeroize_client_request(mut req)
+    let frame = req.url.contains("/api/art/")
     let reply = http.Client.execute(req) ?? { return .None }
     defer http.internal.zeroize_client_response(mut reply)
     if reply.status != 200 { return .None }
-    let caps = image.Caps { max_pixels: 512 * 288, max_chunks: 256 }
+    let caps = image.Caps { max_pixels: if frame { 512 * 288 } else { 1280 * 720 }, max_chunks: 256 }
     let pixels = image.jpeg_decode_with(reply.bytes(), caps, image.JpegOptions {}) ?? { return .None }
-    if pixels.w > 512 || pixels.h > 288 { return .None }
+    if pixels.w > 1280 || pixels.h > 720 || (frame && (pixels.w > 512 || pixels.h > 288)) { return .None }
     .Some(move pixels)
 }
 
@@ -30,15 +32,27 @@ priv fn release(move worker: Worker) {
     std.sync.Sink.release(move replies)
 }
 
+priv layer ClosingPoll(jobs: std.sync.Channel<http.ClientRequest>): std.sys.Poll needs { std.sys.Poll } {
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
+        if jobs.is_closed() { fail std.sys.io(.TimedOut, "") }
+        std.sys.Poll.wait(mut p, mut out, .Some(std.num.min<u64>(timeout_ns ?? std.u64.MAX, 16000000)))?
+    }
+    ..
+}
+
 priv fn serve(move worker: Worker)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     defer release(move worker)
-    provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    provide { ClosingPoll(worker.jobs) } { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         loop {
             let req = worker.jobs.recv() ?? { break }
+            if worker.jobs.is_closed() {
+                http.internal.zeroize_client_request(mut req)
+                break
+            }
             if worker.replies.send(fetch(move req)) is .Err(_) { break }
         }
-    }
+    } }
 }
 
 pub fn start(origin: str) -> Cache

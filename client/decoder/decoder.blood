@@ -4,15 +4,32 @@ namespace decoder
 pub enum Error { InvalidSource, Init, Command, Frame }
 
 @derive(Copy, Eq, Show)
-pub enum Status { Loading, Playing, Paused, Ended, Failed }
+pub enum Status { Loading { paused: bool }, Playing, Paused, Ended, Failed }
+
+pub enum Runtime { Desktop, Android { roots: Option<i32>, fonts: str } }
+
+@derive(Copy, Eq)
+pub struct Settings {
+    pub volume: u32 = 100
+    pub muted: bool = false
+    pub speed: u32 = 100
+    pub audio: u32 = 0
+    pub subtitle: u32 = 0
+    pub delay_ms: i32 = 0
+}
 
 @derive(Copy)
-pub enum Runtime { Desktop, Android { roots: Option<i32> } }
+priv enum External { Idle, Adding(u32), Selected, Failed }
 
 pub linear struct Player {
     priv handle: u64,
     priv renderer: u64,
-    priv status: Status = .Loading,
+    priv status: Status = .Loading { paused: false },
+    priv settings: Settings,
+    priv subtitle_base: str,
+    priv external: External = .Idle,
+    priv width: u64 = 0,
+    priv height: u64 = 0,
     priv position: u64 = 0,
     priv duration: u64 = 0,
     priv seek_deadline_ns: Option<u64> = .None,
@@ -27,6 +44,7 @@ priv const MPV_RENDER_PARAM_SW_POINTER: i32 = 20
 priv const MPV_FORMAT_DOUBLE: i32 = 5
 priv const MPV_EVENT_NONE: i32 = 0
 priv const MPV_EVENT_SHUTDOWN: i32 = 1
+priv const MPV_EVENT_COMMAND_REPLY: i32 = 5
 priv const MPV_EVENT_END_FILE: i32 = 7
 priv const MPV_EVENT_PLAYBACK_RESTART: i32 = 21
 priv const MPV_EVENT_QUEUE_OVERFLOW: i32 = 24
@@ -52,7 +70,11 @@ pub extern service Mpv {
     priv fn destroy(handle: u64) = "mpv_terminate_destroy"
     priv fn option(handle: u64, name: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "mpv_set_option_string"
     priv fn command(handle: u64, @ptr args: [u64]) -> i32 = "mpv_command"
+    priv fn command_async(handle: u64, id: u64, @ptr args: [u64]) -> i32 = "mpv_command_async"
     priv fn property(handle: u64, name: std.ffi.CStr, format: i32, mut value: f64) -> i32 = "mpv_get_property"
+    priv fn text(handle: u64, name: std.ffi.CStr) -> u64 = "mpv_get_property_string"
+    priv fn free(value: u64) = "mpv_free"
+    priv fn compare(value: u64, expected: std.ffi.CStr) -> i32 = "strcmp"
     priv fn wait_event(handle: u64, timeout: f64) -> u64 = "mpv_wait_event"
     priv fn copy_event(mut event: Event, src: u64, count: u64) -> u64 = "memcpy"
     priv fn memset(@ptr mut bytes: [u8], value: i32, count: u64) -> u64 = "memset"
@@ -90,15 +112,21 @@ priv fn valid_input(source: str, token: str) -> bool {
     true
 }
 
-pub fn Player.open(source: str, token: str, start_ms: u64, runtime: Runtime = .Desktop)
+pub fn Player.open(source: str, token: str, start_ms: u64, runtime: Runtime = .Desktop, settings: Settings = Settings {}, matroska: bool = false)
     -> Player needs { Mpv } fails { Error } {
     if !valid_input(source, token) { fail Error.InvalidSource }
     let handle = Mpv.create()
     if handle == 0 { fail Error.Init }
     errdefer Mpv.destroy(handle)
     option(handle, c"config", c"no")?
-    if runtime is .Android { roots } {
+    if runtime is .Android { roots, fonts } {
         option(handle, c"ao", c"opensles")?
+        if !fonts.is_empty() {
+            provide { std.mem.Arena } {
+                option(handle, c"sub-fonts-dir", string_arg(fonts)?)?
+                option(handle, c"sub-font", c"Roboto")?
+            }
+        }
         if source.starts_with("https://") {
             let .Some(fd) = roots else { fail Error.Init }
             provide { std.mem.Arena } {
@@ -106,20 +134,32 @@ pub fn Player.open(source: str, token: str, start_ms: u64, runtime: Runtime = .D
             }
         }
     } else {
+        option(handle, c"ao", c"pipewire,pulse")?
+        option(handle, c"audio-fallback-to-null", c"yes")?
         option(handle, c"load-scripts", c"no")?
         option(handle, c"ytdl", c"no")?
         option(handle, c"curl-max-redirects", c"0")?
     }
     option(handle, c"autoload-files", c"no")?
     option(handle, c"access-references", c"no")?
-    option(handle, c"demuxer", c"lavf")?
-    option(handle, c"demuxer-lavf-o", c"format_whitelist=[mov,matroska]")?
+    if matroska {
+        option(handle, c"demuxer", c"mkv")?
+        option(handle, c"ordered-chapters", c"no")?
+        option(handle, c"demuxer-mkv-subtitle-preroll", c"yes")?
+        option(handle, c"demuxer-mkv-subtitle-preroll-secs", c"8")?
+        option(handle, c"demuxer-mkv-subtitle-preroll-secs-index", c"90")?
+    } else {
+        option(handle, c"demuxer", c"lavf")?
+    }
+    option(handle, c"demuxer-lavf-o", c"format_whitelist=[mov,matroska,webvtt]")?
     option(handle, c"vo", c"libmpv")?
+    option(handle, c"hwdec", c"auto-copy")?
     option(handle, c"video-timing-offset", c"0")?
     option(handle, c"network-timeout", c"10")?
     option(handle, c"tls-verify", c"yes")?
     option(handle, c"stream-lavf-o", c"max_redirects=0")?
     provide { std.mem.Arena } {
+        option(handle, c"sid", string_arg(subtitle_track(settings.subtitle))?)?
         if token.len != 0 {
             option(handle, c"http-header-fields", string_arg("Cookie: redtide=${token}")?)?
         }
@@ -130,6 +170,7 @@ pub fn Player.open(source: str, token: str, start_ms: u64, runtime: Runtime = .D
     let params = [RenderParam { kind: MPV_RENDER_PARAM_API_TYPE, data: c"sw".as_ptr() }, RenderParam {}]
     if Mpv.renderer(mut renderer, handle, params) < 0 { fail Error.Init }
     errdefer Mpv.release(renderer)
+    apply_settings(handle, Settings {}, settings)?
     provide { std.mem.Arena } {
         let uri = if source.starts_with("/") || source.contains("://") {
             string_arg(source)?
@@ -138,7 +179,7 @@ pub fn Player.open(source: str, token: str, start_ms: u64, runtime: Runtime = .D
         }
         command(handle, [c"loadfile".as_ptr(), uri.as_ptr(), 0u64])?
     }
-    Player { handle, renderer, position: start_ms }
+    Player { handle, renderer, position: start_ms, settings, subtitle_base: subtitle_base(source, token) }
 }
 
 pub fn Player.close(move p: Player) needs { Mpv } {
@@ -148,10 +189,10 @@ pub fn Player.close(move p: Player) needs { Mpv } {
 }
 
 pub fn Player.pause(mut p: Player, paused: bool) needs { Mpv } fails { Error } {
-    if !(p.status is .Playing || p.status is .Paused) { fail Error.Command }
+    if p.status is .Ended | .Failed { fail Error.Command }
     let value = if paused { c"yes" } else { c"no" }
     command(p.handle, [c"set".as_ptr(), c"pause".as_ptr(), value.as_ptr(), 0u64])?
-    p.status = if paused { .Paused } else { .Playing }
+    p.status = if p.status is .Loading { .. } { .Loading { paused } } else if paused { .Paused } else { .Playing }
 }
 
 pub fn Player.seek(mut p: Player, position_ms: u64) needs { Mpv } fails { Error } {
@@ -170,6 +211,20 @@ pub fn Player.seek(mut p: Player, position_ms: u64) needs { Mpv } fails { Error 
 
 pub fn Player.position_ms(p: Player) -> u64 { p.position }
 pub fn Player.duration_ms(p: Player) -> u64 { p.duration }
+pub fn Player.dimensions(p: Player) -> (u64, u64) { (p.width, p.height) }
+
+pub fn Player.silent_output(p: Player) -> bool needs { Mpv } {
+    let output = Mpv.text(p.handle, c"current-ao")
+    if output == 0 { return false }
+    defer Mpv.free(output)
+    Mpv.compare(output, c"null") == 0
+}
+
+priv fn dimension(handle: u64, name: std.ffi.CStr) -> u64 needs { Mpv } {
+    let value = 0.0f64
+    if Mpv.property(handle, name, MPV_FORMAT_DOUBLE, mut value) < 0 || !(value >= 1.0 && value <= 65536.0) { return 0 }
+    value.to_u64()
+}
 
 priv fn time_ms(handle: u64, name: std.ffi.CStr, fallback: u64) -> u64 needs { Mpv } {
     let value = 0.0f64
@@ -180,10 +235,16 @@ priv fn time_ms(handle: u64, name: std.ffi.CStr, fallback: u64) -> u64 needs { M
 }
 
 pub fn Player.poll(mut p: Player) -> Status needs { Mpv } {
+    poll_events(mut p, 0.0)
+}
+
+fn poll_events(mut p: Player, wait_seconds: f64) -> Status needs { Mpv } {
     if p.status is .Ended || p.status is .Failed { return p.status }
+    let wait = wait_seconds
     loop {
         let event = Event {}
-        let _ = Mpv.copy_event(mut event, Mpv.wait_event(p.handle, 0.0), std.mem.size_of<Event>())
+        let _ = Mpv.copy_event(mut event, Mpv.wait_event(p.handle, wait), std.mem.size_of<Event>())
+        wait = 0.0
         if event.kind == MPV_EVENT_NONE { break }
         if event.kind == MPV_EVENT_END_FILE && event.data != 0 {
             let reason = Event {}
@@ -196,16 +257,19 @@ pub fn Player.poll(mut p: Player) -> Status needs { Mpv } {
             p.status = .Failed
             return .Failed
         }
+        if event.kind == MPV_EVENT_COMMAND_REPLY { subtitle_reply(mut p, event) }
         if event.kind == MPV_EVENT_PLAYBACK_RESTART {
             p.seek_deadline_ns = .None
-            if !(p.status is .Loading) { continue }
-            let width = 0.0f64
-            if Mpv.property(p.handle, c"width", MPV_FORMAT_DOUBLE, mut width) < 0 || !(width > 0.0) {
+            let .Loading { paused } = p.status else { continue }
+            p.width = dimension(p.handle, c"dwidth")
+            p.height = dimension(p.handle, c"dheight")
+            if p.width == 0 || p.height == 0 {
                 p.status = .Failed
                 return .Failed
             }
             p.duration = time_ms(p.handle, c"duration", 0)
-            p.status = .Playing
+            p.status = if paused { .Paused } else { .Playing }
+            if p.settings.subtitle >= FIRST_SIDECAR { select_subtitle(mut p) }
         }
     }
     if p.seek_deadline_ns is .Some(deadline) {

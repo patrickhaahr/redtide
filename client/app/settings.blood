@@ -1,0 +1,236 @@
+namespace app
+
+@derive(Copy, Eq)
+pub enum SettingsTab { Account, Devices, Users, Server }
+
+@derive(Copy)
+pub enum Change {
+    Password
+    Add
+    Reset(u64)
+    Access(u64)
+    Revoke(u64)
+    Folder(u64)
+    Scan
+    Backup
+}
+
+pub enum Manage {
+    Back
+    Tab(SettingsTab)
+    Refresh
+    Edit(Change)
+    Username(str)
+    Current(ui.FieldChange)
+    Password(ui.FieldChange)
+    Submit
+}
+
+@derive(Copy)
+enum SettingsPhase {
+    Ready
+    Loading(u32)
+    Editing(Change)
+    Saving { id: u32, change: Change }
+}
+
+struct SettingsState {
+    phase: SettingsPhase = .Ready
+    tab: SettingsTab = .Account
+    data: Option<protocol.Settings> = .None
+    activity: Option<protocol.Activity> = .None
+    username: str = ""
+    current: ui.TextField = ui.TextField {}
+    password: ui.TextField = ui.TextField {}
+    notice: str = ""
+    stale: bool = false
+}
+
+priv fn load_settings(mut m: Model) {
+    let path = if m.settings.tab is .Server { "/api/activity" } else { "/api/settings" }
+    m.settings.phase = .Loading(request(mut m, "GET", path, ""))
+}
+
+priv fn open_settings(mut m: Model) {
+    m.session = .Settings
+    m.warning = ""
+    m.settings = SettingsState {}
+    load_settings(mut m)
+}
+
+priv fn can_manage(s: SettingsState, change: Change) -> bool {
+    let .Some(data) = s.data else { return false }
+    match change {
+        .Password => s.tab is .Account
+        .Revoke(i) => s.tab is .Devices && i < data.devices.len() && !data.devices[i].current
+        .Add => data.admin && s.tab is .Users
+        .Reset(i) | .Access(i) => data.admin && s.tab is .Users && i < data.users.len() && data.users[i].username != data.username
+        .Scan | .Backup | .Folder(_) => {
+            let .Some(activity) = s.activity else { return false }
+            if !data.admin || !(s.tab is .Server) { return false }
+            match change {
+                .Folder(i) => !activity.scanning && i < activity.folders.len()
+                .Scan => !activity.scanning
+                _ => true
+            }
+        }
+    }
+}
+
+priv fn submit_settings(mut m: Model, change: Change) {
+    let .Some(data) = m.settings.data else { return }
+    if change is .Add && m.settings.username.trim().is_empty() {
+        m.settings.notice = "Enter a username."
+        return
+    }
+    if change is .Password && m.settings.current.value.is_empty() {
+        m.settings.notice = "Enter your current password."
+        return
+    }
+    if change is .Password | .Add | .Reset(_) && m.settings.password.value.is_empty() {
+        m.settings.notice = "Enter a new password."
+        return
+    }
+    let (path, body) = match change {
+        .Password => ("/api/password", std.json.encode(protocol.Password {
+            current: m.settings.current.value.clone(), password: m.settings.password.value.clone()
+        }))
+        .Add => ("/api/users", std.json.encode(protocol.Login {
+            username: m.settings.username.trim().clone(), password: m.settings.password.value.clone()
+        }))
+        .Reset(i) => ("/api/reset/${data.users[i].id}", std.json.encode(protocol.Password { password: m.settings.password.value.clone() }))
+        .Access(i) => {
+            let action = if data.users[i].disabled { "enable" } else { "disable" }
+            ("/api/$action/${data.users[i].id}", "")
+        }
+        .Revoke(i) => ("/api/revoke/${data.devices[i].id}", "")
+        .Folder(i) => {
+            let .Some(activity) = m.settings.activity else { return }
+            let folder = activity.folders[i]
+            ("/api/folder", std.json.encode(protocol.FolderToggle { root: folder.root.clone(), enabled: !folder.enabled }))
+        }
+        .Scan => ("/api/rescan", "")
+        .Backup => ("/api/backup", "")
+    }
+    m.settings.current.set("")
+    m.settings.password.set("")
+    m.settings.notice = ""
+    let id = request(mut m, "POST", path, move body)
+    m.settings.phase = .Saving { id, change }
+}
+
+priv fn manage(mut m: Model, msg: Manage) {
+    if !(m.session is .Settings) { return }
+    if msg is .Back {
+        if m.settings.phase is .Editing(_) {
+            m.settings.phase = .Ready
+            m.settings.current.set("")
+            m.settings.password.set("")
+            m.settings.username = ""
+            m.settings.notice = ""
+            return
+        }
+        let stale = m.settings.stale || m.settings.phase is .Saving { change: .Folder(_) | .Scan, .. }
+        m.settings = SettingsState {}
+        if stale { refresh(mut m) } else { m.session = .Library }
+        return
+    }
+    if m.settings.phase is .Editing(change) {
+        match msg {
+            .Username(value) if change is .Add => m.settings.username = value.clone()
+            .Current(edit) if change is .Password => password_edit(mut m.settings.current, edit)
+            .Password(edit) if change is .Add | .Password | .Reset(_) => password_edit(mut m.settings.password, edit)
+            .Submit => submit_settings(mut m, change)
+            _ => {}
+        }
+        return
+    }
+    if !(m.settings.phase is .Ready) { return }
+    match msg {
+        .Refresh => {
+            m.settings.notice = ""
+            load_settings(mut m)
+        }
+        .Tab(tab) => {
+            let .Some(data) = m.settings.data else { return }
+            if !data.admin && tab is .Users | .Server { return }
+            m.settings.tab = tab
+            m.settings.notice = ""
+            if tab is .Server { load_settings(mut m) }
+        }
+        .Edit(change) if can_manage(m.settings, change) => {
+            m.settings.notice = ""
+            if change is .Scan | .Backup { submit_settings(mut m, change) }
+            else { m.settings.phase = .Editing(change) }
+        }
+        _ => {}
+    }
+}
+
+priv fn changed_notice(change: Change) -> str {
+    match change {
+        .Password => "Password changed. Other devices signed out."
+        .Add => "User created."
+        .Reset(_) => "Password reset."
+        .Access(_) => "Access updated."
+        .Revoke(_) => "Device signed out."
+        .Folder(_) => "Folder updated."
+        .Scan => "Scan complete."
+        .Backup => "Backup created."
+    }
+}
+
+priv fn rejected_notice(change: Change, status: u16) -> str {
+    match status {
+        0 => "Could not confirm the change. Refresh settings."
+        400 if change is .Add => "Check the username and password."
+        400 => "Use 1–1024 bytes without line breaks or control characters."
+        403 if change is .Password => "Incorrect current password."
+        403 => "You no longer have permission for this action."
+        404 => "No longer available. Refresh settings."
+        409 if change is .Add => "That username is already in use."
+        409 if change is .Scan | .Folder(_) => "A scan is already running."
+        409 => "Conflicting change. Refresh settings."
+        _ if change is .Backup => "Backup failed. Try again."
+        _ if change is .Scan | .Folder(_) => "Scan failed. Check your media folders."
+        _ => "Could not save changes. Try again."
+    }
+}
+
+priv fn settings_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
+    if !(m.session is .Settings) { return false }
+    match m.settings.phase {
+        .Loading(pending) | .Saving { id: pending, .. } if pending == id => {}
+        _ => return false
+    }
+    if status == 401 {
+        clear_session(mut m, "Session expired. Sign in again.")
+        return true
+    }
+    if m.settings.phase is .Saving { change, .. } {
+        if status == 204 {
+            m.settings.notice = changed_notice(change)
+            m.settings.username = ""
+            if change is .Folder(_) | .Scan { m.settings.stale = true }
+            load_settings(mut m)
+        } else {
+            m.settings.phase = if change is .Password | .Add | .Reset(_) && (status == 400 || status == 403 || status == 409) {
+                .Editing(change)
+            } else { .Ready }
+            m.settings.notice = rejected_notice(change, status)
+            if change is .Scan | .Folder(_) && (status == 0 || status >= 500) { m.settings.stale = true }
+            if m.settings.tab is .Server && (status == 409 || status >= 500) { load_settings(mut m) }
+        }
+        return true
+    }
+    m.settings.phase = .Ready
+    if m.settings.tab is .Server {
+        m.settings.activity = if status == 200 { try std.json.decode<protocol.Activity>(body) } else { .None }
+    } else {
+        m.settings.data = if status == 200 { try std.json.decode<protocol.Settings>(body) } else { .None }
+        if m.settings.data is .Some(data) && !data.admin && m.settings.tab is .Users {
+            m.settings.tab = .Account
+        }
+    }
+    true
+}

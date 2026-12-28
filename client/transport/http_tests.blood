@@ -54,18 +54,21 @@ test "a missing cookie and a lost connection report offline" {
 }
 
 test "the network worker drains queued saves in order when the window closes" {
-    provide { http.Client.Stub(.empty()) } {
+    provide { std.sys.Clock.Live, http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_put("/api/progress/12", 204, "")
         let jobs = std.sync.Channel.new<Request>(2)
-        defer std.sync.Channel.release(move jobs)
         let replies = std.sync.Channel.new<Reply>(2)
         defer std.sync.Channel.release(move replies)
-        assert jobs.try_send(request("http://127.0.0.1:8787", TOKEN, 1, "PUT", "/api/progress/12", "first")?) is .Ok(_)
-        assert jobs.try_send(request("http://127.0.0.1:8787", TOKEN, 2, "PUT", "/api/progress/12", "last")?) is .Ok(_)
-        jobs.close()
-        let sink = replies.sink()
-        defer std.sync.Sink.release(move sink)
-        worker(jobs, sink)
+        let queue = Queue {
+            flight: std.sync.Shared.new_mutex<Flight>(Flight {})
+            jobs: move jobs
+            replies: replies.sink()
+        }
+        defer release(move queue)
+        assert queue.jobs.try_send(request("http://127.0.0.1:8787", TOKEN, 1, "PUT", "/api/progress/12", "first")?) is .Ok(_)
+        assert queue.jobs.try_send(request("http://127.0.0.1:8787", TOKEN, 2, "PUT", "/api/progress/12", "last")?) is .Ok(_)
+        queue.jobs.close()
+        worker(queue)
         assert replies.try_recv() is .Ok(Reply { id: 1, status: 204, .. })
         assert replies.try_recv() is .Ok(Reply { id: 2, status: 204, .. })
         assert replies.try_recv() is .Err(.Empty)
@@ -86,33 +89,80 @@ test "trusted origins are HTTPS DNS names or the local tunnel" {
     }
 }
 
-test "the session token covers queued requests until logout and is cleared on expiry" {
-    let jobs = std.sync.Channel.new<Request>(1)
-    defer std.sync.Channel.release(move jobs)
-    let client = Client {
-        origin: "https://library.test:8787"
-        jobs: jobs.sink()
-        replies: std.sync.Channel.new<Reply>(1)
-        thread: .None
+test "session storage refuses links, malformed content and files with other permissions" {
+    provide { std.sys.SystemFs } {
+        let temp = std.r#test.TempDir.new_in("/tmp", "redtide-token")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = session_path(temp.path(), "https://library.test")
+        let target = "${temp.path()}/other"
+        write_session(target, TOKEN)
+        std.sys.Fs.symlink(target, path)?
+        assert read_session(path).is_empty()
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(target), std.path.OsPath.from_str(path))?
+        assert read_session(path).is_empty()
+        std.sys.Fs.remove(path)?
+        let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o400)?
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.write_all(file, TOKEN)?
+        assert read_session(path).is_empty()
+        write_session(path, TOKEN)
+        assert read_session(path) == TOKEN
+        std.sys.write_text(path, "${TOKEN}\n")?
+        assert read_session(path).is_empty()
+        std.sys.write_text(path, "X${TOKEN[1..64]}")?
+        assert read_session(path).is_empty()
+        assert read_session(target) == TOKEN
     }
-    defer close(move client)
-    let model = app.start()
-    submit(mut client, mut model, 1, "POST", "/api/login", "{}")
-    assert pending(client) && !poll(mut client, mut model)
-    let .Ok(login) = jobs.try_recv() else { assert false; return }
-    assert login.http.url == "https://library.test:8787/api/login"
-    assert client.replies.try_send(Reply { id: 1, status: 204, token: TOKEN }) is .Ok(_)
-    assert poll(mut client, mut model) && !pending(client) && client.token == TOKEN
-    assert media_url(client, "/api/media/12") == "https://library.test:8787/api/media/12"
-    submit(mut client, mut model, 2, "GET", "/api/library", "")
-    let .Ok(library) = jobs.try_recv() else { assert false; return }
-    assert library.http.max_response_bytes >= 8388608
-    assert library.http.headers.get("Cookie") == .Some("redtide=$TOKEN")
-    assert client.replies.try_send(Reply { id: 2, status: 401 }) is .Ok(_)
-    assert poll(mut client, mut model) && client.token.is_empty()
-    client.token = TOKEN
-    submit(mut client, mut model, 3, "POST", "/api/logout", "")
-    let .Ok(logout) = jobs.try_recv() else { assert false; return }
-    assert logout.http.headers.get("Cookie") == .Some("redtide=$TOKEN")
-    assert client.token.is_empty()
+}
+
+test "a private session survives restart only for its origin and clears on expiry or logout" {
+    provide { Live } {
+        let temp = std.r#test.TempDir.new_in("/tmp", "redtide-session")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let directory = temp.path()
+        let origin = "https://library.test:8787"
+        let path = session_path(directory, origin)
+        let jobs = std.sync.Channel.new<Request>(1)
+        defer std.sync.Channel.release(move jobs)
+        let client = Client {
+            origin: origin.clone()
+            session_file: path.clone()
+            flight: std.sync.Shared.new_mutex<Flight>(Flight {})
+            jobs: jobs.sink()
+            replies: std.sync.Channel.new<Reply>(1)
+            thread: .None
+        }
+        defer close(move client)
+        let model = app.start(false)
+        submit(mut client, mut model, 1, "POST", "/api/login", "{}")
+        assert pending(client) && !poll(mut client, mut model)
+        let .Ok(login) = jobs.try_recv() else { assert false; return }
+        assert login.http.url == "https://library.test:8787/api/login"
+        assert client.replies.try_send(Reply { id: 1, status: 204, token: TOKEN }) is .Ok(_)
+        assert poll(mut client, mut model) && !pending(client) && client.token == TOKEN
+        assert std.sys.Fs.stat(path)?.mode & 0o7777 == 0o600
+        assert std.sys.Fs.read_text(path)? == TOKEN
+        let restored = start(origin, directory)
+        assert restored.token == TOKEN
+        close(move restored)
+        let other = start("https://library.test:8788", directory)
+        assert other.token.is_empty()
+        close(move other)
+        assert media_url(client, "/api/media/12") == "https://library.test:8787/api/media/12"
+        submit(mut client, mut model, 2, "GET", "/api/library", "")
+        let .Ok(library) = jobs.try_recv() else { assert false; return }
+        assert library.http.max_response_bytes >= 8388608
+        assert library.http.headers.get("Cookie") == .Some("redtide=$TOKEN")
+        assert client.replies.try_send(Reply { id: 2, status: 401 }) is .Ok(_)
+        assert poll(mut client, mut model) && client.token.is_empty()
+        assert !std.sys.Fs.exists(path)?
+        write_session(path, TOKEN)
+        client.token = read_session(path)
+        submit(mut client, mut model, 3, "POST", "/api/logout", "")
+        let .Ok(logout) = jobs.try_recv() else { assert false; return }
+        assert logout.http.headers.get("Cookie") == .Some("redtide=$TOKEN")
+        assert client.token.is_empty()
+        assert !std.sys.Fs.exists(path)?
+    }
 }

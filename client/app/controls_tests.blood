@@ -1,0 +1,163 @@
+namespace app
+
+priv fn episode_player() -> Model {
+    Model {
+        session: .Watching(0), status: .Playing, web: true, fullscreen_available: true, duration_ms: 7200000
+        library: protocol.Library {
+            username: "Ava"
+            items: [
+                protocol.Video { id: 8, series: "Vågen", season: 1, episode: 1, title: "Flight", position_ms: 0 }
+                protocol.Video { id: 9, series: "Vågen", season: 1, episode: 2, title: "Night", position_ms: 0 }
+            ]
+        }
+        info: protocol.Info {
+            duration_ms: 7200000, direct: false
+            audio: [protocol.Track { id: 1, language: "dan", codec: "ac3", web: false }]
+            subtitles: [
+                protocol.Track { id: 1, language: "en", codec: "pgs", web: false }
+                protocol.Track { id: 10001, language: "deu", codec: "srt", external: true }
+            ]
+        }
+    }
+}
+
+test "choosing audio and a sidecar also selects those languages on the next episode" {
+    let m = episode_player()
+    send(mut m, .Audio(1))
+    send(mut m, .Subtitle(10001))
+    send(mut m, .Back)
+    let _ = on(mut m, .Select(1), ui.Cmds.new<Msg>())
+    response(mut m, m.next_id, 200, std.json.encode(protocol.Info {
+        duration_ms: 60000, direct: false
+        audio: [protocol.Track { id: 1, language: "en" }, protocol.Track { id: 2, language: "da" }]
+        subtitles: [protocol.Track { id: 1, language: "de", web: false }, protocol.Track { id: 2, language: "ger" }]
+    }))
+    assert m.outbox[m.outbox.len() - 1] is .Load { options: Options { audio: 2, subtitle: 2, .. }, .. }
+}
+
+test "player layout keeps controls inside the viewport and clear of video at every width" {
+    let m = episode_player()
+    let w = ui.Scene.open<Msg>(128, 320.0, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let root = ui.key("player")
+    for fullscreen in [false, true] {
+        m.fullscreen = fullscreen
+        for n in 320..961u32 {
+            let width = n.to_f32()
+            let height: f32 = if fullscreen { 320.0 } else { 640.0 }
+            w.input_with(mut m, .Resize { width, height }, draw, on)
+            let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+            assert ui.lint_layout(w, ui.LayoutLintConfig {}).is_empty()
+            let .Some(video) = w.rect_of(root.child("stage").child("film")) else { assert false; return }
+            let .Some(controls) = w.rect_of(root.child("transport")) else { assert false; return }
+            assert video.w > 0.0 && video.h > 0.0 && video.y + video.h <= controls.y + 0.01
+            assert controls.y + controls.h <= height
+            let transport = root.child("transport")
+            let buttons = if fullscreen && n >= 560 { transport } else { transport.child("buttons") }
+            assert w.control(buttons.child("options")).is_some()
+            assert w.control(transport.child("time").child("timeline").child("action")).is_some()
+            for id in w.slab.v.decl.id {
+                let .Some(node) = w.a11y.node(id) else { continue }
+                if !(node.role is .Button) { continue }
+                let .Some(r) = w.rect_of(node.id) else { assert false; return }
+                assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= width && r.y + r.h <= height
+                assert r.w >= 24.0 && r.h >= 24.0
+            }
+        }
+    }
+}
+
+priv fn press_player(mut w: ui.Scene<Msg>, mut m: Model, id: ui.Id) {
+    w.input_with(mut m, .Activate { id }, draw, on)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+}
+
+test "player panel routes volume, tracks, timing, speed and quality without covering the surface" {
+    let m = episode_player()
+    let w = ui.Scene.open<Msg>(128, 390.0, 844.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let root = ui.key("player")
+    let panel = root.child("panel")
+    let menu = panel.child("Playback")
+    let settings = root.child("transport").child("buttons").child("options")
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut m, .Key { key: .Down }, draw, on)
+    assert m.options.volume == 95
+    w.input_with(mut m, .Key { key: .Up }, draw, on)
+    assert m.options.volume == 100
+    w.input_with(mut m, .Key { key: .Char('l') }, draw, on)
+    assert m.position_ms == 10000
+    w.input_with(mut m, .Key { key: .Char('j') }, draw, on)
+    assert m.position_ms == 0
+    w.input_with(mut m, .Key { key: .Char('k') }, draw, on)
+    assert m.outbox[m.outbox.len() - 1] is .Pause { paused: true }
+    w.input_with(mut m, .Key { key: .Char('f') }, draw, on)
+    assert m.outbox[m.outbox.len() - 1] is .Fullscreen
+    press_player(mut w, mut m, settings)
+    let .Some(video) = w.surface(1) else { assert false; return }
+    let .Some(sheet) = w.rect_of(panel) else { assert false; return }
+    assert video.visible && video.rect.y + video.rect.h <= sheet.y
+    let .Some(bar) = w.rect_of(menu.child("level").child("volume")) else { assert false; return }
+    let x = bar.x + bar.w / 2.0
+    w.input_with(mut m, .Down { x, y: bar.y + 12.0 }, draw, on)
+    w.input_with(mut m, .Up { x, y: bar.y + 12.0 }, draw, on)
+    assert m.options.volume == 50
+    w.input_with(mut m, .Key { key: .Char('m') }, draw, on)
+    assert m.options.muted
+    w.input_with(mut m, .Focus { id: menu.child("Audio") }, draw, on)
+    w.input_with(mut m, .Key { key: .Space }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert m.menu is .Audio
+    press_player(mut w, mut m, panel.child("Audio").child("track-1"))
+    assert m.options.audio == 1 && m.library.preferences.audio == "dan"
+    w.input_with(mut m, .Key { key: .Char('c') }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let captions = panel.child("Subtitles")
+    assert w.rect_of(captions.child("track-1")).is_none()
+    press_player(mut w, mut m, captions.child("track-10001"))
+    assert m.options.subtitle == 10001 && m.library.preferences.subtitle == "deu"
+    w.input_with(mut m, .Resize { width: 844.0, height: 390.0 }, draw, on)
+    w.input_with(mut m, .Key { key: .Char('c') }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let .Some(frame) = w.surface(1) else { assert false; return }
+    let .Some(side) = w.rect_of(panel) else { assert false; return }
+    assert frame.visible && frame.rect.x + frame.rect.w <= side.x
+    press_player(mut w, mut m, captions.child("timing").child("earlier"))
+    assert m.options.delay_ms == -100
+    press_player(mut w, mut m, panel.child("header").child("back"))
+    press_player(mut w, mut m, menu.child("Speed"))
+    press_player(mut w, mut m, panel.child("Speed").child("rate-125"))
+    assert m.options.speed == 125
+    press_player(mut w, mut m, root.child("transport").child("options"))
+    press_player(mut w, mut m, menu.child("Quality"))
+    press_player(mut w, mut m, panel.child("Quality").child("quality-720"))
+    assert m.options.height == 720 && m.library.preferences.height == 720
+    m.web = false
+    press_player(mut w, mut m, root.child("transport").child("options"))
+    assert w.rect_of(menu.child("Quality")).is_none()
+    press_player(mut w, mut m, menu.child("Subtitles"))
+    assert w.rect_of(captions.child("track-1")).is_some()
+    w.input_with(mut m, .Key { key: .Escape }, draw, on)
+    assert m.menu is .Closed && m.status is .Playing
+}
+
+test "player end actions cancel autoplay then allow the next episode or replay" {
+    for replay in [false, true] {
+        let m = episode_player()
+        let w = ui.Scene.open<Msg>(128, 320.0, 250.0)
+        let sh = ui.FakeShell {}
+        feedback(mut m, m.epoch, .Ended, m.duration_ms, m.duration_ms)
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let actions = ui.key("player").child("prompt").child("actions")
+        assert m.countdown > 0
+        w.input_with(mut m, .Focus { id: actions.child("cancel") }, draw, on)
+        w.input_with(mut m, .Key { key: .Space }, draw, on)
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        assert m.countdown == 0 && m.status is .Ended
+        press_player(mut w, mut m, actions.child(if replay { "replay" } else { "next" }))
+        assert m.status is .Loading && m.session is .Watching(index) && index == (if replay { 0 } else { 1 })
+    }
+}

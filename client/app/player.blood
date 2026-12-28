@@ -3,9 +3,21 @@ namespace app
 @derive(Copy, Eq)
 pub enum Status { Idle, Loading, Playing, Paused, Ended, Failed }
 
+@derive(Copy, Eq)
+pub struct Options {
+    pub volume: u32 = 100
+    pub muted: bool = false
+    pub speed: u32 = 100
+    pub audio: u32 = 0
+    pub subtitle: u32 = 0
+    pub delay_ms: i32 = 0
+    pub height: u32 = 0
+}
+
 pub enum Action {
     Request { id: u32, method: str, path: str, body: str }
-    Load { epoch: u32, path: str, start_ms: u64 }
+    Load { epoch: u32, path: str, start_ms: u64, options: Options }
+    Configure(Options)
     Pause { paused: bool }
     Seek { position_ms: u64 }
     Close
@@ -23,6 +35,26 @@ pub enum Msg {
     Filter(Filter)
     Series(u64)
     Season(u32)
+    Detail(u64)
+    Shelf { row: u32, page: u64 }
+    Mark(u64)
+    Settings
+    Manage(Manage)
+    Menu(Menu)
+    Volume(u32)
+    Louder
+    Quieter
+    Mute
+    Speed(u32)
+    Audio(u32)
+    Subtitle(u32)
+    Delay(i32)
+    Quality(u32)
+    Next
+    Autoplay
+    CancelNext
+    Countdown(u32)
+    Escape
     Fullscreen
     ToggleControls
     Select(u64)
@@ -48,15 +80,27 @@ enum Controls { Visible, Hidden }
 
 pub struct Model {
     controls: Controls = .Visible
+    settings: SettingsState = SettingsState {}
+    menu: Menu = .Closed
+    countdown: u32 = 0
+    warning: str = ""
+    pub device: str = ""
+    pub web: bool = false
+    pub info: protocol.Info = protocol.Info { duration_ms: 0, direct: false }
+    pub options: Options = Options {}
     pub artwork: Vec<Artwork> = []
     pub fullscreen_available: bool = false
     pub fullscreen: bool = false
     browse: Browse = Browse {}
     session: Session
-    save: Save = .Idle
+    saves: Vec<Checkpoint> = []
+    reported_playing: bool = false
     probe: Option<u32> = .None
+    pub inspection: Option<u32> = .None
+    preferences_requests: Vec<u32> = []
     library: protocol.Library = protocol.Library { username: "", items: [] }
     next_id: u32 = 0
+    latest: i64 = 0
     username: str = ""
     password: ui.TextField = ui.TextField {}
     notice: str = ""
@@ -76,7 +120,10 @@ priv fn close(mut m: Model, next: Status) {
     if active(m.status) || m.status is .Loading {
         m.outbox.push(.Close)
     }
+    m.inspection = .None
     m.status = next
+    m.menu = .Closed
+    m.countdown = 0
     if next is .Failed && m.session is .Watching(_) {
         m.probe = .Some(request(mut m, "GET", "/api/session", ""))
     }
@@ -85,9 +132,11 @@ priv fn close(mut m: Model, next: Status) {
 priv fn load(mut m: Model) {
     let .Watching(index) = m.session else { return }
     m.controls = .Visible
+    m.warning = ""
+    m.countdown = 0
     m.epoch += 1
     m.status = .Loading
-    m.outbox.push(.Load { epoch: m.epoch, path: "/api/media/${m.library.items[index].id}", start_ms: m.position_ms })
+    m.inspection = .Some(request(mut m, "GET", "/api/info/${m.library.items[index].id}", ""))
 }
 
 pub fn seek(mut m: Model, position_ms: u64) {
@@ -103,17 +152,40 @@ priv fn transition(mut m: Model, msg: Msg) {
         .Username(value) => if m.session is .SignIn { m.username = value.clone() }
         .Password(change) => if m.session is .SignIn { password_edit(mut m.password, change) }
         .Login => login(mut m)
-        .Logout => if m.session is .Library | .Unavailable {
-            m.save = .Idle
+        .Logout => if m.session is .Library | .Unavailable | .Settings {
+            m.settings = SettingsState {}
+            m.saves.clear()
             m.session = .SigningOut(request(mut m, "POST", "/api/logout", ""))
         }
         .Refresh => match m.session {
-            .Library => m.session = .Scanning(request(mut m, "POST", "/api/rescan", ""))
+            .Library if m.library.admin => m.session = .Scanning(request(mut m, "POST", "/api/rescan", ""))
+            .Library => refresh(mut m)
             .Unavailable => refresh(mut m)
             _ => {}
         }
-        .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) => if m.session is .Library {
+        .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Detail(_) | .Shelf { .. } => if m.session is .Library {
             navigate(mut m.browse, m.library.items, msg)
+        }
+        .Settings => if m.session is .Library { open_settings(mut m) }
+        .Manage(change) => if m.session is .Settings { manage(mut m, change) }
+        .Mark(index) => mark(mut m, index)
+        .Autoplay => if m.session is .Settings | .Watching(_) {
+            m.library.preferences.autoplay = !m.library.preferences.autoplay
+            if !m.library.preferences.autoplay { m.countdown = 0 }
+            save_preferences(mut m, "autoplay")
+        }
+        .Menu(menu) => if active(m.status) {
+            m.controls = .Visible
+            m.menu = menu
+        }
+        .Louder | .Quieter | .Volume(_) | .Mute | .Speed(_) | .Audio(_) | .Subtitle(_) | .Delay(_) | .Quality(_) => {
+            if active(m.status) { configure(mut m, msg) }
+        }
+        .Next => advance(mut m)
+        .CancelNext => m.countdown = 0
+        .Countdown(epoch) => if epoch == m.epoch && m.countdown > 0 && m.status is .Ended {
+            m.countdown -= 1
+            if m.countdown == 0 { advance(mut m) }
         }
         .Fullscreen => if m.fullscreen_available && active(m.status) {
             m.controls = .Visible
@@ -123,16 +195,26 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.controls = if m.controls is .Visible { .Hidden } else { .Visible }
         }
         .Select(index) => select_video(mut m, index)
-        .SaveAgain => if m.save is .Failed(index) { save(mut m, index) }
+        .SaveAgain => if unsaved(m) is .Some(media) {
+            for index in 0..m.library.items.len() {
+                if m.library.items[index].id == media {
+                    save(mut m, index, m.session is .Watching(i) && i == index && m.status is .Playing)
+                    break
+                }
+            }
+        }
         .Tick(epoch) => if epoch == m.epoch && active(m.status) { persist(mut m, false) }
         .Toggle => match m.status {
             .Failed | .Ended => load(mut m)
             .Playing | .Paused => m.outbox.push(.Pause { paused: m.status is .Playing })
             .Idle | .Loading => {}
         }
+        .Back if m.session is .Settings => manage(mut m, .Back)
         .Back if m.session is .Library => navigate(mut m.browse, m.library.items, msg)
-        .Back => {
-            if active(m.status) { persist(mut m, false) }
+        .Escape if !(m.menu is .Closed) => m.menu = .Closed
+        .Escape if m.fullscreen => m.outbox.push(.Fullscreen)
+        .Escape | .Back => {
+            if active(m.status) { persist(mut m, false, false) }
             close(mut m, .Idle)
             if m.session is .Watching(_) {
                 m.session = .Library
@@ -153,15 +235,17 @@ priv fn transition(mut m: Model, msg: Msg) {
                     m.status = status
                     if duration_ms > 0 { m.duration_ms = duration_ms }
                     m.position_ms = if m.duration_ms == 0 { position_ms } else { std.num.min(position_ms, m.duration_ms) }
-                    if paused { persist(mut m, false) }
+                    if paused { persist(mut m, false, false) }
                 }
                 .Ended => {
                     m.position_ms = 0
-                    persist(mut m, true)
+                    if m.session is .Watching(index) { m.library.items[index].watched = true }
+                    persist(mut m, true, false)
                     close(mut m, .Ended)
+                    if m.library.preferences.autoplay && next_episode(m) is .Some(_) { m.countdown = 6 }
                 }
                 .Failed => {
-                    if active(m.status) { persist(mut m, false) }
+                    if active(m.status) { persist(mut m, false, false) }
                     close(mut m, .Failed)
                 }
                 .Idle | .Loading => {}
@@ -178,6 +262,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     let epoch = m.epoch
     transition(mut m, msg)
     if m.epoch != epoch { cmds.after(std.time.millis(15000), .Timeout(m.epoch)) }
+    if m.session is .Watching(_) && (m.epoch != epoch || (msg is .Countdown(t) && t == m.epoch && (active(m.status) || m.status is .Loading || m.countdown > 0))) {
+        cmds.after(std.time.millis(1000), .Countdown(m.epoch))
+    }
     if m.session is .Watching(_) && (m.epoch != epoch || (msg is .Tick(t) && t == m.epoch && (active(m.status) || m.status is .Loading))) {
         cmds.after(std.time.millis(5000), .Tick(m.epoch))
     }

@@ -1,0 +1,131 @@
+namespace app
+
+priv fn preferred(tracks: Vec<protocol.Track>, language: str, subtitle: bool, web: bool) -> u32 {
+    if language == "-" { return 0 }
+    let target = language_name(language)
+    let choice = 0u32
+    for track in tracks {
+        if web && subtitle && !track.web { continue }
+        if language.is_empty() {
+            if subtitle && track.forced { return track.id }
+            continue
+        }
+        if language_name(track.language) != target { continue }
+        if track.preferred { return track.id }
+        if choice == 0 { choice = track.id }
+    }
+    choice
+}
+
+priv fn open_movie(mut m: Model, move info: protocol.Info) {
+    let .Watching(index) = m.session else { return }
+    if !(m.status is .Loading) { return }
+    let prefs = m.library.preferences
+    m.options.audio = preferred(info.audio, prefs.audio, false, m.web)
+    m.options.subtitle = preferred(info.subtitles, prefs.subtitle, true, m.web)
+    m.options.height = if m.web { prefs.height } else { 0 }
+    m.info = move info
+    m.outbox.push(.Load { epoch: m.epoch, path: "/api/media/${m.library.items[index].id}", start_ms: m.position_ms, options: m.options })
+}
+
+priv fn save_preferences(mut m: Model, field: str) {
+    m.warning = ""
+    let body = std.json.encode(m.library.preferences)
+    let id = request(mut m, "PUT", "/api/preferences/$field", move body)
+    m.preferences_requests.push(id)
+}
+
+pub fn silent_output(mut m: Model, epoch: u32) {
+    if epoch == m.epoch && m.status is .Loading && m.warning.is_empty() {
+        m.warning = "No audio output. Connect a speaker and reopen the video."
+    }
+}
+
+pub fn caption_failed(mut m: Model, epoch: u32) {
+    if epoch != m.epoch || !(active(m.status) || m.status is .Loading) { return }
+    m.options.subtitle = 0
+    m.warning = "Could not load subtitles. Try another track."
+}
+
+priv fn language(tracks: Vec<protocol.Track>, id: u32) -> Option<str> {
+    for track in tracks {
+        if track.id == id { return .Some(track.language.clone()) }
+    }
+    .None
+}
+
+priv fn configure(mut m: Model, msg: Msg) {
+    let before = m.options
+    match msg {
+        .Volume(level) => {
+            m.options.volume = std.num.min(level, 100u32)
+            m.options.muted = false
+        }
+        .Louder => {
+            m.options.volume = std.num.min(m.options.volume + 5, 100u32)
+            m.options.muted = false
+        }
+        .Quieter => {
+            m.options.volume = m.options.volume.saturating_sub(5)
+            m.options.muted = false
+        }
+        .Mute => m.options.muted = !m.options.muted
+        .Speed(rate) if rate >= 50 && rate <= 200 => {
+            m.options.speed = rate
+            m.menu = .Closed
+        }
+        .Delay(delay) => m.options.delay_ms = std.num.clamp(delay, -30000, 30000)
+        .Audio(id) => {
+            let code = if id == 0 { "" } else { language(m.info.audio, id) ?? return }
+            m.options.audio = id
+            m.menu = .Closed
+            m.library.preferences.audio = move code
+            save_preferences(mut m, "audio")
+        }
+        .Subtitle(id) => {
+            let code = if id == 0 { "-" } else { language(m.info.subtitles, id) ?? return }
+            m.options.subtitle = id
+            m.menu = .Closed
+            m.library.preferences.subtitle = move code
+            save_preferences(mut m, "subtitle")
+        }
+        .Quality(height) if m.web && (height == 0 || height == 480 || height == 720 || height == 1080) => {
+            m.options.height = height
+            m.menu = .Closed
+            m.library.preferences.height = height
+            save_preferences(mut m, "height")
+        }
+        _ => return
+    }
+    if before != m.options { m.outbox.push(.Configure(m.options)) }
+}
+
+priv fn next_episode(m: Model) -> Option<u64> {
+    let .Watching(index) = m.session else { return .None }
+    let now = m.library.items[index]
+    if now.series.is_empty() || now.season == 0 || now.episode == 0 { return .None }
+    for i in index + 1..m.library.items.len() {
+        let item = m.library.items[i]
+        if item.series != now.series { break }
+        if item.episode == 0 || (item.season == now.season && item.episode <= now.episode) { continue }
+        if !item.available { return .None }
+        return .Some(i)
+    }
+    .None
+}
+
+priv fn advance(mut m: Model) {
+    let index = next_episode(m) ?? return
+    if active(m.status) { persist(mut m, false, false) }
+    close(mut m, .Idle)
+    m.session = .Library
+    select_video(mut m, index)
+}
+
+priv fn mark(mut m: Model, index: u64) {
+    if !(m.session is .Library) || index >= m.library.items.len() || !m.library.items[index].available { return }
+    m.library.items[index].watched = !m.library.items[index].watched
+    m.library.items[index].position_ms = 0
+    save(mut m, index, false)
+    update_tiles(mut m.browse, m.library.items)
+}

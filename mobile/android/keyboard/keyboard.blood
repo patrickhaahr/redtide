@@ -33,7 +33,15 @@ priv fn keycap(mut v: ui.View<app.Msg>, label: str, active: bool) {
 }
 
 pub fn draw(m: app.Model, mut v: ui.View<app.Msg>, keys: Keyboard) {
-    v.col("android", ui.Box { h: .Fill }) { mut v =>
+    let width = v.width()
+    let height = v.height()
+    let side: f32 = if width > height && width >= 600.0 { 32.0 } else { 0.0 }
+    let top: f32 = if height >= 600.0 { 44.0 } else { 28.0 }
+    let bars = ui.Insets { top, bottom: 24.0, left: side, right: side }
+    v.vw = width - side * 2.0
+    v.vh = std.num.max(0.0, height - top - bars.bottom)
+    let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(12, 16, 26, 1.0)) })
+    v.col("android", ui.Box { h: .Fill, style, pad: bars }) { mut v =>
         let .Visible { page, pressed } = keys else { app.draw(m, mut v); return }
         let height = v.height()
         let keyboard = std.num.clamp(height - 196.0, 120.0, 216.0)
@@ -58,6 +66,8 @@ pub fn draw(m: app.Model, mut v: ui.View<app.Msg>, keys: Keyboard) {
             }
         }
     }
+    v.vw = width
+    v.vh = height
 }
 
 priv fn hit(w: ui.Scene<app.Msg>, page: Page, x: f32, y: f32) -> Option<(ui.Id, str)> {
@@ -127,7 +137,7 @@ pub fn route(mut keys: Keyboard, mut w: ui.Scene<app.Msg>, mut model: app.Model,
         .Handled => {}
     }
     if ui.engine.current_field(w, w.focused()).is_none() {
-        keys = .Hidden
+        if w.pressed().is_none() { keys = .Hidden }
     } else if keys is .Hidden || w.focused() != focus {
         keys = .Visible { page: .Lower, pressed: ui.Id.none() }
     }

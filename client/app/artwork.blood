@@ -46,7 +46,7 @@ priv fn seascape(mut v: ui.View<Msg>, w: f32, h: f32, seed: u64, detailed: bool)
         v.row("sea", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(colors.water) }) }) { mut _v => }
     }
     v.canvas_static("waves", ui.Size { w, h }) { mut c =>
-        let x = w * (0.32 + (seed % 7).to_f32() * 0.06)
+        let x = w * (if w > h && detailed { 0.52 } else { 0.32 } + (seed % 7).to_f32() * 0.06)
         let r = std.num.min(w * 0.18, h * 0.166)
         let sun = pt(x, horizon - r * 1.04)
         c.line(sun, sun.translate(0.01, 0.0), ui.canvas.StrokeStyle { width: 2.0 * r, ink: colors.light, caps: ui.CAP_ROUND })
@@ -80,18 +80,80 @@ priv fn seascape(mut v: ui.View<Msg>, w: f32, h: f32, seed: u64, detailed: bool)
     }
 }
 
-priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, w: f32, h: f32) {
-    let id = m.library.items[index].id
-    let shape = v.style(ui.Style { radius: 11.0, clip_children: true })
+priv const ART_BAND: u32 = 1_000_000_000
+priv const BACKDROP: i64 = 1_000_000_000_000
+
+@derive(Copy)
+priv enum ArtworkKind { Poster, Frame, Backdrop }
+
+priv fn art_slot(index: u64, kind: ArtworkKind) -> u32 {
+    let band: u32 = match kind {
+        .Poster => 0
+        .Frame => 1
+        .Backdrop => 2
+    }
+    band * ART_BAND + index.to_u32() + 2
+}
+
+pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
+    let offset = slot_id % ART_BAND
+    if offset < 2 || !(m.session is .Library) { return .None }
+    let index = offset.to_u64() - 2
+    if index >= m.library.items.len() { return .None }
+    let item = m.library.items[index]
+    if !item.available || item.id <= 0 { return .None }
+    match slot_id / ART_BAND {
+        0 => .Some(-item.id)
+        1 => .Some(item.id)
+        2 => .Some(item.id + BACKDROP)
+        _ => .None
+    }
+}
+
+pub fn art_path(id: i64) -> str {
+    if id < 0 { return "/api/poster/${-id}" }
+    if id >= BACKDROP { return "/api/backdrop/${id - BACKDROP}" }
+    "/api/art/$id"
+}
+
+priv fn backdrop_fade(mut v: ui.View<Msg>, width: f32, height: f32) {
+    let clear = background().with_alpha(0.0)
+    if split_feature(v.width(), v.height()) {
+        v.rect("left", ui.Box {
+            w: .Fixed(width * 0.44), h: .Fill
+            style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: background(), to: clear }) })
+        })
+    }
+    v.col("bottom", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        v.rect("fade", ui.Box {
+            h: .Fixed(height * 0.36)
+            style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: clear, to: background(), vertical: true }) })
+        })
+    }
+}
+
+priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f32, h: f32) {
+    let slot = art_slot(index, kind)
+    let id = art_id(m, slot) ?? 0
+    let backdrop = kind is .Backdrop
+    let radius: f32 = if backdrop { 14.0 } else { 9.0 }
+    let shape = v.style(ui.Style { radius, clip_children: true })
     v.stack("cover", ui.Box { w: .Fixed(w), h: .Fixed(h), style: shape }) { mut v =>
         let image = for art in m.artwork {
             if art.item_id == id { break art.image }
         } else { ui.ImageId.none() }
         if image.is_none() {
-            seascape(mut v, w, h, id.to_u64(), false)
+            seascape(mut v, w, h, m.library.items[index].id.to_u64(), backdrop)
         } else {
             v.image("frame", ui.Size { w, h }, image)
         }
-        v.surface_styled("art", index.to_u32() + 2, .Fixed(w), .Fixed(h), shape)
+        if id != 0 { v.surface_styled("art", slot, .Fixed(w), .Fixed(h), shape) }
+        if backdrop {
+            backdrop_fade(mut v, w, h)
+        } else {
+            v.rect("edge", ui.Box {
+                h: .Fill, style: v.style(ui.Style { radius, border_w: 1.0, border: .Some(ui.Color.srgb(255, 255, 255, 0.1)) })
+            })
+        }
     }
 }

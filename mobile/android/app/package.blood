@@ -12,7 +12,10 @@ Package {
         Dep { name: "ui.android", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot"]
+        symbols: [
+            "blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot"
+            "opendir", "readdir_r", "closedir"
+        ]
         common: Link {
             c_sources: [
                 "android/host/native_activity.c"

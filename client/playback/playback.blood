@@ -1,9 +1,5 @@
 namespace playback
 
-priv const WIDTH: u64 = 960
-priv const HEIGHT: u64 = 540
-priv const FRAME_BYTES: u64 = WIDTH * HEIGHT * 4
-
 pub extern service TrustFile {
     priv fn create(name: std.ffi.CStr, flags: u32) -> i32 = "memfd_create"
     priv fn write(fd: i32, bytes: [u8]) -> i64 = "write"
@@ -15,7 +11,7 @@ priv linear struct Active {
     roots: Option<i32>
     epoch: u32
     opened_ns: u64
-    pixels: std.bytes.Bytes = std.bytes.Bytes.zeroed(FRAME_BYTES)
+    pixels: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 
 @derive(Copy)
@@ -23,11 +19,25 @@ pub enum Platform { Desktop, Android }
 
 pub linear struct Player {
     priv platform: Platform
+    priv fonts: str
     priv current: Option<Active> = .None
 }
 
-pub fn start(platform: Platform) -> Player {
-    Player { platform }
+pub fn start(platform: Platform, fonts: str = "") -> Player {
+    Player { platform, fonts: fonts.clone() }
+}
+
+priv fn settings(o: app.Options) -> decoder.Settings {
+    decoder.Settings {
+        volume: o.volume, muted: o.muted, speed: o.speed,
+        audio: o.audio, subtitle: o.subtitle, delay_ms: o.delay_ms
+    }
+}
+
+priv fn frame_size(platform: Platform, width: u64, height: u64) -> (u64, u64) {
+    let max_height = if platform is .Android { 1080u64 } else { 2160u64 }
+    let scale = std.num.min(max_height / 9, std.num.max((width + 15) / 16, (height + 8) / 9))
+    (scale * 16, scale * 9)
 }
 
 priv fn trust_file() -> i32 needs { TrustFile, std.sys.TlsRoots } fails { decoder.Error } {
@@ -43,13 +53,13 @@ priv fn trust_file() -> i32 needs { TrustFile, std.sys.TlsRoots } fails { decode
     fd
 }
 
-priv fn open(platform: Platform, source: str, token: str, epoch: u32, start_ms: u64)
+priv fn open(player: Player, source: str, token: str, epoch: u32, start_ms: u64, options: app.Options, matroska: bool)
     -> Active needs { decoder.Mpv, TrustFile, std.sys.TlsRoots } fails { decoder.Error } {
     if source.is_empty() || token.is_empty() { fail decoder.Error.InvalidSource }
-    let roots: Option<i32> = if platform is .Android && source.starts_with("https://") { .Some(trust_file()?) } else { .None }
+    let roots: Option<i32> = if player.platform is .Android && source.starts_with("https://") { .Some(trust_file()?) } else { .None }
     errdefer { if roots is .Some(fd) { let _ = TrustFile.close(fd) } }
-    let runtime: decoder.Runtime = if platform is .Desktop { .Desktop } else { .Android { roots } }
-    let video = decoder.Player.open(source, token, start_ms, runtime)?
+    let runtime: decoder.Runtime = if player.platform is .Desktop { .Desktop } else { .Android { roots, fonts: player.fonts.clone() } }
+    let video = decoder.Player.open(source, token, start_ms, runtime, settings(options), matroska)?
     Active { decoder: move video, roots, epoch, opened_ns: std.perf.now_ns() }
 }
 
@@ -82,9 +92,10 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
     needs { decoder.Mpv, TrustFile, std.sys.TlsRoots, ui.WindowHost } {
     match action {
         .Close => close(mut player, mut model, handle)
-        .Load { epoch, start_ms, .. } => {
+        .Load { epoch, start_ms, options, .. } => {
+            if epoch != model.epoch { return }
             close(mut player, mut model, handle)
-            let active = open(player.platform, source, token, epoch, start_ms) ?? {
+            let active = open(player, source, token, epoch, start_ms, options, model.info.matroska) ?? {
                 app.feedback(mut model, epoch, .Failed, 0, 0)
                 return
             }
@@ -95,6 +106,7 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
             let failed = match action {
                 .Pause { paused } => (try active.decoder.pause(paused)) is .Err(_)
                 .Seek { position_ms } => (try active.decoder.seek(position_ms)) is .Err(_)
+                .Configure(options) => (try active.decoder.configure(settings(options))) is .Err(_)
                 _ => false
             }
             if failed { app.feedback(mut model, active.epoch, .Failed, 0, 0) }
@@ -103,12 +115,12 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
     }
 }
 
-priv fn poll(mut active: Active, mut model: app.Model, handle: u64)
+priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Platform)
     -> bool needs { decoder.Mpv, ui.WindowHost } fails { decoder.Error } {
     let elapsed = std.perf.now_ns() - active.opened_ns
     let status: app.Status = match active.decoder.poll() {
-        .Loading if elapsed >= 15_000_000_000 => .Failed
-        .Loading => .Loading
+        .Loading { .. } if elapsed >= 15_000_000_000 => .Failed
+        .Loading { .. } => .Loading
         .Playing => .Playing
         .Paused => .Paused
         .Ended => .Ended
@@ -117,10 +129,21 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64)
     let position = active.decoder.position_ms()
     let duration = active.decoder.duration_ms()
     let changed = status != model.status || position != model.position_ms || duration != model.duration_ms
+    if platform is .Desktop && model.status is .Loading && status is .Playing | .Paused && active.decoder.silent_output() {
+        app.silent_output(mut model, active.epoch)
+    }
+    if active.decoder.caption_failed() {
+        app.caption_failed(mut model, active.epoch)
+        changed = true
+    }
     if handle != 0 && (status is .Playing || status is .Paused) {
-        let frame = active.pixels.slice_mut(0, WIDTH * HEIGHT * 4)
-        if active.decoder.render(mut frame, WIDTH, HEIGHT)? {
-            let image = ui.WindowHost.image(handle, model.image.raw.to_u64(), active.pixels.view_of(), WIDTH, HEIGHT)
+        let (w, h) = active.decoder.dimensions()
+        let (width, height) = frame_size(platform, w, h)
+        let bytes = width * height * 4
+        if active.pixels.len() != bytes { active.pixels = std.bytes.Bytes.zeroed(bytes) }
+        let frame = active.pixels.slice_mut(0, bytes)
+        if active.decoder.render(mut frame, width, height)? {
+            let image = ui.WindowHost.image(handle, model.image.raw.to_u64(), active.pixels.view_of(), width, height)
             if image == 0 { fail decoder.Error.Frame }
             model.image = ui.ImageId { raw: image.to_u32() }
             changed = true
@@ -132,7 +155,7 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64)
 
 pub fn update(mut player: Player, mut model: app.Model, handle: u64) -> bool needs { decoder.Mpv, TrustFile, ui.WindowHost } {
     let .Some(active) = std.mem.replace(mut player.current, .None) else { return false }
-    let changed = match try poll(mut active, mut model, handle) {
+    let changed = match try poll(mut active, mut model, handle, player.platform) {
         .Ok(value) => value
         .Err(_) => {
             app.feedback(mut model, active.epoch, .Failed, 0, 0)

@@ -1,0 +1,28 @@
+namespace network
+
+fn session_path(directory: str, origin: str) -> str {
+    if !directory.starts_with("/") || origin.is_empty() { return "" }
+    let id = std.enc.hex_32(std.hash.blake3(origin))
+    std.path.join(directory, "session-$id")
+}
+
+fn read_session(path: str) -> str needs { std.sys.Fs } {
+    if path.is_empty() { return "" }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return ""
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd) ?? return ""
+    if !(info.kind is .File) || info.mode & 0o7777 != 0o600 || info.nlink != 1 || info.len != 64 { return "" }
+    let bytes = std.bytes.Bytes.new()
+    if (std.sys.Fs.read_at(fd, 0, 65, mut bytes) ?? 0) != 64 { return "" }
+    checked_token(std.bytes.Bytes.into_str(move bytes) ?? "")
+}
+
+fn write_session(path: str, token: str) needs { std.sys.Fs } {
+    if path.is_empty() { return }
+    let file = std.sys.AtomicFile.create(path, 0o600) ?? return
+    std.sys.AtomicFile.write_all(file, token) ?? {
+        std.sys.AtomicFile.abort(move file)
+        return
+    }
+    std.sys.AtomicFile.commit(move file) ?? ()
+}

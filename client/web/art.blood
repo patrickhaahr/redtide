@@ -15,7 +15,7 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
             js.set_text(img, c"decoding", "async")
             js.set(img, c"hidden", browser.TRUE)
             js.set(img, c"onload", s.listener)
-            js.set_text(img, c"src", "/api/art/$id")
+            js.set_text(img, c"src", app.art_path(id))
             let parent = js.element("art")
             let _ = js.call(parent, c"appendChild", [img])
         }

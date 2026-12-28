@@ -1,6 +1,6 @@
 namespace android
 
-priv layer Native = { decoder.Mpv, playback.TrustFile, ui.WindowHost, std.sys.TlsRoots.Live }
+priv layer Native = { decoder.Mpv, playback.TrustFile, ui.WindowHost, std.os.Libc, Directory, ArmFiles, AndroidRoots }
 
 priv linear struct State {
     model: app.Model
@@ -20,14 +20,18 @@ priv fn destroy(move state: State) needs { decoder.Mpv, playback.TrustFile, ui.W
 
 @export("blood_android_open")
 pub fn open(_snapshot: [u8]) -> u64 {
-    provide { network.Live, decoder.Mpv, playback.TrustFile, ui.WindowHost } {
-        let client = network.start(ORIGIN)
+    provide { network.Live } { provide { Native } {
+        let directory = files_directory()
+        let client = network.start(ORIGIN, directory)
         let cache = art.start(network.origin(client))
+        let model = app.start()
+        model.device = "Android"
+        model.fullscreen_available = true
         let state = State {
-            model: app.start()
+            model: move model
             surface: ui.android.Surface.new<app.Msg>(256, .Dark)
             client: move client
-            player: playback.start(.Android)
+            player: playback.start(.Android, subtitle_fonts(directory))
             cache: move cache
         }
         match std.hot.try_box_new<State>(move state) {
@@ -37,18 +41,21 @@ pub fn open(_snapshot: [u8]) -> u64 {
                 0
             }
         }
-    }
+    } }
 }
 
-priv fn perform(mut s: State, handle: u64, flush: bool)
-    needs { decoder.Mpv, playback.TrustFile, ui.WindowHost, std.sys.TlsRoots } {
+priv fn perform(mut s: State, handle: u64, final_save: bool)
+    needs { decoder.Mpv, playback.TrustFile, ui.WindowHost, std.sys.TlsRoots, std.sys.Fs } {
     let actions = std.mem.take(mut s.model.outbox)
     for action in move actions {
         match move action {
             .Request { id, method, path, body } => {
-                network.submit(mut s.client, mut s.model, id, method, path, move body, flush)
+                network.submit(mut s.client, mut s.model, id, method, path, move body, final_save)
             }
+            .Fullscreen => s.model.fullscreen = !s.model.fullscreen
             event => {
+                if handle == 0 { continue }
+                if event is .Close { s.model.fullscreen = false }
                 let source = if event is .Load { path, .. } { network.media_url(s.client, path) } else { "" }
                 playback.command(mut s.player, event, mut s.model, handle, source, s.client.token)
             }
@@ -60,25 +67,17 @@ priv fn perform(mut s: State, handle: u64, flush: bool)
 @export("blood_android_close")
 pub fn close(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_into_inner<State>(handle) else { return false }
-    provide { Native } {
+    provide { std.sys.SystemFs } { provide { Native } {
+        let _ = network.poll(mut s.client, mut s.model)
         app.exit(mut s.model)
         perform(mut s, 0, true)
         destroy(move s)
-    }
+    } }
     true
 }
 
 @export("blood_android_snapshot")
 pub fn snapshot(_handle: u64, mut _out: [u8]) -> u64 { 0 }
-
-priv fn background(mut s: State) {
-    app.exit(mut s.model)
-    if s.model.status is .Playing | .Loading {
-        let msg: app.Msg = if s.model.status is .Loading { .Back } else { .Toggle }
-        let keys = s.keys
-        ui.dispatch_with(mut s.surface.inner.window, mut s.model, move msg, |m: app.Model, mut v: ui.View<app.Msg>| { keyboard.draw(m, mut v, keys) }, app.on)
-    }
-}
 
 @export("blood_android_event")
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, _reduce_motion: bool, _text: [u8]) -> u32 {
@@ -86,10 +85,11 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, _re
     defer std.hot.box_put<State>(handle, move s)
     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
     keyboard.route(mut s.keys, mut s.surface.inner.window, mut s.model, ev)
-    if kind == ui.engine.EV_BLUR && a == 0 && b == 0 { background(mut s) }
-    if network.poll(mut s.client, mut s.model) { s.surface.inner.window.invalidate() }
-    provide { Native } {
-        perform(mut s, handle, false)
+    provide { std.sys.SystemFs } { provide { Native } {
+        if network.poll(mut s.client, mut s.model) { s.surface.inner.window.invalidate() }
+        let background = kind == ui.engine.EV_BLUR && a == 0 && b == 0
+        if background { app.suspend_playback(mut s.model) }
+        perform(mut s, handle, background)
         if kind == ui.engine.EV_TICK {
             if playback.update(mut s.player, mut s.model, handle) { s.surface.inner.window.invalidate() }
             let keys = s.keys
@@ -98,7 +98,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, _re
                 s.surface.inner.window.invalidate()
             }
         }
-    }
+    } }
     let flags = s.surface.requests(0, false)
     if network.pending(s.client) || playback.pending(s.player) || art.pending(s.cache) || !s.model.outbox.is_empty() {
         flags | ui.android.REQ_WANTS_FRAME

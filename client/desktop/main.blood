@@ -1,9 +1,25 @@
 namespace desktop
 
+priv fn state_directory() -> str needs { std.sys.Fs, std.sys.Env } {
+    let base = std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? ""
+    if !base.starts_with("/") {
+        let home = std.sys.Env.var_non_empty("HOME") ?? return ""
+        if !home.starts_with("/") { return "" }
+        base = "$home/.local/state"
+    }
+    std.sys.Fs.make_dir_all(base) ?? return ""
+    let directory = std.path.join(base, "redtide")
+    std.sys.Fs.create_dir_mode(directory, 0o700) ?? ()
+    let info = std.sys.Fs.stat(directory) ?? return ""
+    if !(info.kind is .Dir) || info.mode & 0o077 != 0 { return "" }
+    directory
+}
+
 priv fn run(mut client: network.Client, move cache: art.Cache)
-    -> u8 needs { ui.WindowHost, decoder.Mpv, playback.TrustFile, std.sys.TlsRoots, std.sys.Stdio } {
+    -> u8 needs { ui.WindowHost, decoder.Mpv, playback.TrustFile, std.sys.TlsRoots, std.sys.Stdio, std.sys.Fs } {
     let window = ui.Window.open(1100.0, 760.0, "Redtide", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     let model = app.start()
+    model.device = "Linux"
     if !window.is_open() {
         art.close(move cache, mut model, 0)
         std.sys.Stdio.eprintln("Redtide could not open a window. Check Wayland and Vulkan.")
@@ -19,6 +35,7 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
     let running = true
     loop {
         if network.poll(mut client, mut model) { scene.invalidate() }
+        if !running { app.exit(mut model) }
         let actions = std.mem.take(mut model.outbox)
         for action in move actions {
             match move action {
@@ -29,6 +46,7 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
                     if ui.WindowHost.toggle_fullscreen(handle) != 0 { model.fullscreen = !model.fullscreen }
                 }
                 event => {
+                    if !running { continue }
                     if event is .Close && model.fullscreen && ui.WindowHost.toggle_fullscreen(handle) != 0 {
                         model.fullscreen = false
                     }
@@ -48,7 +66,6 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
         let wait: u64 = if playback.pending(player) || scene.wants_frame_now() { 12 } else { 50 }
         let buffer = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
         running = window.poll_inputs_with(wait, mut buffer, mut scene, mut model, ui.OutlineText {}, app.draw, app.on)
-        if !running { app.exit(mut model) }
     }
     playback.close(mut player, mut model, handle)
     art.close(move cache, mut model, handle)
@@ -63,7 +80,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("Usage: redtide [PORT]")
             return 2
         }
-        let client = network.start("http://127.0.0.1:$port")
+        let client = network.start("http://127.0.0.1:$port", state_directory())
         defer network.close(move client)
         let cache = art.start(network.origin(client))
         run(mut client, move cache)

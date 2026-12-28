@@ -1,0 +1,86 @@
+namespace network
+
+test "closing cancels a stalled library read and sends the last checkpoint without waiting for its reply" {
+    provide { Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let origin = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let client = start(origin)
+        let model = app.start(false)
+        model.device = "Android"
+        submit(mut client, mut model, 1, "GET", "/api/library", "")
+        let peer = try { http.Socket.from_fd(std.sys.Net.accept(listener)?)? } catch { _ => { close(move client); assert false; return } }
+        defer peer.close()
+        let deadline = std.sys.Clock.now() + 2000000000
+        assert (peer.read_line_str(4096, deadline) ?? .None) == .Some("GET /api/library HTTP/1.1")
+        let found = false
+        while (peer.read_line_str(4096, deadline) ?? .None) is .Some(line) {
+            if line.is_empty() { break }
+            if line.ascii_lower_str() == "x-redtide-device: android" { found = true }
+        }
+        assert found
+        let begin = std.sys.Clock.now()
+        submit(mut client, mut model, 2, "PUT", "/api/progress/12", "{}")
+        submit(mut client, mut model, 3, "GET", "/api/info/4", "")
+        submit(mut client, mut model, 4, "GET", "/api/art/5", "")
+        submit(mut client, mut model, 5, "PUT", "/api/progress/13", "{}", true)
+        close(move client)
+        assert std.sys.Clock.now() - begin < 1000000000
+        std.sys.Net.set_nonblocking(listener, true)?
+        let checkpoint = http.Socket.from_fd(std.sys.Net.accept(listener)?)?
+        defer checkpoint.close()
+        assert checkpoint.read_line_str(4096, deadline)? == .Some("PUT /api/progress/12 HTTP/1.1")
+        let last = http.Socket.from_fd(std.sys.Net.accept(listener)?)?
+        defer last.close()
+        assert last.read_line_str(4096, deadline)? == .Some("PUT /api/progress/13 HTTP/1.1")
+    }
+}
+
+priv fn next_request(listener: std.os.Fd, deadline: u64) -> http.Socket
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    if !(http.poll.wait_until(mut poller, mut events, .Some(deadline))? is .Ready) {
+        fail std.sys.io(.TimedOut, "")
+    }
+    http.Socket.from_fd(std.sys.Net.accept(listener)?)?
+}
+
+test "a new opening skips queued metadata and cancels the previous movie while waiting for headers" {
+    provide { Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let client = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")
+        defer close(move client)
+        let model = app.start(false)
+        model.device = "Linux"
+        submit(mut client, mut model, 1, "GET", "/api/library", "")
+        let deadline = std.sys.Clock.now() + 2000000000
+        let first = next_request(listener, deadline)?
+        defer first.close()
+        assert first.read_line_str(4096, deadline)? == .Some("GET /api/library HTTP/1.1")
+        let found = false
+        while first.read_line_str(4096, deadline)? is .Some(line) {
+            if line.is_empty() { break }
+            if line.ascii_lower_str() == "x-redtide-device: linux" { found = true }
+        }
+        assert found
+        model.inspection = .Some(2)
+        submit(mut client, mut model, 2, "GET", "/api/info/12", "")
+        model.inspection = .Some(3)
+        submit(mut client, mut model, 3, "GET", "/api/info/13", "")
+        first.write_all("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n", deadline)?
+        let stalled = next_request(listener, deadline)?
+        defer stalled.close()
+        assert stalled.read_line_str(4096, deadline)? == .Some("GET /api/info/13 HTTP/1.1")
+        model.inspection = .None
+        let _ = poll(mut client, mut model)
+        model.inspection = .Some(4)
+        submit(mut client, mut model, 4, "GET", "/api/info/14", "")
+        let latest = next_request(listener, deadline)?
+        defer latest.close()
+        assert latest.read_line_str(4096, deadline)? == .Some("GET /api/info/14 HTTP/1.1")
+    }
+}

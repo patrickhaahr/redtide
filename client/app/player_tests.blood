@@ -2,13 +2,18 @@ namespace app
 
 priv fn send(mut m: Model, move msg: Msg) {
     let _ = on(mut m, move msg, ui.Cmds.new<Msg>())
+    if m.inspection is .Some(id) {
+        let .Request { id: pending, method: "GET", path, .. } = m.outbox.pop() ?? { assert false; return } else { assert false; return }
+        assert pending == id && path.starts_with("/api/info/")
+        response(mut m, id, 200, std.json.encode(protocol.Info { duration_ms: 90000, direct: true }))
+    }
 }
 
 test "play and pause follow decoder feedback, replay restarts at zero" {
     let m = signed_in()
     send(mut m, .Select(0))
     assert m.status is .Loading
-    assert m.outbox[0] is .Load { epoch: 1, path: "/api/media/8", start_ms: 41000 }
+    assert m.outbox[0] is .Load { epoch: 1, path: "/api/media/8", start_ms: 41000, .. }
     feedback(mut m, 1, .Playing, 4300, 90000)
     send(mut m, .Toggle)
     assert m.outbox[1] is .Pause { paused: true }

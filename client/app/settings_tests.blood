@@ -1,0 +1,172 @@
+namespace app
+
+priv struct SettingsScreen {
+    m: Model
+    w: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn settings_frame(mut s: SettingsScreen) {
+    s.w.invalidate()
+    let _ = s.w.step_with(s.m, mut s.shell, ui.OutlineText {}, draw)
+}
+
+priv fn settings_tap(mut s: SettingsScreen, id: ui.Id) needs { std.r#test.Asserts } {
+    let .Some(box) = s.w.rect_of(id) else { assert false; return }
+    assert box.x >= 0.0 && box.y >= 0.0 && box.w >= 44.0 && box.h >= 44.0
+    assert box.x + box.w <= s.w.vp().w + 0.1 && box.y + box.h <= s.w.vp().h + 0.1
+    let x = box.x + box.w * 0.5
+    let y = box.y + box.h * 0.5
+    s.w.input_with(mut s.m, .Down { x, y }, draw, on)
+    s.w.input_with(mut s.m, .Up { x, y }, draw, on)
+    settings_frame(mut s)
+}
+
+priv fn settings_reply(mut s: SettingsScreen, path: str, status: u16, body: str) needs { std.r#test.Asserts } {
+    assert s.m.outbox.len() == 1
+    let .Request { path: actual, id, .. } = s.m.outbox[0] else { assert false; return }
+    assert actual == path
+    s.m.outbox.clear()
+    response(mut s.m, id, status, body)
+    settings_frame(mut s)
+}
+
+priv fn settings_start(width: f32, height: f32) -> SettingsScreen needs { std.r#test.Asserts } {
+    let s = SettingsScreen { m: start(), w: ui.Scene.open<Msg>(256, width, height) }
+    s.w.prefer(.Instant)
+    settings_reply(mut s, "/api/library", 200, "{\"username\":\"Ava\",\"items\":[{\"id\":12,\"title\":\"Orbit\",\"position_ms\":0}]}")
+    settings_tap(mut s, ui.key("home").child("library").child("header").child("settings"))
+    move s
+}
+
+test "a viewer can retry settings, toggle autoplay and sign out another device before expiry" {
+    let s = settings_start(320.0, 640.0)
+    let root = ui.key("home").child("settings")
+    settings_reply(mut s, "/api/settings", 200, "{")
+    settings_tap(mut s, root.child("failure").child("retry"))
+    response(mut s.m, 2, 401, "")
+    let data = protocol.Settings {
+        username: "Ava", admin: false, users: []
+        devices: [
+            protocol.Device { id: 8, username: "Ava", device: "Browser", current: true, playing: "", created: 1, seen: 1 }
+            protocol.Device { id: 9, username: "Ava", device: "Android", current: false, playing: "Orbit", created: 1, seen: 2 }
+        ]
+    }
+    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+    assert s.w.rect_of(root.child("tabs").child("Server")).is_none()
+    assert s.w.rect_of(root.child("tabs").child("Users")).is_none()
+    settings_tap(mut s, root.child("Account").child("playback").child("autoplay"))
+    assert !s.m.library.preferences.autoplay
+    settings_reply(mut s, "/api/preferences/autoplay", 204, "")
+    settings_tap(mut s, root.child("tabs").child("Devices"))
+    let devices = root.child("Devices").child("device")
+    assert s.w.rect_of(devices.index(8).child("identity").child("revoke")).is_none()
+    assert s.w.rect_of(devices.index(9).child("stream")).is_some()
+    settings_tap(mut s, devices.index(9).child("identity").child("revoke"))
+    let actions = ui.key("home").child("settings-form").child("form").child("actions")
+    settings_tap(mut s, actions.child("cancel"))
+    assert s.m.outbox.is_empty()
+    settings_tap(mut s, devices.index(9).child("identity").child("revoke"))
+    settings_tap(mut s, actions.child("submit"))
+    settings_reply(mut s, "/api/revoke/9", 204, "")
+    data.devices.truncate(1)
+    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+    assert s.w.rect_of(devices.index(9)).is_none()
+    settings_tap(mut s, root.child("header").child("refresh"))
+    settings_reply(mut s, "/api/settings", 401, "")
+    assert s.m.session is .SignIn && s.m.settings.data.is_none()
+}
+
+test "an administrator creates a viewer, resets their password and changes their access" {
+    let s = settings_start(320.0, 640.0)
+    let root = ui.key("home").child("settings")
+    let data = protocol.Settings {
+        username: "Ava", admin: true, devices: []
+        users: [protocol.Account { id: 3, username: "Ava", admin: true, disabled: false }]
+    }
+    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+    settings_tap(mut s, root.child("tabs").child("Users"))
+    let users = root.child("Users")
+    assert s.w.rect_of(users.child("user").index(3).child("actions")).is_none()
+    settings_tap(mut s, users.child("summary").child("add"))
+    let form = ui.key("home").child("settings-form").child("form")
+    let submit = form.child("actions").child("submit")
+    settings_tap(mut s, submit)
+    assert s.m.outbox.is_empty() && announcement(s.m) == "Enter a username."
+    settings_tap(mut s, form.child("user"))
+    s.w.input_with(mut s.m, .Commit { text: "Bo" }, draw, on)
+    s.w.input_with(mut s.m, .Key { key: .Tab }, draw, on)
+    s.w.input_with(mut s.m, .Commit { text: "☀" }, draw, on)
+    s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
+    s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
+    assert s.m.settings.password.value.is_empty()
+    let .Request { method, body, .. } = s.m.outbox[0] else { assert false; return }
+    assert method == "POST" && body == std.json.encode(protocol.Login { username: "Bo", password: "☀" })
+    settings_reply(mut s, "/api/users", 204, "")
+    data.users.push(protocol.Account { id: 19, username: "Bo", admin: false, disabled: false })
+    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+    let actions = users.child("user").index(19).child("actions")
+    settings_tap(mut s, actions.child("reset"))
+    settings_tap(mut s, form.child("password"))
+    s.w.input_with(mut s.m, .Commit { text: "☂" }, draw, on)
+    settings_tap(mut s, submit)
+    let .Request { body: reset, .. } = s.m.outbox[0] else { assert false; return }
+    assert reset == std.json.encode(protocol.Password { password: "☂" })
+    settings_reply(mut s, "/api/reset/19", 204, "")
+    for disabled in [true, false] {
+        settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+        settings_tap(mut s, actions.child("access"))
+        settings_tap(mut s, submit)
+        settings_reply(mut s, if disabled { "/api/disable/19" } else { "/api/enable/19" }, 204, "")
+        data.users[1].disabled = disabled
+    }
+    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+    settings_tap(mut s, root.child("tabs").child("Account"))
+    settings_tap(mut s, root.child("Account").child("identity").child("logout"))
+    settings_reply(mut s, "/api/logout", 204, "")
+    assert s.m.session is .SignIn && s.m.settings.data.is_none()
+}
+
+test "server activity can be refreshed, backed up and rescanned and folder changes refresh the library" {
+    let s = settings_start(1280.0, 800.0)
+    let root = ui.key("home").child("settings")
+    settings_reply(mut s, "/api/settings", 200, "{\"username\":\"Ava\",\"admin\":true,\"users\":[],\"devices\":[]}")
+    settings_tap(mut s, root.child("tabs").child("Server"))
+    settings_reply(mut s, "/api/activity", 0, "")
+    settings_tap(mut s, root.child("failure").child("retry"))
+    let activity = protocol.Activity {
+        folders: [protocol.Folder { root: "/films", enabled: true, online: true, files: 1, bytes: 2147483648 }]
+        scanning: false, last_scan: 1777777777, last_backup: 0, database_bytes: 42000, scan_failed: false, backup_failed: true
+    }
+    settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
+    let server = root.child("Server")
+    let tools = server.child("activity")
+    settings_tap(mut s, tools.child("backup").child("backup"))
+    settings_reply(mut s, "/api/backup", 204, "")
+    activity.backup_failed = false
+    activity.last_backup = 1777777999
+    settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
+    settings_tap(mut s, tools.child("scan").child("scan"))
+    settings_reply(mut s, "/api/rescan", 409, "")
+    activity.scanning = true
+    settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
+    assert s.w.rect_of(tools.child("scan").child("scan")).is_none()
+    settings_tap(mut s, root.child("header").child("refresh"))
+    activity.scanning = false
+    settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
+    settings_tap(mut s, tools.child("scan").child("scan"))
+    settings_reply(mut s, "/api/rescan", 204, "")
+    settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
+    assert announcement(s.m) == "Scan complete."
+    settings_tap(mut s, server.child("folder").index(0).child("details").child("toggle"))
+    settings_tap(mut s, ui.key("home").child("settings-form").child("form").child("actions").child("submit"))
+    let .Request { body, .. } = s.m.outbox[0] else { assert false; return }
+    assert body == std.json.encode(protocol.FolderToggle { root: "/films", enabled: false })
+    settings_reply(mut s, "/api/folder", 204, "")
+    activity.folders[0].enabled = false
+    settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
+    assert s.m.library.items.len() == 1
+    s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
+    settings_reply(mut s, "/api/library", 200, "{\"username\":\"Ava\",\"items\":[]}")
+    assert s.m.session is .Library && s.m.settings.activity.is_none() && s.m.library.items.is_empty()
+}

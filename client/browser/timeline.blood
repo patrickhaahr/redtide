@@ -2,17 +2,34 @@ namespace browser
 
 @derive(Copy)
 pub enum Timeline {
-    Direct { start_ms: u64 }
+    Direct { start_ms: u64, duration_ms: u64 }
     Stream { offset_ms: u64, duration_ms: u64 }
+}
+
+fn Timeline.stale(t: Timeline, paused_at: Option<f64>, now: f64) -> bool {
+    t is .Stream { .. } && paused_at is .Some(at) && now - at >= 30000.0
+}
+
+fn Timeline.buffered(t: Timeline, position: f64, start: f64, end: f64) -> bool {
+    let .Stream { offset_ms, duration_ms } = t else { return true }
+    start <= position && end >= duration_ms.saturating_sub(offset_ms).to_f64() / 1000.0
+}
+
+fn Timeline.subtitle_shift(t: Timeline, delay_ms: i32) -> f64 {
+    let offset_ms = match t {
+        .Direct { .. } => 0u64
+        .Stream { offset_ms, .. } => offset_ms
+    }
+    (delay_ms.to_f64() - offset_ms.to_f64()) / 1000.0
 }
 
 fn Timeline.time(t: Timeline, position: f64, duration: f64) -> Option<(u64, u64)> {
     if !(position >= 0.0 && position < 1.0e12) { return .None }
-    let elapsed = (position * 1000.0).to_u64()
+    let elapsed = (position * 1000.0 + 0.5).to_u64()
     match t {
-        .Direct { .. } => {
+        .Direct { duration_ms, .. } => {
             if !(duration > 0.0 && duration < 1.0e12) { return .None }
-            .Some((elapsed, (duration * 1000.0).to_u64()))
+            .Some((std.num.min(duration_ms, elapsed), duration_ms))
         }
         .Stream { offset_ms, duration_ms } => {
             .Some((std.num.min(duration_ms, offset_ms.saturating_add(elapsed)), duration_ms))

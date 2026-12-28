@@ -60,7 +60,7 @@ test "series opens at a resumable season and restores context after playback" {
 
 test "the sign-in form and error remain reachable above a phone keyboard" {
     for size in [ui.Size { w: 320.0, h: 250.0 }, ui.Size { w: 360.0, h: 640.0 }, ui.Size { w: 1440.0, h: 900.0 }] {
-        let m = start()
+        let m = start(false)
         send(mut m, .Login)
         let w = ui.Scene.open<Msg>(128, size.w, size.h)
         let sh = ui.FakeShell {}
@@ -74,28 +74,47 @@ test "the sign-in form and error remain reachable above a phone keyboard" {
 }
 
 test "search, tabs and artwork fit phone and desktop and keep stable media IDs" {
-    for width in [320.0f32, 390.0, 512.0, 768.0, 800.0, 1024.0, 1600.0] {
+    for width in [320.0f32, 360.0, 390.0, 512.0, 650.0, 759.0, 760.0, 800.0, 1024.0, 1148.0, 1600.0] {
         let m = mixed_library()
         let w = ui.Scene.open<Msg>(256, width, 640.0)
+        w.prefer(.Instant)
         let sh = ui.FakeShell {}
         let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
         let root = ui.key("home").child("library")
         let header = root.child("header")
-        let search = if width >= 800.0 { header.child("search") } else { root.child("search") }
-        let tabs = if width >= 800.0 { root.child("heading").child("filters") } else { root.child("filters") }
+        let search = if width >= 650.0 { header.child("search") } else { root.child("search") }
+        let tabs = if width >= 1148.0 { header.child("filters") } else { root.child("filters") }
         let .Some(logout) = w.rect_of(header.child("logout")) else { assert false; return }
         assert logout.x + logout.w <= width
         let .Some(query) = w.rect_of(search.child("query")) else { assert false; return }
         assert query.w >= 156.0 && query.h >= 44.0 && query.x + query.w <= width
-        let .Some(last) = w.rect_of(tabs.child(if width < 464.0 { "Continue" } else { "Continue watching" })) else { assert false; return }
+        let .Some(last) = w.rect_of(tabs.child(if width < 476.0 { "Continue" } else { "Continue watching" })) else { assert false; return }
         assert last.x + last.w <= width && last.h >= 44.0
+        let .Some(hero) = w.surface(art_slot(0, .Backdrop)) else { assert false; return }
+        assert hero.visible && art_id(m, hero.slot_id) == .Some(1_000_000_000_100)
+        let .Some(resume) = w.surface(art_slot(2, .Frame)) else { assert false; return }
+        assert art_id(m, resume.slot_id) == .Some(102)
         let .Some(a) = w.surface(2) else { assert false; return }
+        assert art_id(m, a.slot_id) == .Some(-100)
+        w.input_with(mut m, .Activate { id: tabs.child("Shows") }, draw, on)
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
         let .Some(b) = w.surface(4) else { assert false; return }
-        assert a.visible && b.visible && b.rect.x >= a.rect.x + a.rect.w && b.rect.x + b.rect.w <= width
-        assert art_id(m, a.slot_id) == .Some(100) && art_id(m, b.slot_id) == .Some(102)
+        assert b.visible && b.rect.x >= 0.0 && b.rect.x + b.rect.w <= width && b.rect.h > b.rect.w
+        assert art_id(m, b.slot_id) == .Some(-102)
         w.input_with(mut m, .Down { x: b.rect.x + 20.0, y: b.rect.y + 20.0 }, draw, on)
         w.input_with(mut m, .Up { x: b.rect.x + 20.0, y: b.rect.y + 20.0 }, draw, on)
         assert m.browse.location is .Series { season: 2, .. }
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let first = root.child("show-2-2-0").child("seasons").child("Season 1")
+        let .Some(box) = w.rect_of(first) else { assert false; return }
+        if box.y + box.h > 640.0 {
+            w.input_with(mut m, .Wheel { x: 150.0, y: 240.0, dy: 240.0 }, draw, on)
+            let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        }
+        let .Some(season) = w.rect_of(first) else { assert false; return }
+        assert season.y >= 0.0 && season.y + season.h <= 640.0
+        w.input_with(mut m, .Activate { id: first }, draw, on)
+        assert m.browse.location is .Series { season: 1, index: 1, .. }
     }
 }
 
@@ -105,7 +124,7 @@ test "scrolling survives playback and a fresh search starts at the first result"
         let title = if i % 2 == 0 { "Flight $i" } else { "Orbit $i" }
         m.library.items.push(protocol.Video { id: i.to_i64() + 100, title, position_ms: 0 })
     }
-    update_tiles(mut m.browse, m.library.items)
+    send(mut m, .Filter(.Movies))
     let w = ui.Scene.open<Msg>(256, 320.0, 480.0)
     w.prefer(.Instant)
     let sh = ui.FakeShell {}
@@ -159,4 +178,95 @@ test "opening a show brings an unfinished episode on a later page into view" {
     assert m.browse.tiles[23].index == 25
     send(mut m, .Back)
     assert m.browse.page == 0
+}
+
+test "paging a shelf, marking a film watched and opening an offline title keep the shelf position" {
+    let m = mixed_library()
+    m.library.items.push(protocol.Video { id: 104, title: "Morning", position_ms: 0 })
+    m.library.items.push(protocol.Video { id: 105, title: "Noon", position_ms: 36000, description: "A summer at sea." })
+    m.library.items.push(protocol.Video { id: 106, title: "Evening", position_ms: 0, available: false })
+    update_tiles(mut m.browse, m.library.items)
+    let w = ui.Scene.open<Msg>(256, 390.0, 1100.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let root = ui.key("home").child("library")
+    let shelf = root.child("home").index(1)
+    w.input_with(mut m, .Activate { id: shelf.child("section").child("next") }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let .Some(poster) = w.surface(art_slot(5, .Poster)) else { assert false; return }
+    assert poster.visible && art_id(m, poster.slot_id) == .Some(-105)
+    let x = poster.rect.x + poster.rect.w * 0.5
+    let y = poster.rect.y + 24.0
+    w.input_with(mut m, .Down { x, y }, draw, on)
+    w.input_with(mut m, .Up { x, y }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert m.browse.location is .Detail { index: 5, .. }
+    let copy = root.child("detail-5").child("feature").child("copy")
+    assert w.rect_of(copy.child("synopsis")).is_some()
+    w.input_with(mut m, .Activate { id: copy.child("actions").child("mark") }, draw, on)
+    assert m.library.items[5].watched && m.library.items[5].position_ms == 0
+    let .Request { id, method: "PUT", path: "/api/progress/105", .. } = m.outbox[0] else { assert false; return }
+    response(mut m, id, 204, "")
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut m, .Key { key: .Escape }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert m.browse.movies.page == 1 && m.browse.continuing.tiles.len() == 1
+    w.input_with(mut m, .Activate { id: shelf.index(2).index(6) }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert m.browse.location is .Detail { index: 6, .. }
+    let offline = root.child("detail-6").child("feature").child("copy").child("actions")
+    assert w.rect_of(offline.child("play")).is_none() && w.rect_of(offline.child("mark")).is_none()
+    assert w.surface(art_slot(6, .Backdrop)).is_none()
+    w.input_with(mut m, .Activate { id: offline.child("retry") }, draw, on)
+    assert m.outbox[1] is .Request { method: "POST", path: "/api/rescan", .. }
+}
+
+test "all three-episode availability and history combinations select the latest playable resume point" {
+    for bits in 0..512u64 {
+        let items: Vec<protocol.Video> = []
+        let expected = 0u64
+        let latest: i64 = 0
+        let playable = false
+        for i in 0..3u64 {
+            let code = (bits >> (i * 3)) & 7
+            let available = (code & 1) != 0
+            let watched = (code & 2) != 0
+            let started = (code & 4) != 0
+            let updated_at = ((i + 1) % 3).to_i64() + 1
+            if available { playable = true }
+            items.push(protocol.Video {
+                id: i.to_i64() + 1, title: "Part $i", series: "Dusk", season: 1, episode: i.to_u32() + 1
+                position_ms: if started { 35000 } else { 0 }, updated_at, watched, available
+            })
+            if started && !watched {
+                expected += 1
+                if available { latest = std.num.max(latest, updated_at) }
+            }
+        }
+        let b = Browse {}
+        update_tiles(mut b, items)
+        assert b.shows.tiles.len() == 1 && b.shows.tiles[0].episodes == 3
+        let selected = items[b.shows.tiles[0].index]
+        assert selected.available == playable
+        if latest != 0 { assert selected.updated_at == latest }
+        assert b.continuing.tiles.len() == expected
+        for i in 0..expected {
+            let index = b.continuing.tiles[i].index
+            assert !items[index].watched && items[index].position_ms > 0
+            if i > 0 { assert items[b.continuing.tiles[i - 1].index].updated_at > items[index].updated_at }
+        }
+    }
+}
+
+test "short landscape phones expose the primary action" {
+    let m = mixed_library()
+    let play = ui.key("home").child("library").child("home").child("feature").child("copy").child("actions").child("play")
+    for width in 600u64..861u64 {
+        let w = ui.Scene.open<Msg>(256, width.to_f32(), 320.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let .Some(box) = w.rect_of(play) else { assert false; return }
+        assert box.y + box.h <= 320.0 && box.w >= 44.0 && box.h >= 44.0
+    }
 }

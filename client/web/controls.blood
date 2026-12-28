@@ -49,15 +49,15 @@ priv fn name(surface: ui.web.Surface<app.Msg>, node: ui.engine.A11yNode) -> str 
 priv fn create(mut js: browser.Scope, node: ui.engine.A11yNode, label: str, listener: browser.Value)
     -> browser.Value needs { browser.Host } {
     let field = node.role == ui.engine.Role.TextField.raw()
-    let timeline = label == "Playback position"
+    let timeline = label == "Playback position" || label == "Volume"
     let el = js.create(if field || timeline { "input" } else { "button" })
     js.set_text(el, c"id", "ui-${node.id}")
     if field {
-        let password = label == "Password"
+        let password = label == "Password" || label == "Current password" || label == "New password"
         let search = label == "Search library"
         js.set_text(el, c"type", if password { "password" } else if search { "search" } else { "text" })
         js.set_text(el, c"name", if password { "password" } else if search { "search" } else { "username" })
-        js.set_text(el, c"autocomplete", if password { "current-password" } else if search { "off" } else { "username" })
+        js.set_text(el, c"autocomplete", if label == "New password" { "new-password" } else if password { "current-password" } else if search { "off" } else { "username" })
         js.set_text(el, c"enterKeyHint", if password { "go" } else if search { "search" } else { "next" })
         js.set_text(el, c"autocapitalize", "none")
         js.set(el, c"spellcheck", browser.FALSE)
@@ -66,7 +66,7 @@ priv fn create(mut js: browser.Scope, node: ui.engine.A11yNode, label: str, list
     } else if timeline {
         js.set_text(el, c"type", "range")
         js.set_number(el, c"min", 0.0)
-        js.set_number(el, c"step", 100.0)
+        js.set_number(el, c"step", if label == "Volume" { 1.0 } else { 100.0 })
         js.set(el, c"onchange", listener)
     } else {
         js.set_text(el, c"type", "button")
@@ -92,7 +92,8 @@ fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     let before = js.get(form, c"firstElementChild")
     for node in s.surface.controls {
         let label = name(s.surface, node)
-        if node.role != ui.engine.Role.TextField.raw() && node.role != ui.engine.Role.Button.raw() { continue }
+        let toggle = node.role == ui.engine.Role.Switch.raw() || node.role == ui.engine.Role.RadioButton.raw()
+        if !toggle && node.role != ui.engine.Role.TextField.raw() && node.role != ui.engine.Role.Button.raw() { continue }
         let el = js.element("ui-${node.id}")
         if el == browser.NULL {
             el = create(mut js, node, label, s.listener)
@@ -109,14 +110,20 @@ fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
             if js.read_text(el, c"value") != text { js.set_text(el, c"value", text) }
         }
         js.set_text(el, c"ariaLabel", label)
+        if toggle {
+            js.set_text(el, c"role", if node.role == ui.engine.Role.Switch.raw() { "switch" } else { "radio" })
+            js.set_text(el, c"ariaChecked", if node.flags & ui.CHECKED != 0 { "true" } else { "false" })
+        }
         js.place(el, node.x, node.y, node.w, node.h)
-        if label == "Playback position" {
-            js.set_number(el, c"max", s.model.duration_ms.to_f64())
+        if label == "Playback position" || label == "Volume" {
+            let volume = label == "Volume"
+            js.set_number(el, c"max", if volume { 100.0 } else { s.model.duration_ms.to_f64() })
             let active = js.text(":active")
             if js.call(el, c"matches", [active]) != browser.TRUE {
-                js.set_number(el, c"value", s.model.position_ms.to_f64())
+                js.set_number(el, c"value", if volume { s.model.options.volume.to_f64() } else { s.model.position_ms.to_f64() })
             }
-            js.set_text(el, c"ariaValueText", "${app.timestamp(s.model.position_ms)} of ${app.timestamp(s.model.duration_ms)}")
+            let value = if volume { "${s.model.options.volume}%" } else { "${app.timestamp(s.model.position_ms)} of ${app.timestamp(s.model.duration_ms)}" }
+            js.set_text(el, c"ariaValueText", value)
         }
     }
     while before != browser.NULL {
@@ -133,7 +140,10 @@ priv fn target_id(mut js: browser.Scope, el: browser.Value) -> u64 needs { brows
 
 priv fn edit(mut s: State, mut js: browser.Scope, el: browser.Value) needs { browser.Host } {
     if js.read_text(el, c"type") == "range" {
-        app.seek(mut s.model, js.read(el, c"valueAsNumber").to_u64())
+        let value = js.read(el, c"valueAsNumber")
+        if js.read_text(el, c"ariaLabel") == "Volume" {
+            let _ = app.on(mut s.model, .Volume(value.to_u32()), ui.Cmds.new<app.Msg>())
+        } else { app.seek(mut s.model, value.to_u64()) }
         s.surface.win.invalidate()
         return
     }
@@ -196,7 +206,9 @@ priv fn swipe(mut s: State, mut js: browser.Scope, event: browser.Value, kind: s
 }
 
 priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { browser.Host } {
-    if js.get(event, c"isComposing") == browser.TRUE || js.get(event, c"repeat") == browser.TRUE { return }
+    if js.get(event, c"isComposing") == browser.TRUE || js.get(event, c"repeat") == browser.TRUE
+        || js.get(event, c"ctrlKey") == browser.TRUE || js.get(event, c"altKey") == browser.TRUE
+        || js.get(event, c"metaKey") == browser.TRUE { return }
     let target = js.get(event, c"target")
     let tag = js.read_text(target, c"tagName")
     let field = tag == "INPUT"
@@ -229,6 +241,9 @@ priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { b
         " " if !field && tag != "BUTTON" && s.playback is .Open { .. } => 32
         "ArrowLeft" if !field => 63234
         "ArrowRight" if !field => 63235
+        "ArrowUp" if !field && s.playback is .Open { .. } => 63232
+        "ArrowDown" if !field && s.playback is .Open { .. } => 63233
+        "m" | "f" | "c" | "k" | "j" | "l" if !field && s.playback is .Open { .. } => key.byte(0).to_i32()
         _ => return
     }
     let _ = js.call(event, c"preventDefault", [])
@@ -248,11 +263,10 @@ priv fn report(mut s: State, mut js: browser.Scope, event: browser.Value) needs 
     s.surface.win.invalidate()
 }
 
-fn input(mut s: State, mut js: browser.Scope, handle: u64, kind: str, event: browser.Value) -> bool needs { browser.Host } {
+fn input(mut s: State, mut js: browser.Scope, kind: str, event: browser.Value) -> bool needs { browser.Host } {
     match kind {
         "pointerdown" | "pointermove" | "pointerup" | "pointercancel" => swipe(mut s, mut js, event, kind)
         "resize" | "scroll" => resize(mut s, mut js)
-        "loadend" => inspected(mut s, mut js, handle, event)
         "load" => {
             let target = js.get(event, c"target")
             js.set(target, c"hidden", browser.FALSE)
