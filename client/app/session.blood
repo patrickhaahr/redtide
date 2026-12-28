@@ -74,6 +74,7 @@ priv fn clear_session(mut m: Model, notice: str) {
     m.probe = .None
     m.username = ""
     m.password.set("")
+    m.browse = Browse {}
     m.library = protocol.Library { username: "", items: [] }
     m.position_ms = 0
     m.duration_ms = 0
@@ -124,7 +125,8 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
             m.library = std.json.decode<protocol.Library>(body) catch { std.json.Bad { .. } => return }
             m.session = .Library
             m.save = .Idle
-            m.page = 0
+            m.browse.location = .Library
+            update_tiles(mut m.browse, m.library.items)
         }
         .SigningOut(pending) if id == pending => {
             clear_session(mut m, if status == 204 || status == 401 { "" } else { "Sign-out not confirmed by server." })

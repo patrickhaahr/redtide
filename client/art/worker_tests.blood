@@ -1,0 +1,48 @@
+namespace art
+
+priv const ORIGIN: str = "http://127.0.0.1:8787"
+
+test "artwork requests carry the session and decode JPEG into RGBA" {
+    provide { http.Client.Stub(.empty()) } {
+        let jpeg = image.jpeg_encode(image.Image { w: 1, h: 1, pixels: [250, 10, 4, 255] }, 95)?
+        http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/api/art/42" }, 200, move jpeg)
+        let reply = fetch(request(ORIGIN, "session", 42)?)
+        let .Some(img) = move reply else { assert false; return }
+        assert img.w == 1 && img.h == 1 && img.pixels.len() == 4
+        assert img.pixels[0] > 240 && img.pixels[3] == 255
+        let seen = http.ClientStubCtrl.requests()
+        assert seen.len() == 1 && seen[0].url == "$ORIGIN/api/art/42"
+        assert seen[0].headers.get("Cookie") == .Some("redtide=session")
+        assert seen[0].max_response_bytes == 262144
+    }
+}
+
+test "missing, denied, malformed and oversized artwork keep the fallback" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/art/1", 404, "")
+        http.ClientStubCtrl.on_get("/api/art/2", 401, "")
+        http.ClientStubCtrl.on_get("/api/art/3", 200, "not a JPEG")
+        let bytes = image.jpeg_encode(image.Image { w: 513, h: 1, pixels: Vec.filled<u8>(513 * 4, 0) }, 90)?
+        http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/api/art/4" }, 200, move bytes)
+        for id in 1i64..5i64 {
+            assert fetch(request(ORIGIN, "session", id)?) is .None
+        }
+    }
+}
+
+test "logout clears cached artwork and discards a late worker reply" {
+    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, ui.WindowHost } {
+        let cache = start(ORIGIN)
+        let model = app.start()
+        let scene = ui.Scene.new<app.Msg>(720.0, 480.0)
+        let _ = update(mut cache, mut model, 0, scene, "first")
+        model.artwork.push(app.Artwork { item_id: 1, image: ui.ImageId { raw: 7 } })
+        cache.load = .Fetching(2)
+        assert update(mut cache, mut model, 0, scene, "")
+        assert model.artwork.is_empty() && pending(cache)
+        assert cache.replies.try_send(.Some(image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] })) is .Ok(_)
+        assert !update(mut cache, mut model, 0, scene, "next")
+        assert model.artwork.is_empty() && !pending(cache)
+        close(move cache, mut model, 0)
+    }
+}

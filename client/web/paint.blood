@@ -41,6 +41,19 @@ fn paint(
     let api = js.global(c"BloodRenderer")
     let runs = js.call(api, c"readRuns", [buffer, run_start, run_count, text_start, text_len, clip_bytes, clip_count])
     let frame = js.object()
+    for node in surface.controls {
+        if node.id != surface.win.focused().bits || node.role != ui.engine.Role.TextField.raw() { continue }
+        let control = js.object()
+        let id = js.text("${node.id}")
+        js.set(control, c"id", id)
+        js.set_number(control, c"role", node.role.to_f64())
+        js.set_number(control, c"flags", node.flags.to_f64())
+        let array = js.global(c"Array")
+        let fields = js.call(array, c"of", [control])
+        js.set(frame, c"controls", fields)
+        js.set(frame, c"focus", id)
+        break
+    }
     js.set(frame, c"quads", quad_bytes)
     js.set(frame, c"count", count)
     js.set(frame, c"strokes", stroke_bytes)

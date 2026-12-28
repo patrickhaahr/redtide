@@ -25,7 +25,7 @@ web: deps
     BLOOD_WASM_LD="$REDTIDE_WEB_LINKER" EM_CACHE="$PWD/.devenv/emcache" blood build web --cdylib --target wasm32-unknown-unknown -o out/web/redtide.js
     esbuild "$BLOOD_SOURCE/pkg/ui/web/js/render.js" --bundle --format=iife --global-name=BloodRenderer --define:import.meta.url=location.href --outfile=out/web/renderer.js
     install -m644 "$BLOOD_SOURCE/pkg/ui/linux/shaders.wgsl.inc" out/web/ui.wgsl
-    install -m644 client/web/{index.html,LICENSE.blood-ui} out/web/
+    install -m644 client/web/{index.html,LICENSE.blood-ui,app.webmanifest,icon.svg,icon-192.png,icon-512.png} out/web/
 
 fixture:
     mkdir -p out/library

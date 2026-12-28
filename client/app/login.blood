@@ -33,27 +33,42 @@ priv fn password_edit(mut field: ui.TextField, change: ui.FieldChange) {
     })
 }
 
-priv fn sign_in(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
-    let form_width = std.num.min(352.0, width - pad * 2.0)
+priv fn illustration(mut v: ui.View<Msg>, width: f32, height: f32) {
+    let style = v.style(ui.Style { clip_children: true, radius: 24.0 })
+    v.stack("illustration", ui.Box { style, w: .Fixed(width), h: .Fixed(height) }) { mut v =>
+        seascape(mut v, width, height, 10, true)
+    }
+}
+
+priv fn credentials(m: Model, mut v: ui.View<Msg>, width: f32, banner: bool) {
+    let height = v.height()
+    let compact = height < 420.0
     let field = ui.FieldSpec {
-        h: .Fixed(46.0)
+        h: .Fixed(if compact { 44.0 } else { 50.0 })
         style: v.style(ui.Style {
-            bg: .Some(ui.Color.srgb(26, 31, 42, 1.0))
+            bg: .Some(ui.Color.srgb(24, 30, 44, 1.0))
             color: .Some(paper())
+            caret_ink: .Some(coral())
             font: ui.Font.sized(16.0, ui.FACE_REGULAR)
-            radius: 10.0
-            border: .Some(ui.Color.srgb(69, 76, 91, 1.0))
+            radius: 12.0
+            border: .Some(ui.Color.srgb(95, 106, 127, 1.0))
             border_w: 1.0
-            pad: ui.Insets.xy(14.0, 12.0)
+            pad: ui.Insets.xy(14.0, if compact { 10.0 } else { 14.0 })
         })
     }
-    v.key(.Enter, ui.Mods {}, .Login)
-    v.col("login", ui.Box { w: .Fixed(form_width), gap: 24.0 }) { mut v =>
+    v.col("login", ui.Box { w: .Fixed(width), gap: if compact { 10.0 } else { 24.0 } }) { mut v =>
+        if banner { illustration(mut v, width, std.num.min(196.0, height - 460.0)) }
         brand(mut v)
-        title(mut v, "Sign in to your library")
-        v.col("fields", ui.Box { gap: 14.0 }) { mut v =>
+        if height >= 320.0 {
+            let size: f32 = if width >= 340.0 { 28.0 } else { 23.0 }
+            v.text_box("heading", "Sign in to your library", .Fill, .Hug, label(mut v, size, ui.FACE_BOLD, paper()))
+            v.describe_heading()
+        }
+        v.col("fields", ui.Box { gap: 10.0 }) { mut v =>
+            if !compact { v.text_box("username", "Username", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted())) }
             v.field("user", "Username", m.username, field) { move value => .Username(move value) }
             v.on_key(.Enter, ui.Mods {}, .Login)
+            if !compact { v.text_box("secret", "Password", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted())) }
             let dots = mask(m.password)
             v.text_field("password", "Password", dots, field) { move change => .Password(move change) }
             v.on_key(.Enter, ui.Mods {}, .Login)
@@ -62,6 +77,19 @@ priv fn sign_in(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
                 v.describe_live_polite()
             }
         }
-        button(mut v, "submit", "Sign in", form_width, .Login, true)
+        button(mut v, "submit", "Sign in", width, .Login, true)
+    }
+}
+
+priv fn sign_in(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
+    let form_width = std.num.min(364.0, width - pad * 2.0)
+    let height = v.height()
+    v.key(.Enter, ui.Mods {}, .Login)
+    let wide = width >= 860.0 && height >= 470.0
+    v.row("welcome", ui.Box { align: .Center, justify: .Center, gap: width * 0.065 }) { mut v =>
+        if wide {
+            illustration(mut v, std.num.min(540.0, width * 0.43), std.num.min(height * 0.84, 640.0))
+        }
+        credentials(m, mut v, form_width, !wide && height >= 580.0)
     }
 }

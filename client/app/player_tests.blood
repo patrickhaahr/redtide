@@ -22,6 +22,17 @@ test "play and pause follow decoder feedback, replay restarts at zero" {
     assert m.outbox[6] is .Load { epoch: 2, start_ms: 0, .. }
 }
 
+test "a browser blocking playback before metadata preserves the resume point" {
+    let m = signed_in()
+    send(mut m, .Select(0))
+    feedback(mut m, m.epoch, .Paused, 41000, 0)
+    assert m.position_ms == 41000 && m.duration_ms == 0
+    send(mut m, .Back)
+    assert m.outbox.len() == 2 && m.outbox[1] is .Close
+    send(mut m, .Select(0))
+    assert m.outbox[2] is .Load { start_ms: 41000, .. }
+}
+
 test "a burst of seeks queues only its final target and keeps pause in order" {
     let m = signed_in()
     send(mut m, .Select(0))
@@ -112,4 +123,31 @@ test "leaving the finished screen clears the previous resume point" {
     send(mut m, .Back)
     send(mut m, .Select(0))
     assert m.outbox[3] is .Load { start_ms: 0, .. }
+}
+
+test "full-screen landscape leaves room for video and tapping restores the toolbar" {
+    let m = signed_in()
+    m.fullscreen_available = true
+    send(mut m, .Select(0))
+    feedback(mut m, m.epoch, .Playing, 4300, 7200000)
+    send(mut m, .Fullscreen)
+    assert m.outbox[1] is .Fullscreen
+    m.fullscreen = true
+    let w = ui.Scene.open<Msg>(128, 844.0, 390.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let player = ui.key("player")
+    let stage = player.child("stage")
+    let .Some(box) = w.rect_of(stage.child("film")) else { assert false; return }
+    assert box.h >= 330.0 && box.y + box.h <= 334.0
+    let .Some(exit) = w.rect_of(player.child("transport").child("fullscreen")) else { assert false; return }
+    assert exit.x + exit.w <= 844.0 && exit.y + exit.h <= 390.0
+    w.input_with(mut m, .Activate { id: stage }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let .Some(full) = w.rect_of(stage.child("film")) else { assert false; return }
+    assert full.h >= 389.0 && w.rect_of(player.child("transport")) is .None
+    w.input_with(mut m, .Activate { id: stage }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(player.child("transport")) is .Some(_)
 }

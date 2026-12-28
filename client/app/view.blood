@@ -1,22 +1,26 @@
 namespace app
 
-priv fn background() -> ui.Color { ui.Color.srgb(13, 16, 23, 1.0) }
+priv fn background() -> ui.Color { ui.Color.srgb(12, 16, 26, 1.0) }
 priv fn paper() -> ui.Color { ui.Color.srgb(250, 247, 241, 1.0) }
 priv fn muted() -> ui.Color { ui.Color.srgb(174, 182, 199, 1.0) }
-priv fn coral() -> ui.Color { ui.Color.srgb(255, 108, 94, 1.0) }
+priv fn coral() -> ui.Color { ui.Color.srgb(255, 119, 104, 1.0) }
 
 priv fn label(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
     v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
 }
 
-priv fn button(mut v: ui.View<Msg>, key: str, text: str, width: f32, msg: Msg, primary: bool) {
+priv fn button_style(mut v: ui.View<Msg>, primary: bool) -> ui.StyleId {
     let fill = if primary { coral() } else { ui.Color.srgb(34, 39, 51, 1.0) }
-    let style = v.style(ui.Style {
+    v.style(ui.Style {
         bg: .Some(fill)
         hover_bg: .Some(ui.Color.over_srgb(fill, paper(), 0.14))
         pressed_bg: .Some(ui.Color.over_srgb(fill, paper(), 0.23))
         radius: 12.0
     })
+}
+
+priv fn button(mut v: ui.View<Msg>, key: str, text: str, width: f32, msg: Msg, primary: bool) {
+    let style = button_style(mut v, primary)
     v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(44.0), style, align: .Center, justify: .Center }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
@@ -38,35 +42,60 @@ pub fn timestamp(ms: u64) -> str {
     if minutes < 60 { "$minutes:$tail" } else { "${minutes / 60}:${two_digits(minutes % 60)}:$tail" }
 }
 
-priv fn transport(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
-    let running = m.status is .Playing
+priv fn timeline(m: Model, mut v: ui.View<Msg>, width: f32) {
     let clock_w = if m.duration_ms >= 3600000 { 76.0 } else { 52.0 }
-    let track_w = std.num.max(24.0, width - (pad + clock_w + 8.0) * 2.0)
-    v.col("transport", ui.Box { gap: 8.0, pad: ui.Insets.xy(pad, 12.0) }) { mut v =>
-        v.row("time", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            let time = ui.Style { color: .Some(muted()), font: ui.Font.sized(13.0, ui.FACE_MONO) }
-            v.text_box("elapsed", timestamp(m.position_ms), .Fixed(clock_w), .Hug, v.style(time))
-            let spec = ui.kit.SliderSpec { max: m.duration_ms.to_f32(), width: track_w, disabled: m.duration_ms == 0 }
-            ui.kit.slider(mut v, "timeline", "Playback position", m.position_ms.to_f32(), spec, .Dark) { t =>
-                .Seek(t.to_u64())
-            }
-            v.text_box("duration", timestamp(m.duration_ms), .Fixed(clock_w), .Hug, v.style(ui.Style {
-                text_align: .Some(.Right), ..time
-            }))
+    let track_w = std.num.max(24.0, width - (clock_w + 8.0) * 2.0)
+    v.row("time", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        let time = ui.Style { color: .Some(muted()), font: ui.Font.sized(13.0, ui.FACE_MONO) }
+        v.text_box("elapsed", timestamp(m.position_ms), .Fixed(clock_w), .Hug, v.style(time))
+        let spec = ui.kit.SliderSpec { max: m.duration_ms.to_f32(), width: track_w, disabled: m.duration_ms == 0 }
+        ui.kit.slider(mut v, "timeline", "Playback position", m.position_ms.to_f32(), spec, .Dark) { t =>
+            .Seek(t.to_u64())
         }
+        v.text_box("duration", timestamp(m.duration_ms), .Fixed(clock_w), .Hug, v.style(ui.Style {
+            text_align: .Some(.Right), ..time
+        }))
+    }
+}
+
+priv fn playback_buttons(mut v: ui.View<Msg>, running: bool) {
+    button(mut v, "rewind", "-10 s", 56.0, .Rewind, false)
+    icon_button(mut v, "play", if running { "Pause" } else { "Play" }, if running { .Pause } else { .Play }, .Toggle, true)
+    button(mut v, "forward", "+10 s", 56.0, .Forward, false)
+}
+
+priv fn fullscreen_button(m: Model, mut v: ui.View<Msg>) {
+    icon_button(mut v, "fullscreen", if m.fullscreen { "Exit fullscreen" } else { "Fullscreen" }, .Fullscreen, .Fullscreen, false)
+}
+
+priv fn toolbar(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let occupied = 24.0 + 44.0 + 56.0 + 44.0 + 56.0 + 4.0 * 8.0
+    v.row("transport", ui.Box { h: .Fixed(56.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
+        icon_button(mut v, "back", "Back", .Left, .Back, false)
+        playback_buttons(mut v, m.status is .Playing)
+        timeline(m, mut v, width - occupied - if m.fullscreen_available { 52.0 } else { 0.0 })
+        if m.fullscreen_available { fullscreen_button(m, mut v) }
+    }
+}
+
+priv fn transport(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
+    v.col("transport", ui.Box { gap: 8.0, pad: ui.Insets.xy(pad, 12.0) }) { mut v =>
+        timeline(m, mut v, width - pad * 2.0)
         v.row("buttons", ui.Box { gap: 12.0, justify: .Center }) { mut v =>
-            button(mut v, "rewind", "-10 s", 68.0, .Rewind, false)
-            button(mut v, "play", if running { "Pause" } else { "Play" }, 112.0, .Toggle, true)
-            button(mut v, "forward", "+10 s", 68.0, .Forward, false)
+            playback_buttons(mut v, m.status is .Playing)
         }
     }
 }
 
 priv fn stage(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
-    let frame_w = std.num.min(width, std.num.max(0.0, height - 164.0) * 16.0 / 9.0)
+    let frame_w = std.num.min(width, std.num.max(0.0, height) * 16.0 / 9.0)
     let frame_h = frame_w * 9.0 / 16.0
     let black = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, 1.0)), clip_children: true })
     v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: black }) { mut v =>
+        if m.fullscreen && !(m.save is .Failed(_)) {
+            v.on_click(.ToggleControls)
+            v.describe_click_label(if m.controls is .Visible { "Hide controls" } else { "Show controls" })
+        }
         if m.image.is_none() {
             v.surface("film", 1, .Fixed(frame_w), .Fixed(frame_h))
         } else {
@@ -83,8 +112,21 @@ pub fn announcement(m: Model) -> str {
         .Scanning(_) => "Scanning your library…"
         .Fetching(_) => "Loading library…"
         .Unavailable => "Could not load your library"
-        .Library if m.library.items.is_empty() => "Add MP4 files to the server folder, then select Refresh."
-        .Library => "Library"
+        .Library if m.library.items.is_empty() => "Add videos to the server folder, then select Refresh."
+        .Library if m.browse.tiles.is_empty() => {
+            if !m.browse.query.is_empty() { return "No matching titles" }
+            match m.browse.filter {
+                .Movies => "No movies in this library"
+                .Shows => "No shows in this library"
+                _ => "Nothing to continue yet"
+            }
+        }
+        .Library => match m.browse.location {
+            .Series { index, season, .. } => "${m.library.items[index].series}, season $season"
+            .Library if m.browse.query.is_empty() => "Library"
+            .Library if m.browse.tiles.len() == 1 => "1 result"
+            .Library => "${m.browse.tiles.len()} results"
+        }
         .Watching(index) => match m.status {
             .Loading => "Loading video…"
             .Failed => "Could not play this video"
@@ -94,16 +136,22 @@ pub fn announcement(m: Model) -> str {
     }
 }
 
+priv fn notice(m: Model, mut v: ui.View<Msg>) {
+    v.text_box("notice", announcement(m), .Fill, .Hug, v.style(ui.Style {
+        font: ui.Font.aligned(16.0, ui.FACE_MEDIUM, .Center), color: .Some(muted())
+    }))
+    v.describe_live_polite()
+}
+
 priv fn prompt(m: Model, mut v: ui.View<Msg>) {
     v.col("prompt", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 20.0 }) { mut v =>
         match m.status {
             .Failed => {
-                v.text("error", announcement(m), label(mut v, 18.0, ui.FACE_SEMIBOLD, paper()))
-                v.describe_live_polite()
+                notice(m, mut v)
                 button(mut v, "retry", "Retry", 132.0, .Toggle, true)
             }
             .Ended => button(mut v, "replay", "Replay", 132.0, .Toggle, true)
-            .Loading => v.text("loading", announcement(m), label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
+            .Loading => notice(m, mut v)
             _ => {}
         }
     }
@@ -119,10 +167,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             match m.session {
                 .SignIn => sign_in(m, mut v, width, pad)
                 .Library | .Unavailable => catalog(m, mut v, width, pad)
-                _ => {
-                    v.text("waiting", announcement(m), label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
-                    v.describe_live_polite()
-                }
+                _ => notice(m, mut v)
             }
         }
         return
@@ -130,23 +175,47 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     v.key(.Space, ui.Mods {}, .Toggle)
     v.key(.Escape, ui.Mods {}, .Back)
     v.col("player", ui.Box { h: .Fill, style: base }) { mut v =>
-        v.row("header", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), gap: 16.0 }) { mut v =>
-            button(mut v, "back", "Back", 68.0, .Back, false)
-            let title = label(mut v, 16.0, ui.FACE_SEMIBOLD, paper())
-            v.col("title", ui.Box { h: .Fixed(21.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                v.text_box("name", m.library.items[index].title, .Fill, .Hug, title)
-                v.describe_heading()
-            }
-            if m.save is .Failed(_) {
-                button(mut v, "retry", "Retry save", 114.0, .SaveAgain, false)
-            } else if width >= 480.0 {
-                v.text_box("brand", "Redtide", .Fixed(85.0), .Hug, label(mut v, 19.0, ui.FACE_BOLD, coral()))
-            }
-        }
         if active(m.status) {
             v.key(.Left, ui.Mods {}, .Rewind)
             v.key(.Right, ui.Mods {}, .Forward)
-            stage(m, mut v, width, height)
+            if !(m.save is .Failed(_)) {
+                if m.fullscreen && m.controls is .Hidden {
+                    stage(m, mut v, width, height)
+                    return
+                }
+                if width >= 560.0 && (m.fullscreen || height < 500.0) {
+                    stage(m, mut v, width, height - 56.0)
+                    toolbar(m, mut v, width)
+                    return
+                }
+            }
+        }
+        v.row("header", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), gap: 16.0 }) { mut v =>
+            icon_button(mut v, "back", "Back", .Left, .Back, false)
+            let item = m.library.items[index]
+            let show = !item.series.is_empty()
+            let fullscreen = m.fullscreen_available && active(m.status)
+            let trailing: f32 = if m.save is .Failed(_) { 130.0 } else if fullscreen { 60.0 } else if width >= 480.0 { 154.0 } else { 0.0 }
+            let limit = ((width - pad * 2.0 - 60.0 - trailing) / 9.0).to_u64()
+            v.col("title", ui.Box { h: .Fixed(44.0), justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let title = ui.tokens.fit(item.title, limit, .Right)
+                v.text_box("name", title, .Fill, .Fixed(21.0), label(mut v, 16.0, ui.FACE_SEMIBOLD, paper()))
+                v.describe_heading()
+                if show {
+                    let info = ui.tokens.fit("${episode_code(item)}  ·  ${item.series}", limit, .Right)
+                    v.text_box("show", info, .Fill, .Fixed(18.0), label(mut v, 13.0, ui.FACE_MEDIUM, muted()))
+                }
+            }
+            if m.save is .Failed(_) {
+                button(mut v, "retry", "Retry save", 114.0, .SaveAgain, false)
+            } else if fullscreen {
+                fullscreen_button(m, mut v)
+            } else if width >= 480.0 {
+                brand(mut v)
+            }
+        }
+        if active(m.status) {
+            stage(m, mut v, width, height - 164.0)
             transport(m, mut v, width, pad)
         } else {
             prompt(m, mut v)

@@ -1,0 +1,97 @@
+namespace app
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+@derive(Copy)
+priv struct Sunset {
+    sky: ui.Color
+    horizon: ui.Color
+    water: ui.Color
+    light: ui.Color
+}
+
+priv fn sunset(seed: u64) -> Sunset {
+    match seed % 5 {
+        1 => Sunset {
+            sky: ui.Color.srgb(24, 43, 82, 1.0), horizon: ui.Color.srgb(114, 198, 208, 1.0)
+            water: ui.Color.srgb(21, 64, 86, 1.0), light: ui.Color.srgb(252, 228, 171, 1.0)
+        }
+        2 => Sunset {
+            sky: ui.Color.srgb(53, 39, 101, 1.0), horizon: ui.Color.srgb(208, 140, 216, 1.0)
+            water: ui.Color.srgb(55, 39, 90, 1.0), light: ui.Color.srgb(255, 200, 176, 1.0)
+        }
+        3 => Sunset {
+            sky: ui.Color.srgb(63, 54, 74, 1.0), horizon: ui.Color.srgb(251, 184, 107, 1.0)
+            water: ui.Color.srgb(89, 49, 62, 1.0), light: ui.Color.srgb(255, 225, 168, 1.0)
+        }
+        4 => Sunset {
+            sky: ui.Color.srgb(17, 47, 69, 1.0), horizon: ui.Color.srgb(97, 171, 147, 1.0)
+            water: ui.Color.srgb(21, 56, 70, 1.0), light: ui.Color.srgb(184, 238, 216, 1.0)
+        }
+        _ => Sunset {
+            sky: ui.Color.srgb(32, 34, 69, 1.0), horizon: ui.Color.srgb(255, 103, 93, 1.0)
+            water: ui.Color.srgb(63, 43, 79, 1.0), light: ui.Color.srgb(255, 199, 144, 1.0)
+        }
+    }
+}
+
+priv fn seascape(mut v: ui.View<Msg>, w: f32, h: f32, seed: u64, detailed: bool) {
+    let colors = sunset(seed)
+    let sky = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: colors.sky, to: colors.horizon, vertical: true })
+    })
+    let horizon = h * 0.6
+    v.col("dusk", ui.Box.fixed(w, h)) { mut v =>
+        v.row("sky", ui.Box { h: .Fixed(horizon), style: sky }) { mut _v => }
+        v.row("sea", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(colors.water) }) }) { mut _v => }
+    }
+    v.canvas_static("waves", ui.Size { w, h }) { mut c =>
+        let x = w * (0.32 + (seed % 7).to_f32() * 0.06)
+        let r = std.num.min(w * 0.18, h * 0.166)
+        let sun = pt(x, horizon - r * 1.04)
+        c.line(sun, sun.translate(0.01, 0.0), ui.canvas.StrokeStyle { width: 2.0 * r, ink: colors.light, caps: ui.CAP_ROUND })
+        if detailed {
+            for i in 0..29u64 {
+                let star = pt(w * (0.04 + (i * 43 % 91).to_f32() * 0.01), h * (0.05 + (i * 17 % 26 + i % 11).to_f32() * 0.01))
+                c.line(star, star.translate(0.1, 0.0), ui.canvas.StrokeStyle {
+                    width: 1.0 + (i % 3).to_f32() * 0.5, ink: ui.Color.srgb(255, 248, 229, 0.67), caps: ui.CAP_ROUND
+                })
+            }
+        }
+        let glints: u64 = if detailed { 13 } else { 4 }
+        for i in 0..glints {
+            let t = i.to_f32() / glints.to_f32()
+            let y = horizon + h * (0.012 + 0.18 * t)
+            let half = r * (0.87 - 0.68 * t)
+            let drift = (i % 3).to_f32() * r * 0.12
+            c.line(pt(x - half + drift, y), pt(x + half + drift, y), ui.canvas.StrokeStyle {
+                width: std.num.max(1.0, h * 0.006), caps: ui.CAP_ROUND, ink: ui.Color.over_srgb(colors.light, colors.water, t)
+            })
+        }
+        for i in 0..4u64 {
+            let y = h * (0.75 + 0.084 * i.to_f32())
+            let rise = h * (0.055 + (seed % 3).to_f32() * 0.02)
+            let stroke = ui.canvas.StrokeStyle {
+                width: h * 0.16, caps: ui.CAP_ROUND, ink: ui.Color.over_srgb(colors.water, background(), (i.to_f32() + 1.0) * 0.22)
+            }
+            c.quad_bezier(pt(-w * 0.1, y + rise), pt(w * 0.22, y - rise * 2.0), pt(w * 0.5, y), stroke)
+            c.quad_bezier(pt(w * 0.5, y), pt(w * 0.78, y + rise * 2.0), pt(w * 1.1, y - rise), stroke)
+        }
+    }
+}
+
+priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, w: f32, h: f32) {
+    let id = m.library.items[index].id
+    let shape = v.style(ui.Style { radius: 11.0, clip_children: true })
+    v.stack("cover", ui.Box { w: .Fixed(w), h: .Fixed(h), style: shape }) { mut v =>
+        let image = for art in m.artwork {
+            if art.item_id == id { break art.image }
+        } else { ui.ImageId.none() }
+        if image.is_none() {
+            seascape(mut v, w, h, id.to_u64(), false)
+        } else {
+            v.image("frame", ui.Size { w, h }, image)
+        }
+        v.surface_styled("art", index.to_u32() + 2, .Fixed(w), .Fixed(h), shape)
+    }
+}

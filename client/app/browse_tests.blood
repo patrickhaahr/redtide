@@ -1,0 +1,162 @@
+namespace app
+
+priv fn mixed_library() -> Model {
+    let m = signed_in()
+    m.library.items = [
+        protocol.Video { id: 100, title: "Flight", year: 2001, position_ms: 0 }
+        protocol.Video { id: 101, series: "Vågen", season: 1, episode: 1, title: "Dawn", position_ms: 0 }
+        protocol.Video { id: 102, series: "Vågen", season: 2, episode: 1, title: "Flight", position_ms: 39000 }
+        protocol.Video { id: 103, series: "Vågen", season: 2, episode: 2, title: "Night", position_ms: 0 }
+    ]
+    update_tiles(mut m.browse, m.library.items)
+    move m
+}
+
+test "case-insensitive search matches movies, shows, dates and individual episodes" {
+    let m = mixed_library()
+    assert m.browse.tiles.len() == 2 && m.browse.tiles[1].episodes == 3
+    send(mut m, .Search(" fLiGhT "))
+    assert m.browse.tiles.len() == 2 && m.browse.tiles[1].episodes == 0
+    send(mut m, .Filter(.Movies))
+    assert m.browse.tiles.len() == 1 && m.browse.tiles[0].index == 0
+    send(mut m, .Filter(.Shows))
+    assert m.browse.tiles.len() == 1 && m.browse.tiles[0].index == 2
+    send(mut m, .Search("VÅGEN S02E02"))
+    assert m.browse.tiles.len() == 1 && m.browse.tiles[0].index == 3
+    send(mut m, .Search("VÅGEN"))
+    assert m.browse.tiles.len() == 1 && m.browse.tiles[0].episodes == 3
+    send(mut m, .Search("2001"))
+    assert m.browse.tiles.is_empty()
+    send(mut m, .Filter(.Movies))
+    assert m.browse.tiles.len() == 1 && m.browse.tiles[0].index == 0
+    send(mut m, .Logout)
+    response(mut m, 3, 204, "")
+    assert m.browse.query.is_empty() && m.browse.tiles.is_empty() && m.browse.filter is .All
+}
+
+test "series opens at a resumable season and restores context after playback" {
+    let m = mixed_library()
+    send(mut m, .Filter(.Shows))
+    send(mut m, .Series(m.browse.tiles[0].index))
+    assert m.browse.seasons.len() == 2 && m.browse.tiles[0].index == 2
+    send(mut m, .Season(1))
+    assert m.browse.tiles.len() == 1 && m.browse.tiles[0].index == 1
+    send(mut m, .Season(3))
+    assert m.browse.tiles.len() == 1
+    send(mut m, .Season(2))
+    send(mut m, .Select(m.browse.tiles[0].index))
+    assert m.outbox[0] is .Load { path: "/api/media/102", start_ms: 39000, .. }
+    send(mut m, .Back)
+    assert m.browse.location is .Series { season: 2, .. } && m.browse.tiles.len() == 2
+    send(mut m, .Back)
+    assert m.browse.location is .Library && m.browse.filter is .Shows
+    send(mut m, .Filter(.Continue))
+    assert m.browse.tiles.len() == 1 && m.browse.tiles[0].episodes == 0
+    send(mut m, .Select(m.browse.tiles[0].index))
+    feedback(mut m, m.epoch, .Ended, 65000, 65000)
+    send(mut m, .Back)
+    assert m.browse.tiles.is_empty()
+}
+
+test "the sign-in form and error remain reachable above a phone keyboard" {
+    for size in [ui.Size { w: 320.0, h: 250.0 }, ui.Size { w: 360.0, h: 640.0 }, ui.Size { w: 1440.0, h: 900.0 }] {
+        let m = start()
+        send(mut m, .Login)
+        let w = ui.Scene.open<Msg>(128, size.w, size.h)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let form = ui.key("home").child("welcome").child("login")
+        let .Some(box) = w.rect_of(form) else { assert false; return }
+        assert box.y >= 0.0 && box.y + box.h <= size.h
+        let .Some(button) = w.rect_of(form.child("submit")) else { assert false; return }
+        assert button.x >= 0.0 && button.x + button.w <= size.w && button.h >= 44.0
+    }
+}
+
+test "search, tabs and artwork fit phone and desktop and keep stable media IDs" {
+    for width in [320.0f32, 390.0, 512.0, 768.0, 800.0, 1024.0, 1600.0] {
+        let m = mixed_library()
+        let w = ui.Scene.open<Msg>(256, width, 640.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let root = ui.key("home").child("library")
+        let header = root.child("header")
+        let search = if width >= 800.0 { header.child("search") } else { root.child("search") }
+        let tabs = if width >= 800.0 { root.child("heading").child("filters") } else { root.child("filters") }
+        let .Some(logout) = w.rect_of(header.child("logout")) else { assert false; return }
+        assert logout.x + logout.w <= width
+        let .Some(query) = w.rect_of(search.child("query")) else { assert false; return }
+        assert query.w >= 156.0 && query.h >= 44.0 && query.x + query.w <= width
+        let .Some(last) = w.rect_of(tabs.child(if width < 464.0 { "Continue" } else { "Continue watching" })) else { assert false; return }
+        assert last.x + last.w <= width && last.h >= 44.0
+        let .Some(a) = w.surface(2) else { assert false; return }
+        let .Some(b) = w.surface(4) else { assert false; return }
+        assert a.visible && b.visible && b.rect.x >= a.rect.x + a.rect.w && b.rect.x + b.rect.w <= width
+        assert art_id(m, a.slot_id) == .Some(100) && art_id(m, b.slot_id) == .Some(102)
+        w.input_with(mut m, .Down { x: b.rect.x + 20.0, y: b.rect.y + 20.0 }, draw, on)
+        w.input_with(mut m, .Up { x: b.rect.x + 20.0, y: b.rect.y + 20.0 }, draw, on)
+        assert m.browse.location is .Series { season: 2, .. }
+    }
+}
+
+test "scrolling survives playback and a fresh search starts at the first result" {
+    let m = signed_in()
+    for i in 1..40u64 {
+        let title = if i % 2 == 0 { "Flight $i" } else { "Orbit $i" }
+        m.library.items.push(protocol.Video { id: i.to_i64() + 100, title, position_ms: 0 })
+    }
+    update_tiles(mut m.browse, m.library.items)
+    let w = ui.Scene.open<Msg>(256, 320.0, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut m, .Wheel { x: 150.0, y: 240.0, dy: 400.0 }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert w.surface(2) is .Some(ui.engine.SurfacePlacement { visible: false, .. })
+    send(mut m, .Select(6))
+    w.invalidate()
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    send(mut m, .Back)
+    w.invalidate()
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert w.surface(2) is .Some(ui.engine.SurfacePlacement { visible: false, .. })
+    let query = ui.key("home").child("library").child("search").child("query")
+    w.input_with(mut m, .Focus { id: query }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let paste = ui.FieldChange { operation: .Paste, text: "flight", selection: ui.FieldSelection {} }
+    assert w.edit_field_with(mut m, query, paste, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert m.browse.tiles.len() == 20
+    assert w.surface(2) is .Some(ui.engine.SurfacePlacement { visible: true, .. })
+}
+
+test "a show opens on its first regular season unless a special has progress" {
+    let m = mixed_library()
+    m.library.items[0] = protocol.Video { id: 100, title: "Preview", series: "Vågen", position_ms: 0 }
+    m.library.items[2].position_ms = 0
+    update_tiles(mut m.browse, m.library.items)
+    assert m.browse.tiles.len() == 1 && m.browse.tiles[0].index == 1
+    send(mut m, .Series(m.browse.tiles[0].index))
+    assert m.browse.location is .Series { season: 1, .. }
+    send(mut m, .Season(0))
+    assert m.browse.tiles.len() == 1 && m.browse.tiles[0].index == 0
+    m.library.items[0].position_ms = 2500
+    send(mut m, .Back)
+    assert m.browse.tiles[0].index == 0
+}
+
+test "opening a show brings an unfinished episode on a later page into view" {
+    let m = mixed_library()
+    for i in 3..25u32 {
+        m.library.items.push(protocol.Video {
+            id: 200 + i.to_i64(), series: "Vågen", season: 2, episode: i, title: "Episode $i", position_ms: 0
+        })
+    }
+    m.library.items[25].position_ms = 72000
+    update_tiles(mut m.browse, m.library.items)
+    send(mut m, .Series(m.browse.tiles[1].index))
+    assert m.browse.page == 1
+    assert m.browse.tiles[23].index == 25
+    send(mut m, .Back)
+    assert m.browse.page == 0
+}

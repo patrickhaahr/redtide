@@ -1,193 +1,71 @@
 namespace desktop
 
-priv const WIDTH: u64 = 960
-priv const HEIGHT: u64 = 540
-
-priv linear struct Playback {
-    decoder: decoder.Player
-    epoch: u32
-    opened_ns: u64
-}
-
-priv fn close(move current: Option<Playback>, mut window: ui.Window, mut model: app.Model)
-    needs { ui.WindowHost, decoder.Mpv } {
-    if move current is .Some(playback) {
-        let Playback { decoder: player, .. } = move playback
-        player.close()
-    }
-    window.release_image(model.image)
-    model.image = ui.ImageId.none()
-}
-
-priv fn command(move current: Option<Playback>, action: app.Action, mut window: ui.Window, mut model: app.Model, port: u16, token: str)
-    -> Option<Playback> needs { ui.WindowHost, decoder.Mpv, std.sys.Stdio } {
-    match action {
-        .Close => {
-            close(move current, mut window, mut model)
-            .None
-        }
-        .Load { epoch, path, start_ms } => {
-            close(move current, mut window, mut model)
-            let source = media_url(port, path)
-            if source.is_empty() || token.is_empty() {
-                app.feedback(mut model, epoch, .Failed, 0, 0)
-                return .None
-            }
-            let player = decoder.Player.open(source, token, start_ms) catch {
-                err => {
-                    std.sys.Stdio.eprintln("Could not open video ($err)")
-                    app.feedback(mut model, epoch, .Failed, 0, 0)
-                    return .None
-                }
-            }
-            .Some(Playback { decoder: move player, epoch, opened_ns: std.perf.now_ns() })
-        }
-        _ => {
-            let .Some(active) = move current else { return .None }
-            try {
-                match action {
-                    .Pause { paused } => active.decoder.pause(paused)?
-                    .Seek { position_ms } => active.decoder.seek(position_ms)?
-                    _ => {}
-                }
-            } catch {
-                err => {
-                    std.sys.Stdio.eprintln("Playback control failed ($err)")
-                    app.feedback(mut model, active.epoch, .Failed, 0, 0)
-                    close(.Some(move active), mut window, mut model)
-                    return .None
-                }
-            }
-            .Some(move active)
-        }
-    }
-}
-
-priv fn update(mut active: Playback, mut window: ui.Window, mut model: app.Model, mut pixels: std.bytes.Bytes)
-    -> bool needs { ui.WindowHost, decoder.Mpv } fails { decoder.Error } {
-    let elapsed = std.perf.now_ns() - active.opened_ns
-    let status: app.Status = match active.decoder.poll() {
-        .Loading if elapsed >= 15_000_000_000 => .Failed
-        .Loading => .Loading
-        .Playing => .Playing
-        .Paused => .Paused
-        .Ended => .Ended
-        .Failed => .Failed
-    }
-    let position = active.decoder.position_ms()
-    let duration = active.decoder.duration_ms()
-    let changed = status != model.status || position != model.position_ms || duration != model.duration_ms
-    if status is .Playing || status is .Paused {
-        let frame = pixels.slice_mut(0, WIDTH * HEIGHT * 4)
-        if active.decoder.render(mut frame, WIDTH, HEIGHT)? {
-            let image = window.replace_image(model.image, pixels.view_of(), WIDTH, HEIGHT)
-            if image.is_none() {
-                app.feedback(mut model, active.epoch, .Failed, 0, 0)
-                return true
-            }
-            model.image = image
-            changed = true
-        }
-    }
-    if changed { app.feedback(mut model, active.epoch, status, position, duration) }
-    changed
-}
-
-priv fn run(port: u16, jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
-    -> u8 needs { ui.WindowHost, decoder.Mpv, std.sys.Stdio } {
+priv fn run(mut client: network.Client, move cache: art.Cache)
+    -> u8 needs { ui.WindowHost, decoder.Mpv, playback.TrustFile, std.sys.TlsRoots, std.sys.Stdio } {
     let window = ui.Window.open(1100.0, 760.0, "Redtide", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    let model = app.start()
     if !window.is_open() {
+        art.close(move cache, mut model, 0)
         std.sys.Stdio.eprintln("Redtide could not open a window. Check Wayland and Vulkan.")
         return 2
     }
     defer window.close()
     let scene = ui.Scene.new<app.Msg>(1100.0, 760.0)
-    let model = app.start()
-    let token: str = ""
-    defer std.text.zeroize(mut token)
-    let current: Option<Playback> = .None
-    let pixels = std.bytes.Bytes.zeroed(WIDTH * HEIGHT * 4)
+    model.fullscreen_available = true
+    let player = playback.start(.Desktop)
+    defer playback.destroy(move player)
+    let handle = window.host_handle()
     let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let running = true
     loop {
-        while replies.try_recv() is .Ok(reply) {
-            if reply.status == 401 { std.text.zeroize(mut token) }
-            if !reply.token.is_empty() { token = move reply.token }
-            app.response(mut model, reply.id, reply.status, reply.body)
-            scene.invalidate()
-        }
+        if network.poll(mut client, mut model) { scene.invalidate() }
         let actions = std.mem.take(mut model.outbox)
         for action in move actions {
             match move action {
                 .Request { id, method, path, body } => {
-                    let submitted = try {
-                        let req = request(port, token, id, method, path, move body)?
-                        if running { jobs.try_send(move req) is .Ok(_) } else { jobs.send(move req) is .Ok(_) }
-                    } catch {
-                        _ => {
-                            std.sys.Stdio.eprintln("Redtide rejected an invalid API request.")
-                            false
-                        }
-                    }
-                    if path == "/api/logout" { std.text.zeroize(mut token) }
-                    if !submitted { app.response(mut model, id, 0, "") }
+                    network.submit(mut client, mut model, id, method, path, move body, !running)
                 }
-                event => current = command(move current, event, mut window, mut model, port, token)
+                .Fullscreen => {
+                    if ui.WindowHost.toggle_fullscreen(handle) != 0 { model.fullscreen = !model.fullscreen }
+                }
+                event => {
+                    if event is .Close && model.fullscreen && ui.WindowHost.toggle_fullscreen(handle) != 0 {
+                        model.fullscreen = false
+                    }
+                    let source = if event is .Load { path, .. } { network.media_url(client, path) } else { "" }
+                    playback.command(mut player, event, mut model, handle, source, client.token)
+                }
             }
             scene.invalidate()
         }
         if !running { break }
-        if move current is .Some(active) {
-            let changed = update(mut active, mut window, mut model, mut pixels) catch {
-                err => {
-                    std.sys.Stdio.eprintln("Could not render video ($err)")
-                    app.feedback(mut model, active.epoch, .Failed, 0, 0)
-                    true
-                }
-            }
-            if changed { scene.invalidate() }
-            current = .Some(move active)
-        } else {
-            current = .None
-        }
+        if playback.update(mut player, mut model, handle) { scene.invalidate() }
         let kind = scene.step_host_with(model, mut window, app.draw)
         if !(kind is .Idle) || window.has_pending_submit() {
             let _ = window.present(mut scene, kind, scene.wants_frame())
         }
-        let wait: u64 = if current.is_some() || scene.wants_frame_now() { 12 } else { 50 }
+        if art.update(mut cache, mut model, handle, scene, client.token) { scene.invalidate() }
+        let wait: u64 = if playback.pending(player) || scene.wants_frame_now() { 12 } else { 50 }
         let buffer = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
         running = window.poll_inputs_with(wait, mut buffer, mut scene, mut model, ui.OutlineText {}, app.draw, app.on)
         if !running { app.exit(mut model) }
     }
-    close(move current, mut window, mut model)
+    playback.close(mut player, mut model, handle)
+    art.close(move cache, mut model, handle)
     0
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost, decoder.Mpv, std.tasks.PoolTasks } {
+    provide { network.Live, ui.WindowHost, decoder.Mpv, playback.TrustFile } {
         let args = std.os.args()
         let port: u16 = if args.is_empty() { 8787 } else { std.num.parse_u16(args[0]) ?? 0 }
         if args.len() > 1 || port == 0 {
             std.sys.Stdio.eprintln("Usage: redtide [PORT]")
             return 2
         }
-        let jobs = std.sync.Channel.new<Request>(4)
-        defer std.sync.Channel.release(move jobs)
-        let replies = std.sync.Channel.new<Reply>(0)
-        defer std.sync.Channel.release(move replies)
-        scope {
-            let network = fork {
-                provide {
-                    std.sys.Host, http.DnsLookup,
-                    http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
-                } {
-                    worker(jobs, replies)
-                }
-            }
-            let code = run(port, jobs, replies)
-            jobs.close()
-            std.tasks.Task.join_ok<()>(move network)
-            code
-        }
+        let client = network.start("http://127.0.0.1:$port")
+        defer network.close(move client)
+        let cache = art.start(network.origin(client))
+        run(mut client, move cache)
     }
 }

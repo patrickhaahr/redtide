@@ -1,0 +1,84 @@
+namespace art
+
+@derive(Copy)
+enum Load { Idle, Fetching(i64), Discarding }
+
+pub linear struct Cache {
+    priv origin: str
+    priv token: str = ""
+    priv jobs: std.sync.Sink<http.ClientRequest>
+    priv replies: std.sync.Channel<Option<image.Image>>
+    priv thread: Option<std.sys.Thread<()>>
+    priv visible: Vec<i64> = []
+    priv load: Load = .Idle
+}
+
+pub fn pending(cache: Cache) -> bool { !(cache.load is .Idle) }
+
+priv fn retain(mut model: app.Model, host: u64, visible: Vec<i64>) -> bool needs { ui.WindowHost } {
+    let before = model.artwork.len()
+    model.artwork.retain({ entry =>
+        if visible.contains(entry.item_id) { return true }
+        if host != 0 && !entry.image.is_none() {
+            let _ = ui.WindowHost.release_image(host, entry.image.raw.to_u64())
+        }
+        false
+    })
+    model.artwork.len() != before
+}
+
+priv fn upload(host: u64, move reply: Option<image.Image>) -> ui.ImageId needs { ui.WindowHost } {
+    let .Some(img) = move reply else { return ui.ImageId.none() }
+    let raw = ui.WindowHost.image(host, 0, img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+    ui.ImageId { raw: raw.to_u32() }
+}
+
+pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene<app.Msg>, token: str)
+    -> bool needs { ui.WindowHost } {
+    let changed = false
+    cache.visible.clear()
+    if cache.token != token {
+        changed = retain(mut model, host, cache.visible)
+        if pending(cache) { cache.load = .Discarding }
+        std.text.zeroize(mut cache.token)
+        cache.token = token.clone()
+    }
+    if host != 0 && !cache.token.is_empty() && !cache.origin.is_empty() && cache.thread.is_some() {
+        for surface in scene.surfaces() {
+            if !surface.visible { continue }
+            let .Some(id) = app.art_id(model, surface.slot_id) else { continue }
+            if id > 0 && !cache.visible.contains(id) { cache.visible.push(id) }
+            if cache.visible.len() == 24 { break }
+        }
+    }
+    if retain(mut model, host, cache.visible) { changed = true }
+    if cache.load is .Fetching(id) && !cache.visible.contains(id) { cache.load = .Discarding }
+    if pending(cache) {
+        let .Ok(reply) = cache.replies.try_recv() else { return changed }
+        if cache.load is .Fetching(id) {
+            let texture = upload(host, move reply)
+            model.artwork.push(app.Artwork { item_id: id, image: texture })
+            if !texture.is_none() { changed = true }
+        }
+        cache.load = .Idle
+    }
+    for id in cache.visible {
+        if model.artwork.find_index({ entry => entry.item_id == id }).is_some() { continue }
+        let req = request(cache.origin, cache.token, id) ?? { break }
+        match cache.jobs.try_send(move req) {
+            .Ok(_) => cache.load = .Fetching(id)
+            .Err(.Full { item }) | .Err(.Closed { item }) => http.internal.zeroize_client_request(mut item)
+        }
+        break
+    }
+    changed
+}
+
+pub fn close(move cache: Cache, mut model: app.Model, host: u64) needs { ui.WindowHost } {
+    let Cache { token, jobs, replies, thread, .. } = move cache
+    std.text.zeroize(mut token)
+    let _ = retain(mut model, host, [])
+    std.sync.Sink.release(move jobs)
+    if move thread is .Some(handle) { std.sys.Thread.join(move handle) }
+    std.sync.Channel.release(move replies)
+}

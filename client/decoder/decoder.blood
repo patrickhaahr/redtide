@@ -6,6 +6,9 @@ pub enum Error { InvalidSource, Init, Command, Frame }
 @derive(Copy, Eq, Show)
 pub enum Status { Loading, Playing, Paused, Ended, Failed }
 
+@derive(Copy)
+pub enum Runtime { Desktop, Android { roots: Option<i32> } }
+
 pub linear struct Player {
     priv handle: u64,
     priv renderer: u64,
@@ -87,22 +90,34 @@ priv fn valid_input(source: str, token: str) -> bool {
     true
 }
 
-pub fn Player.open(source: str, token: str, start_ms: u64) -> Player needs { Mpv } fails { Error } {
+pub fn Player.open(source: str, token: str, start_ms: u64, runtime: Runtime = .Desktop)
+    -> Player needs { Mpv } fails { Error } {
     if !valid_input(source, token) { fail Error.InvalidSource }
     let handle = Mpv.create()
     if handle == 0 { fail Error.Init }
     errdefer Mpv.destroy(handle)
     option(handle, c"config", c"no")?
-    option(handle, c"load-scripts", c"no")?
-    option(handle, c"ytdl", c"no")?
+    if runtime is .Android { roots } {
+        option(handle, c"ao", c"opensles")?
+        if source.starts_with("https://") {
+            let .Some(fd) = roots else { fail Error.Init }
+            provide { std.mem.Arena } {
+                option(handle, c"tls-ca-file", string_arg("/proc/self/fd/$fd")?)?
+            }
+        }
+    } else {
+        option(handle, c"load-scripts", c"no")?
+        option(handle, c"ytdl", c"no")?
+        option(handle, c"curl-max-redirects", c"0")?
+    }
     option(handle, c"autoload-files", c"no")?
     option(handle, c"access-references", c"no")?
     option(handle, c"demuxer", c"lavf")?
-    option(handle, c"demuxer-lavf-format", c"mov")?
+    option(handle, c"demuxer-lavf-o", c"format_whitelist=[mov,matroska]")?
     option(handle, c"vo", c"libmpv")?
     option(handle, c"video-timing-offset", c"0")?
     option(handle, c"network-timeout", c"10")?
-    option(handle, c"curl-max-redirects", c"0")?
+    option(handle, c"tls-verify", c"yes")?
     option(handle, c"stream-lavf-o", c"max_redirects=0")?
     provide { std.mem.Arena } {
         if token.len != 0 {

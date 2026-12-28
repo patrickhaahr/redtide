@@ -12,7 +12,9 @@ priv fn brand(mut v: ui.View<Msg>) {
                 c.quad_bezier(ui.canvas.Pt.new(19.0, y), ui.canvas.Pt.new(27.0, y + 5.0), ui.canvas.Pt.new(35.0, y - 3.0), stroke)
             }
         }
-        v.text_box("name", "Redtide", .Fixed(116.0), .Hug, label(mut v, 23.0, ui.FACE_BOLD, paper()))
+        let small = v.width() < 350.0
+        v.text_box("name", "Redtide", .Fixed(if small { 94.0 } else { 108.0 }), .Hug,
+            label(mut v, if small { 20.0 } else { 23.0 }, ui.FACE_BOLD, paper()))
     }
 }
 
@@ -21,84 +23,241 @@ priv fn title(mut v: ui.View<Msg>, text: str) {
     v.describe_heading()
 }
 
-priv fn video_row(mut v: ui.View<Msg>, item: protocol.Video, index: u64) {
-    let resume = item.position_ms > 0
-    let row = v.style(ui.Style {
-        radius: 12.0
-        bg: .Some(ui.Color.srgb(24, 28, 38, 1.0))
-        hover_bg: .Some(ui.Color.srgb(33, 39, 51, 1.0))
-        pressed_bg: .Some(ui.Color.srgb(47, 53, 65, 1.0))
+priv fn display_name(item: protocol.Video, tile: Tile, inside: bool) -> str {
+    if tile.episodes != 0 { return item.series.clone() }
+    if item.series.is_empty() || inside { return item.title.clone() }
+    "${item.series} · ${item.title}"
+}
+
+priv fn subtitle(item: protocol.Video, tile: Tile) -> str {
+    if tile.episodes > 0 && item.position_ms == 0 {
+        return if tile.episodes == 1 { "1 episode" } else { "${tile.episodes} episodes" }
+    }
+    if !item.series.is_empty() {
+        let code = episode_code(item)
+        return if item.position_ms == 0 { code } else { "$code · ${timestamp(item.position_ms)}" }
+    }
+    if item.position_ms > 0 { return "Resume · ${timestamp(item.position_ms)}" }
+    let kind = if item.format.is_empty() { "Movie" } else { std.text.upper(item.format) }
+    if item.year == 0 { kind } else { "${item.year}  ·  $kind" }
+}
+
+priv fn card(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32) {
+    let item = m.library.items[tile.index]
+    let name = display_name(item, tile, m.browse.location is .Series { .. })
+    let detail = subtitle(item, tile)
+    let show = tile.episodes > 0
+    let action = if show { "Open" } else if item.position_ms > 0 { "Resume" } else { "Play" }
+    let style = v.style(ui.Style {
+        radius: 11.0
+        hover_bg: .Some(ui.Color.srgb(32, 38, 53, 1.0))
+        pressed_bg: .Some(ui.Color.srgb(47, 54, 72, 1.0))
+        clip_children: true
     })
-    let action = if resume { "Resume" } else { "Play" }
-    v.row_ix(index, ui.Box { align: .Center, h: .Fixed(74.0), pad: ui.Insets.xy(16.0, 0.0), gap: 14.0, style: row }) { mut v =>
-        v.on_click(.Select(index))
-        v.describe_click_label("$action ${item.title}")
-        v.canvas_static("icon", ui.Size { w: 14.0, h: 16.0 }) { mut c =>
-            let stroke = ui.canvas.StrokeStyle { width: 2.0, ink: coral(), caps: ui.CAP_ROUND }
-            let top = ui.canvas.Pt.new(2.0, 1.5)
-            let tip = ui.canvas.Pt.new(12.5, 8.0)
-            let bottom = ui.canvas.Pt.new(2.0, 14.5)
-            c.line(top, tip, stroke)
-            c.line(tip, bottom, stroke)
-            c.line(bottom, top, stroke)
+    let size: f32 = if width < 196.0 { 14.0 } else { 16.0 }
+    v.col_ix(tile.index, ui.Box { w: .Fixed(width), gap: 8.0, style }) { mut v =>
+        v.on_click(if show { .Series(tile.index) } else { .Select(tile.index) })
+        v.describe_click_label("$action $name, $detail")
+        cover(m, mut v, tile.index, width, width * 9.0 / 16.0)
+        v.col("details", ui.Box {
+            gap: 2.0, pad: ui.Insets { left: 3.0, right: 3.0, top: 0.0, bottom: 6.0 }
+        }) { mut v =>
+            let columns = ((width - 6.0) / (size * 0.66)).to_u64()
+            let first = ui.tokens.wrap_break(name, 0, name.len(), columns)
+            let font = label(mut v, size, ui.FACE_SEMIBOLD, paper())
+            v.text_box("name", name[0..first.end], .Fill, .Fixed(20.0), font)
+            if first.next < name.len() {
+                let rest = ui.tokens.fit(name[first.next..].clone(), columns, .Middle)
+                v.text_box("line", rest, .Fill, .Fixed(20.0), font)
+            }
+            let ink = if item.position_ms > 0 { coral() } else { muted() }
+            v.text_box("info", detail, .Fill, .Fixed(18.0), label(mut v, 13.0, ui.FACE_MEDIUM, ink))
         }
-        v.col("details", ui.Box { gap: 4.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            v.text_box("name", item.title, .Fill, .Fixed(21.0), label(mut v, 16.0, ui.FACE_SEMIBOLD, paper()))
-            if resume {
-                v.text_box("position", timestamp(item.position_ms), .Fill, .Fixed(17.0), label(mut v, 13.0, ui.FACE_MONO, muted()))
+    }
+}
+
+priv fn grid(m: Model, mut v: ui.View<Msg>, content: f32) {
+    let gap: f32 = if content < 560.0 { 12.0 } else { 20.0 }
+    let columns: u64 = if content < 540.0 { 2 } else if content < 800.0 { 3 } else if content < 1120.0 { 4 } else { 5 }
+    let width = (content + gap) / columns.to_f32() - gap
+    let first = m.browse.page * PAGE_SIZE
+    let last = std.num.min(first + PAGE_SIZE, m.browse.tiles.len())
+    let rows = (last - first + columns - 1) / columns
+    let key = match m.browse.location {
+        .Library => "videos-${m.browse.filter}-${m.browse.page}-${m.browse.query}"
+        .Series { index, season, .. } => "show-$index-$season-${m.browse.page}"
+    }
+    v.scroll(key, ui.Box { h: .Fill, gap }) { mut v =>
+        for row in 0..rows {
+            let from = first + columns * row
+            v.row_ix(row, ui.Box { gap }) { mut v =>
+                for i in from..std.num.min(from + columns, last) {
+                    card(m, mut v, m.browse.tiles[i], width)
+                }
             }
         }
-        v.text_box("action", action, .Fixed(70.0), .Hug, v.style(ui.Style {
-            font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Right), color: .Some(coral())
+    }
+}
+
+priv fn pages(b: Browse, mut v: ui.View<Msg>) {
+    let total = (b.tiles.len() + PAGE_SIZE - 1) / PAGE_SIZE
+    if total < 2 { return }
+    let edges = total > 3
+    let edge_width: f32 = if edges { 50.0 } else { 0.0 }
+    v.row("pages", ui.Box { align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+        if b.page > 0 {
+            if edges { icon_button(mut v, "first", "First page", .First, .Page(0), false) }
+            icon_button(mut v, "prev", "Previous", .Left, .Page(b.page - 1), false)
+        } else {
+            v.spacer("start", .Fixed(44.0 + edge_width), .Fixed(44.0))
+        }
+        v.text_box("count", "${b.page + 1} / $total", .Fixed(88.0), .Hug, v.style(ui.Style {
+            font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center), color: .Some(muted())
+        }))
+        if b.page + 1 < total {
+            icon_button(mut v, "next", "Next", .Right, .Page(b.page + 1), false)
+            if edges { icon_button(mut v, "last", "Last page", .Last, .Page(total - 1), false) }
+        } else {
+            v.spacer("end", .Fixed(44.0 + edge_width), .Fixed(44.0))
+        }
+    }
+}
+
+priv fn search(b: Browse, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(26, 32, 46, 1.0)), border: .Some(ui.Color.srgb(89, 100, 122, 1.0))
+        border_w: 1.0, radius: 12.0
+    })
+    let spec = ui.FieldSpec {
+        h: .Fixed(44.0)
+        style: v.style(ui.Style {
+            font: ui.Font.sized(16.0, ui.FACE_REGULAR), color: .Some(paper()), caret_ink: .Some(coral())
+            bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(12.0, 10.0)
+        })
+    }
+    v.row("search", ui.Box {
+        align: .Center, style, max_w: 560.0, pad: ui.Insets { left: 14.0, right: 0.0, top: 0.0, bottom: 0.0 }
+    }) { mut v =>
+        icon(mut v, .Search, muted())
+        v.field("query", "Search library", b.query, spec) { move value => .Search(move value) }
+        v.on_key(.Escape, ui.Mods {}, .Search(""))
+        if !b.query.is_empty() { icon_button(mut v, "clear", "Clear search", .Clear, .Search(""), false) }
+    }
+}
+
+priv fn tab(mut v: ui.View<Msg>, active: Filter, filter: Filter, name: str, width: f32) {
+    let selected = active == filter
+    let fill = if selected { coral() } else { ui.Color.srgb(32, 38, 52, 1.0) }
+    let style = v.style(ui.Style {
+        radius: 22.0, bg: .Some(fill)
+        hover_bg: .Some(ui.Color.over_srgb(fill, paper(), 0.11))
+        pressed_bg: .Some(ui.Color.over_srgb(fill, paper(), 0.18))
+    })
+    v.row(name, ui.Box { w: .Fixed(width), h: .Fixed(44.0), style, align: .Center }) { mut v =>
+        v.on_click(.Filter(filter))
+        let label = if filter is .Continue { "Continue watching" } else { name.clone() }
+        v.describe_click_label(if selected { "$label, selected" } else { label })
+        v.text_box("label", name, .Fill, .Hug, v.style(ui.Style {
+            font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center), color: .Some(if selected { background() } else { paper() })
         }))
     }
 }
 
+priv fn filters(b: Browse, mut v: ui.View<Msg>, width: f32) {
+    let tight = width < 440.0
+    let pad: f32 = if tight { 0.0 } else { 14.0 }
+    v.row("filters", ui.Box { w: .Hug, align: .Center, gap: if tight { 5.0 } else { 8.0 } }) { mut v =>
+        tab(mut v, b.filter, .All, "All", 46.0 + pad)
+        tab(mut v, b.filter, .Movies, "Movies", 74.0 + pad)
+        tab(mut v, b.filter, .Shows, "Shows", 68.0 + pad)
+        if tight {
+            tab(mut v, b.filter, .Continue, "Continue", 88.0)
+        } else {
+            tab(mut v, b.filter, .Continue, "Continue watching", 176.0)
+        }
+    }
+}
+
+priv fn seasons(m: Model, mut v: ui.View<Msg>, index: u64, season: u32, width: f32) {
+    let options = m.browse.seasons
+    v.row("show", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        icon_button(mut v, "back", "Back to library", .Left, .Back, false)
+        title(mut v, ui.tokens.fit(m.library.items[index].series, ((width - 56.0) / 14.0).to_u64(), .Right))
+    }
+    v.row("seasons", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        for i in 0..options.len() {
+            if options[i] != season { continue }
+            if i > 0 { icon_button(mut v, "prev", "Previous season", .Left, .Season(options[i - 1]), false) }
+            let name = if season == 0 { "Specials" } else { "Season $season" }
+            v.text_box("season", name, .Fixed(124.0), .Hug, label(mut v, 17.0, ui.FACE_SEMIBOLD, paper()))
+            if i + 1 < options.len() { icon_button(mut v, "next", "Next season", .Right, .Season(options[i + 1]), false) }
+            break
+        }
+    }
+}
+
 priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
-    let content = std.num.min(920.0, width - pad * 2.0)
-    v.col("library", ui.Box { w: .Fixed(content), h: .Fill, pad: ui.Insets.xy(0.0, 16.0), gap: 18.0 }) { mut v =>
-        v.row("header", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-            brand(mut v)
+    let content = std.num.min(1450.0, width - pad * 2.0)
+    let wide = content >= 740.0
+    let compact = v.height() < 440.0
+    let library = m.browse.location is .Library
+    let available = m.session is .Library && !m.library.items.is_empty()
+    let inset: f32 = if compact { 4.0 } else if wide { 20.0 } else { 12.0 }
+    let gap: f32 = if compact { 6.0 } else if wide { 20.0 } else { 12.0 }
+    v.col("library", ui.Box { w: .Fixed(content), h: .Fill, pad: ui.Insets.xy(0.0, inset), gap }) { mut v =>
+        v.row("header", ui.Box { align: .Center, gap: if wide { 16.0 } else { 8.0 } }) { mut v =>
+            if content >= 380.0 || !(m.save is .Failed(_)) { brand(mut v) }
             v.space()
-            if content > 490.0 {
-                v.text_box("account", m.library.username, .Fill, .Fixed(20.0), v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Right), color: .Some(muted()) }))
+            if wide && library && available { search(m.browse, mut v) }
+            if content >= 950.0 {
+                v.text_box("account", ui.tokens.fit(m.library.username, 18, .Right), .Fixed(170.0), .Fixed(20.0), v.style(ui.Style {
+                    font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Right), color: .Some(muted())
+                }))
             }
-            button(mut v, "logout", "Sign out", 94.0, .Logout, false)
+            if m.session is .Library {
+                if m.save is .Failed(_) {
+                    button(mut v, "retry", "Retry save", 114.0, .SaveAgain, true)
+                } else {
+                    icon_button(mut v, "refresh", "Refresh", .Refresh, .Refresh, false)
+                }
+            }
+            button(mut v, "logout", "Sign out", 86.0, .Logout, false)
         }
-        if m.session is .Unavailable {
+        if !available {
             v.col("offline", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 18.0 }) { mut v =>
-                v.text("notice", announcement(m), label(mut v, 17.0, ui.FACE_SEMIBOLD, paper()))
-                v.describe_live_polite()
-                button(mut v, "retry", "Retry", 132.0, .Refresh, true)
+                notice(m, mut v)
+                button(mut v, "retry", if m.session is .Unavailable { "Retry" } else { "Refresh" }, 132.0, .Refresh, true)
             }
             return
         }
-        let count = m.library.items.len()
-        v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            title(mut v, "Library")
-            if m.save is .Failed(_) {
-                button(mut v, "retry", "Retry save", 114.0, .SaveAgain, true)
+        if m.browse.location is .Series { index, season, .. } {
+            v.key(.Escape, ui.Mods {}, .Back)
+            seasons(m, mut v, index, season, content)
+        } else {
+            if !wide { search(m.browse, mut v) }
+            if !m.browse.query.is_empty() { v.key(.Escape, ui.Mods {}, .Search("")) }
+            if wide {
+                v.row("heading", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                    let name = if m.browse.query.is_empty() { "Library" } else { "Results" }
+                    v.text_box("title", name, .Fixed(134.0), .Hug, label(mut v, 30.0, ui.FACE_BOLD, paper()))
+                    v.describe_heading()
+                    v.text_box("count", "${m.browse.tiles.len()}", .Fixed(68.0), .Hug, label(mut v, 17.0, ui.FACE_MEDIUM, muted()))
+                    v.space()
+                    filters(m.browse, mut v, content)
+                }
             } else {
-                button(mut v, "refresh", "Refresh", 94.0, .Refresh, false)
+                filters(m.browse, mut v, content)
             }
         }
-        if count == 0 {
-            v.text_box("empty", announcement(m), .Fill, .Hug, label(mut v, 15.0, ui.FACE_REGULAR, muted()))
+        if m.browse.tiles.is_empty() {
+            v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
+                notice(m, mut v)
+                if !m.browse.query.is_empty() { button(mut v, "clear", "Clear search", 142.0, .Search(""), false) }
+                else { button(mut v, "all", "Show all", 124.0, .Filter(.All), false) }
+            }
             return
         }
-        let first = m.page * PAGE_SIZE
-        let last = std.num.min(first + PAGE_SIZE, count)
-        v.scroll("videos-${m.page}", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
-            for index in first..last {
-                video_row(mut v, m.library.items[index], index)
-            }
-        }
-        if count > PAGE_SIZE {
-            v.row("pages", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
-                if first > 0 { button(mut v, "prev", "Previous", 90.0, .Page(m.page - 1), false) }
-                v.text("count", "${m.page + 1} / ${(count + PAGE_SIZE - 1) / PAGE_SIZE}", label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
-                if last < count { button(mut v, "next", "Next", 78.0, .Page(m.page + 1), false) }
-            }
-        }
+        grid(m, mut v, content)
+        pages(m.browse, mut v)
     }
 }

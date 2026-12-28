@@ -1,0 +1,41 @@
+namespace web
+
+fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    let previous = std.mem.take(mut s.art)
+    for slot in s.surface.win.surfaces() {
+        if !slot.visible { continue }
+        let .Some(id) = app.art_id(s.model, slot.slot_id) else { continue }
+        s.art.push(id)
+        let key = "art-$id"
+        let img = js.element(key)
+        if img == browser.NULL {
+            img = js.create("img")
+            js.set_text(img, c"id", key)
+            js.set_text(img, c"alt", "")
+            js.set_text(img, c"decoding", "async")
+            js.set(img, c"hidden", browser.TRUE)
+            js.set(img, c"onload", s.listener)
+            js.set_text(img, c"src", "/api/art/$id")
+            let parent = js.element("art")
+            let _ = js.call(parent, c"appendChild", [img])
+        }
+        let r = slot.rect
+        js.place(img, r.x, r.y, r.w, r.h)
+        let style = js.get(img, c"style")
+        js.set_text(style, c"borderRadius", "${slot.radii.tl}px")
+        let clip = slot.clip
+        if clip.w > 0.0 && clip.h > 0.0 {
+            let top = std.num.max(0.0, clip.y - r.y)
+            let right = std.num.max(0.0, r.x + r.w - clip.x - clip.w)
+            let bottom = std.num.max(0.0, r.y + r.h - clip.y - clip.h)
+            let left = std.num.max(0.0, clip.x - r.x)
+            js.set_text(style, c"clipPath", "inset(${top}px ${right}px ${bottom}px ${left}px)")
+        }
+    }
+    for id in previous {
+        if !s.art.contains(id) {
+            let img = js.element("art-$id")
+            let _ = js.call(img, c"remove", [])
+        }
+    }
+}

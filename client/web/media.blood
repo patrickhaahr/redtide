@@ -1,0 +1,140 @@
+namespace web
+
+@derive(Copy)
+enum Playback {
+    Idle
+    Inspecting { request: browser.Value, epoch: u32, id: i64, start_ms: u64 }
+    Open { video: browser.Video, id: i64 }
+}
+
+fn close_video(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    let current = s.playback
+    s.playback = .Idle
+    match current {
+        .Idle => {}
+        .Inspecting { request, .. } => {
+            js.set(request, c"onloadend", browser.NULL)
+            let _ = js.call(request, c"abort", [])
+            request.release()
+        }
+        .Open { video, .. } => video.close(mut js)
+    }
+}
+
+fn inspect(mut s: State, mut js: browser.Scope, epoch: u32, path: str, start_ms: u64) needs { browser.Host } {
+    close_video(mut s, mut js)
+    let id = std.num.parse_i64(path.strip_prefix("/api/media/") ?? "") ?? return
+    let request = js.construct(c"XMLHttpRequest")
+    let method = js.text("GET")
+    let url = js.text("/api/info/$id")
+    let _ = js.call(request, c"open", [method, url])
+    let header = js.text("X-Redtide-Session")
+    let value = js.text(s.session)
+    let _ = js.call(request, c"setRequestHeader", [header, value])
+    js.set_number(request, c"timeout", 10000.0)
+    js.set(request, c"onloadend", s.listener)
+    s.playback = .Inspecting { request: request.hold(), epoch, id, start_ms }
+    let _ = js.call(request, c"send", [])
+}
+
+fn play(mut s: State, mut js: browser.Scope, handle: u64, video: browser.Video) needs { browser.Host } {
+    let rejected = callback(mut js, handle, PLAY_FAILED + s.generation)
+    video.play(mut js, rejected)
+}
+
+priv fn open_video(mut s: State, mut js: browser.Scope, handle: u64, epoch: u32, id: i64, timeline: browser.Timeline)
+    needs { browser.Host } {
+    close_video(mut s, mut js)
+    let url = match timeline {
+        .Direct { .. } => "/api/media/$id"
+        .Stream { offset_ms, .. } => "/api/play/$id/$offset_ms"
+    }
+    let container = js.element("surface")
+    let video = browser.Video.open(mut js, container, epoch, url, timeline, s.listener)
+    let doc = js.global(c"document")
+    s.model.fullscreen_available = js.get(doc, c"fullscreenEnabled") == browser.TRUE ||
+        js.get(video.element, c"webkitEnterFullscreen") != browser.UNDEFINED
+    s.generation += 1
+    s.playback = .Open { video, id }
+    if !(s.model.status is .Paused) { play(mut s, mut js, handle, video) }
+    if !(s.model.status is .Loading) {
+        let timeout = callback(mut js, handle, STALLED)
+        let window = js.global(c"window")
+        let delay = js.number(15000.0)
+        let _ = js.call(window, c"setTimeout", [timeout, delay, video.element])
+    }
+}
+
+priv fn info(mut js: browser.Scope, request: browser.Value) -> Option<protocol.Info> needs { browser.Host } {
+    if js.read(request, c"status") != 200.0 { return .None }
+    let body = js.read_text(request, c"responseText")
+    let detail = std.json.decode<protocol.Info>(body) catch { std.json.Bad { .. } => return .None }
+    if !detail.direct && detail.duration_ms == 0 { return .None }
+    .Some(detail)
+}
+
+fn inspected(mut s: State, mut js: browser.Scope, handle: u64, event: browser.Value) needs { browser.Host } {
+    let .Inspecting { request, epoch, id, start_ms } = s.playback else { return }
+    let target = js.get(event, c"target")
+    if !js.same(target, request) { return }
+    s.playback = .Idle
+    defer request.release()
+    let .Some(detail) = info(mut js, request) else {
+        app.feedback(mut s.model, epoch, .Failed, 0, 0)
+        s.surface.win.invalidate()
+        return
+    }
+    let offset_ms = if start_ms < detail.duration_ms { start_ms } else { 0 }
+    let timeline = if detail.direct { browser.Timeline.Direct { start_ms } }
+        else { browser.Timeline.Stream { offset_ms, duration_ms: detail.duration_ms } }
+    open_video(mut s, mut js, handle, epoch, id, timeline)
+}
+
+fn seek(mut s: State, mut js: browser.Scope, handle: u64, position_ms: u64) needs { browser.Host } {
+    let .Open { video, id } = s.playback else { return }
+    match video.timeline {
+        .Direct { .. } => video.seek(mut js, position_ms)
+        .Stream { duration_ms, .. } => {
+            if position_ms >= duration_ms {
+                close_video(mut s, mut js)
+                app.feedback(mut s.model, video.epoch, .Ended, 0, 0)
+                s.surface.win.invalidate()
+                return
+            }
+            open_video(mut s, mut js, handle, video.epoch, id, .Stream { offset_ms: position_ms, duration_ms })
+        }
+    }
+}
+
+fn fullscreen(s: State, mut js: browser.Scope) needs { browser.Host } {
+    let doc = js.global(c"document")
+    if js.get(doc, c"fullscreenEnabled") == browser.TRUE {
+        let area = js.element("viewport")
+        let promise = if js.get(doc, c"fullscreenElement") == browser.NULL {
+            js.call(area, c"requestFullscreen", [])
+        } else {
+            js.call(doc, c"exitFullscreen", [])
+        }
+        let _ = js.call(promise, c"catch", [s.detached])
+    } else if s.playback is .Open { video, .. } && js.get(video.element, c"webkitSupportsFullscreen") == browser.TRUE {
+        let _ = js.call(video.element, c"webkitEnterFullscreen", [])
+    }
+}
+
+fn playback_error(mut s: State, mut js: browser.Scope, kind: u32, data: browser.Value) needs { browser.Host } {
+    let .Open { video, .. } = s.playback else { return }
+    if kind == STALLED {
+        if !js.same(video.element, data) || js.read(video.element, c"readyState") >= 2.0 { return }
+    } else {
+        if kind != PLAY_FAILED + s.generation { return }
+        let name = js.read_text(data, c"name")
+        if name == "AbortError" { return }
+        if name == "NotAllowedError" && s.model.status is .Loading {
+            app.feedback(mut s.model, video.epoch, .Paused, s.model.position_ms, s.model.duration_ms)
+            s.surface.win.invalidate()
+            return
+        }
+    }
+    app.feedback(mut s.model, video.epoch, .Failed, 0, 0)
+    s.surface.win.invalidate()
+}

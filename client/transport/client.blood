@@ -1,0 +1,112 @@
+namespace network
+
+pub layer Live = { std.sys.Host, std.sys.Threads.Live, http.DnsLookup }
+
+pub linear struct Client {
+    priv origin: str
+    pub token: str = ""
+    priv jobs: std.sync.Sink<Request>
+    priv replies: std.sync.Channel<Reply>
+    priv thread: Option<std.sys.Thread<()>>
+    priv outstanding: u64 = 0
+}
+
+priv linear struct Queue {
+    jobs: std.sync.Channel<Request>
+    replies: std.sync.Sink<Reply>
+}
+
+priv fn release(move queue: Queue) {
+    let Queue { jobs, replies } = move queue
+    std.sync.Channel.release(move jobs)
+    std.sync.Sink.release(move replies)
+}
+
+priv fn serve(move queue: Queue)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    defer release(move queue)
+    provide {
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
+    } {
+        worker(queue.jobs, queue.replies)
+    }
+}
+
+priv fn dns_name(host: str) -> bool {
+    if host.len > 253 { return false }
+    let labels = host.split(".")
+    for label in labels {
+        if label.is_empty() || label.len > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+        let bytes: [u8] = label
+        for ch in bytes {
+            if ch != '-' && !std.text.is_ascii_alnum(ch) { return false }
+        }
+    }
+    labels.len() >= 2 && std.text.is_ascii_alpha(labels[labels.len() - 1].byte(0))
+}
+
+priv fn checked_origin(origin: str) -> str {
+    let url = http.parse_url(origin) ?? { return "" }
+    if url.scheme is .Http && url.host != "127.0.0.1" { return "" }
+    if url.scheme is .Https && !dns_name(url.host) { return "" }
+    let scheme = if url.scheme is .Https { "https" } else { "http" }
+    let name = "$scheme://${url.host}"
+    if origin == name || origin == "$name:${url.port}" { return origin.clone() }
+    ""
+}
+
+pub fn start(origin: str) -> Client
+    needs { std.sys.Threads, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let requests = std.sync.Channel.new<Request>(4)
+    let jobs = requests.sink()
+    let replies = std.sync.Channel.new<Reply>(0)
+    let queue = Queue { jobs: move requests, replies: replies.sink() }
+    let thread: Option<std.sys.Thread<()>> = match std.sys.Thread.spawn(move queue, std.sys.Thread.Options {}, serve) {
+        .Ok(t) => .Some(move t)
+        .Err(err) => {
+            release(move err.arg)
+            .None
+        }
+    }
+    Client { origin: checked_origin(origin), jobs: move jobs, replies: move replies, thread: move thread }
+}
+
+pub fn origin(client: Client) -> str { client.origin.clone() }
+
+pub fn pending(client: Client) -> bool { client.outstanding > 0 }
+
+pub fn submit(mut client: Client, mut model: app.Model, id: u32, method: str, path: str, move body: str, flush: bool = false) {
+    let built: Option<Request> = try request(client.origin, client.token, id, method, path, move body)
+    if path == "/api/logout" { std.text.zeroize(mut client.token) }
+    if move built is .Some(req) {
+        let result = if flush { client.jobs.send(move req) } else { client.jobs.try_send(move req) }
+        match move result {
+            .Ok(_) => {
+                client.outstanding += 1
+                return
+            }
+            .Err(.Full { item }) | .Err(.Closed { item }) => http.internal.zeroize_client_request(mut item.http)
+        }
+    }
+    app.response(mut model, id, 0, "")
+}
+
+pub fn poll(mut client: Client, mut model: app.Model) -> bool {
+    let changed = false
+    while client.replies.try_recv() is .Ok(reply) {
+        client.outstanding -= 1
+        if reply.status == 401 { std.text.zeroize(mut client.token) }
+        if !reply.token.is_empty() { client.token = move reply.token }
+        app.response(mut model, reply.id, reply.status, reply.body)
+        changed = true
+    }
+    changed
+}
+
+pub fn close(move client: Client) {
+    let Client { token, jobs, replies, thread, .. } = move client
+    std.text.zeroize(mut token)
+    std.sync.Sink.release(move jobs)
+    if move thread is .Some(t) { std.sys.Thread.join(move t) }
+    std.sync.Channel.release(move replies)
+}

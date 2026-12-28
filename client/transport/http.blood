@@ -1,4 +1,4 @@
-namespace desktop
+namespace network
 
 struct Request {
     id: u32
@@ -24,17 +24,17 @@ fn session_token(header: str) -> str {
     token
 }
 
-fn media_url(port: u16, path: str) -> str {
+pub fn media_url(client: Client, path: str) -> str {
     let suffix = path.strip_prefix("/api/media/") ?? ""
     let id = std.num.parse_i64(suffix) ?? 0
-    if id <= 0 || suffix != "$id" { return "" }
-    "http://127.0.0.1:$port/api/media/$id"
+    if client.origin.is_empty() || id <= 0 || suffix != "$id" { return "" }
+    "${client.origin}/api/media/$id"
 }
 
-fn request(port: u16, token: str, id: u32, method: str, path: str, move body: str)
+fn request(origin: str, token: str, id: u32, method: str, path: str, move body: str)
     -> Request fails { http.InvalidHeader, std.Malformed } {
-    if !path.starts_with("/api/") { fail std.Malformed { at: 0 } }
-    let url = "http://127.0.0.1:$port$path"
+    if origin.is_empty() || !path.starts_with("/api/") { fail std.Malformed { at: 0 } }
+    let url = "$origin$path"
     let verb: http.Method = match method {
         "GET" => .Get
         "PUT" => .Put
@@ -66,7 +66,7 @@ fn execute(move job: Request) -> Reply needs { http.Client } {
     Reply { id, status: reply.status, body: reply.text() ?? "" }
 }
 
-fn worker(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>) needs { http.Client } {
+fn worker(jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Reply>) needs { http.Client } {
     loop {
         let job = jobs.recv() ?? { break }
         if replies.send(execute(move job)) is .Err(_) { break }

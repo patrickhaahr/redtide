@@ -33,7 +33,7 @@ priv fn fetch(mut s: State, mut js: browser.Scope, req: Request, detached: bool)
     }
     js.set(options, c"headers", headers)
     let controller = js.global(c"AbortSignal")
-    let deadline = js.number(5000.0)
+    let deadline = js.number(if req.path == "/api/library" || req.path == "/api/rescan" { 30000.0 } else { 5000.0 })
     let signal = js.call(controller, c"timeout", [deadline])
     js.set(options, c"signal", signal)
     let path = js.text(req.path)

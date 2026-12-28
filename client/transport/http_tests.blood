@@ -1,0 +1,118 @@
+namespace network
+
+priv const TOKEN: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+test "only a valid Redtide session cookie can be used for playback" {
+    assert session_token("redtide=$TOKEN; HttpOnly; SameSite=Strict; Path=/") == TOKEN
+    assert session_token("redtide=$TOKEN") == TOKEN
+    assert session_token("other=redtide=$TOKEN") == ""
+    assert session_token("redtide=bad; HttpOnly") == ""
+    assert session_token("redtide=${TOKEN}0") == ""
+    assert session_token("redtide=X${TOKEN[1..64]}") == ""
+    assert session_token("redtide=${TOKEN}\n") == ""
+}
+
+test "authenticated playback stays on the loopback origin" {
+    let client = provide { Live } { start("http://127.0.0.1:8787") }
+    defer close(move client)
+    assert media_url(client, "/api/media/42") == "http://127.0.0.1:8787/api/media/42"
+    for path in ["http://localhost", "/api/media/1?next", "/api/media/0", "/api/media/-1", "/api/media/../abc", "//other", "/api/media/1\n"] {
+        assert media_url(client, path) == ""
+    }
+}
+
+test "login returns just the cookie token and only for the login request" {
+    provide { http.Client.Stub(.empty()) } {
+        let headers = http.ClientHeaders.new()
+        headers.set("Set-Cookie", "redtide=$TOKEN; Path=/; HttpOnly; SameSite=Strict")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Post, .Exact { path: "/api/login" }, 204, move headers, []))
+        http.ClientStubCtrl.on_get("/api/library", 200, "movies")
+        http.ClientStubCtrl.on_put("/api/progress/12", 204, "")
+        let login = request("http://127.0.0.1:9876", "", 3, "POST", "/api/login", "{}")?
+        let reply = execute(move login)
+        assert reply.status == 204 && reply.token == TOKEN && reply.id == 3
+        let movies = execute(request("http://127.0.0.1:9876", reply.token, 4, "GET", "/api/library", "")?)
+        assert movies.status == 200 && movies.body == "movies" && movies.token.is_empty()
+        let save = execute(request("http://127.0.0.1:9876", reply.token, 5, "PUT", "/api/progress/12", "{}")?)
+        assert save.status == 204
+        let seen = http.ClientStubCtrl.requests()
+        assert seen.len() == 3
+        assert seen[0].url == "http://127.0.0.1:9876/api/login"
+        assert seen[0].headers.get("Cookie") is .None
+        assert seen[1].headers.get("Cookie") == .Some("redtide=$TOKEN")
+        assert seen[2].headers.get("Content-Type") == .Some("application/json")
+        assert seen[2].headers.get("X-Redtide-Sequence") == .Some("5")
+    }
+}
+
+test "a missing cookie and a lost connection report offline" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/api/login", 204, "")
+        assert execute(request("http://127.0.0.1:8787", "", 1, "POST", "/api/login", "{}")?).status == 0
+        assert execute(request("http://127.0.0.1:8787", "", 2, "GET", "/api/library", "")?).status == 0
+    }
+}
+
+test "the network worker drains queued saves in order when the window closes" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_put("/api/progress/12", 204, "")
+        let jobs = std.sync.Channel.new<Request>(2)
+        defer std.sync.Channel.release(move jobs)
+        let replies = std.sync.Channel.new<Reply>(2)
+        defer std.sync.Channel.release(move replies)
+        assert jobs.try_send(request("http://127.0.0.1:8787", TOKEN, 1, "PUT", "/api/progress/12", "first")?) is .Ok(_)
+        assert jobs.try_send(request("http://127.0.0.1:8787", TOKEN, 2, "PUT", "/api/progress/12", "last")?) is .Ok(_)
+        jobs.close()
+        let sink = replies.sink()
+        defer std.sync.Sink.release(move sink)
+        worker(jobs, sink)
+        assert replies.try_recv() is .Ok(Reply { id: 1, status: 204, .. })
+        assert replies.try_recv() is .Ok(Reply { id: 2, status: 204, .. })
+        assert replies.try_recv() is .Err(.Empty)
+    }
+}
+
+test "trusted origins are HTTPS DNS names or the local tunnel" {
+    for name in ["http://127.0.0.1:8787", "https://library.test", "https://media.home.test:8787"] {
+        assert checked_origin(name) == name
+    }
+    for name in [
+        "", "http://library.test", "http://127.0.0.1.evil.test", "http://127.0.0.1:0",
+        "https://127.0.0.1", "https://[::1]", "https://127.1", "https://0x7f000001",
+        "https://user@library.test", "https://library.test/foo", "https://library.test?next",
+        "https://library.test#fragment", "https://library.test\n", "https://library..test"
+    ] {
+        assert checked_origin(name) == ""
+    }
+}
+
+test "the session token covers queued requests until logout and is cleared on expiry" {
+    let jobs = std.sync.Channel.new<Request>(1)
+    defer std.sync.Channel.release(move jobs)
+    let client = Client {
+        origin: "https://library.test:8787"
+        jobs: jobs.sink()
+        replies: std.sync.Channel.new<Reply>(1)
+        thread: .None
+    }
+    defer close(move client)
+    let model = app.start()
+    submit(mut client, mut model, 1, "POST", "/api/login", "{}")
+    assert pending(client) && !poll(mut client, mut model)
+    let .Ok(login) = jobs.try_recv() else { assert false; return }
+    assert login.http.url == "https://library.test:8787/api/login"
+    assert client.replies.try_send(Reply { id: 1, status: 204, token: TOKEN }) is .Ok(_)
+    assert poll(mut client, mut model) && !pending(client) && client.token == TOKEN
+    assert media_url(client, "/api/media/12") == "https://library.test:8787/api/media/12"
+    submit(mut client, mut model, 2, "GET", "/api/library", "")
+    let .Ok(library) = jobs.try_recv() else { assert false; return }
+    assert library.http.max_response_bytes >= 8388608
+    assert library.http.headers.get("Cookie") == .Some("redtide=$TOKEN")
+    assert client.replies.try_send(Reply { id: 2, status: 401 }) is .Ok(_)
+    assert poll(mut client, mut model) && client.token.is_empty()
+    client.token = TOKEN
+    submit(mut client, mut model, 3, "POST", "/api/logout", "")
+    let .Ok(logout) = jobs.try_recv() else { assert false; return }
+    assert logout.http.headers.get("Cookie") == .Some("redtide=$TOKEN")
+    assert client.token.is_empty()
+}

@@ -23,12 +23,13 @@ struct State {
     queue: Vec<Request> = []
     network: Network = .Idle
     session: str = ""
-    video: Option<browser.Video> = .None
+    playback: Playback = .Idle
+    generation: u32 = 0
+    art: Vec<i64> = []
     width: f64 = 0.0
     height: f64 = 0.0
     scale: f64 = 1.0
     swipe: Swipe = .Idle
-    controls: Vec<ui.engine.A11yNode> = []
 }
 
 priv const DETACHED: u32 = 0
@@ -39,9 +40,10 @@ priv const TICK: u32 = 4
 const RECEIVED: u32 = 5
 const BODY: u32 = 6
 priv const OFFLINE: u32 = 7
-priv const PLAY_FAILED: u32 = 8
+const STALLED: u32 = 8
+const PLAY_FAILED: u32 = 9
 
-priv fn callback(mut js: browser.Scope, handle: u64, kind: u32) -> browser.Value needs { browser.Host } {
+fn callback(mut js: browser.Scope, handle: u64, kind: u32) -> browser.Value needs { browser.Host } {
     let dispatch = js.module(c"dispatch")
     let hi = js.number((handle >> 32).to_f64())
     let lo = js.number((handle & 0xffffffff).to_f64())
@@ -89,7 +91,16 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     js.set(window, c"onresize", s.listener)
     js.set(window, c"onkeydown", s.listener)
     js.set(window, c"onpagehide", s.listener)
+    js.set(window, c"onpopstate", s.listener)
+    let viewport = js.get(window, c"visualViewport")
+    if viewport != browser.NULL && viewport != browser.UNDEFINED {
+        js.set(viewport, c"onresize", s.listener)
+        js.set(viewport, c"onscroll", s.listener)
+    }
+    let doc = js.global(c"document")
+    js.set(doc, c"onfullscreenchange", s.listener)
     let controls = js.element("controls")
+    js.set(controls, c"onsubmit", s.listener)
     js.set(controls, c"onwheel", s.listener)
     let navigator = js.global(c"navigator")
     if js.read(navigator, c"maxTouchPoints") > 0.0 {
@@ -101,10 +112,6 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     resize(mut s, mut js)
 }
 
-priv fn close_video(mut s: State, mut js: browser.Scope) needs { browser.Host } {
-    if std.mem.take(mut s.video) is .Some(video) { video.close(mut js) }
-}
-
 priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool) needs { browser.Host } {
     let actions = std.mem.take(mut s.model.outbox)
     for action in move actions {
@@ -113,23 +120,17 @@ priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool)
                 if method == "PUT" { s.queue.retain({ pending => pending.path != path }) }
                 s.queue.push(Request { id, method, path, body })
             }
-            .Load { epoch, path, start_ms } => {
-                close_video(mut s, mut js)
-                let container = js.element("surface")
-                let video = browser.Video.open(mut js, container, epoch, path, start_ms, s.listener)
-                let rejected = callback(mut js, handle, PLAY_FAILED + epoch)
-                video.play(mut js, rejected)
-                s.video = .Some(move video)
-            }
-            .Pause { paused } => if s.video is .Some(video) {
+            .Load { epoch, path, start_ms } => inspect(mut s, mut js, epoch, path, start_ms)
+            .Pause { paused } => if s.playback is .Open { video, .. } {
                 if paused { video.pause(mut js) }
-                else {
-                    let rejected = callback(mut js, handle, PLAY_FAILED + video.epoch)
-                    video.play(mut js, rejected)
-                }
+                else { play(mut s, mut js, handle, video) }
             }
-            .Seek { position_ms } => if s.video is .Some(video) { video.seek(mut js, position_ms) }
-            .Close => close_video(mut s, mut js)
+            .Seek { position_ms } => seek(mut s, mut js, handle, position_ms)
+            .Fullscreen => fullscreen(s, mut js)
+            .Close => {
+                if s.model.fullscreen { fullscreen(s, mut js) }
+                close_video(mut s, mut js)
+            }
         }
     }
     send(mut s, mut js, leaving)
@@ -156,6 +157,7 @@ priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64) needs { brows
 priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data: browser.Value)
     needs { browser.Host, Planes } {
     let leaving = false
+    let idle = s.model.status is .Idle
     match kind {
         DETACHED => return
         READY => open(mut s, mut js, handle, data)
@@ -165,21 +167,29 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
             js.set_text(status, c"textContent", "Could not open Redtide. Reload this page to reconnect.")
             return
         }
-        INPUT => leaving = input(mut s, mut js, data)
+        INPUT => {
+            let event = js.read_text(data, c"type")
+            if !idle && event.starts_with("pointer") { return }
+            leaving = input(mut s, mut js, handle, event, data)
+        }
         RECEIVED | BODY | OFFLINE => receive(mut s, mut js, kind, data)
         TICK => s.timer = 0.0
-        _ => {
-            let epoch = kind - PLAY_FAILED
-            if s.model.epoch == epoch && s.model.status is .Loading | .Paused {
-                app.feedback(mut s.model, epoch, .Failed, 0, 0)
-                s.surface.win.invalidate()
-            }
-        }
+        _ => playback_error(mut s, mut js, kind, data)
     }
     if leaving { app.exit(mut s.model) }
     let _ = step(mut s, ui.engine.EV_TICK, 0, 0, 0)
     perform(mut s, mut js, handle, leaving)
     if leaving { return }
+    if idle != (s.model.status is .Idle) {
+        let history = js.global(c"history")
+        let player = js.get(history, c"state") == browser.TRUE
+        if idle && !player {
+            let title = js.text("")
+            let _ = js.call(history, c"pushState", [browser.TRUE, title])
+        } else if !idle && player {
+            let _ = js.call(history, c"back", [])
+        }
+    }
     paint(mut js, s.surface, s.renderer, s.width, s.height, s.scale)
     controls(mut s, mut js)
     schedule(mut s, mut js, handle)

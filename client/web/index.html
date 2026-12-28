@@ -1,35 +1,53 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0c101a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Redtide</title>
-<link rel="icon" href="data:,">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <style>
-  :root { color-scheme: dark; font: 16px system-ui; background: #0d1017; color: #faf7f1 }
+  :root { color-scheme: dark; font: 16px system-ui; background: #0c101a; color: #faf7f1; --accent: #ff7768 }
   body { margin: 0; overflow: hidden }
-  main { position: relative; height: 100dvh; overflow: hidden; touch-action: none; user-select: none }
-  canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
-  video { position: absolute; z-index: 1; pointer-events: none; background: #000; object-fit: contain }
-  #controls { z-index: 2; position: absolute; inset: 0 }
+  #viewport { position: fixed; inset: 0; height: 100dvh; box-sizing: border-box; overflow: auto; overscroll-behavior: contain;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+  main { position: relative; height: 100%; min-height: 250px; overflow: hidden; user-select: none; -webkit-user-select: none }
+  canvas, img, video { position: absolute; pointer-events: none }
+  canvas { inset: 0; width: 100%; height: 100% }
+  img { object-fit: cover; z-index: 1 }
+  video { z-index: 1; background: #000; object-fit: contain }
+  #controls { z-index: 2; position: absolute; inset: 0; touch-action: pinch-zoom }
+  #controls:has(input[type=password]) { touch-action: manipulation }
   input, button { margin: 0; border: 0; padding: 0; background: transparent; color: inherit; position: absolute; font: inherit; box-sizing: border-box; border-radius: 10px }
-  input { padding: 0 14px; caret-color: #ff6c5e }
-  input::placeholder { color: #aeb6c7 }
-  input[type="range"] { opacity: 0; cursor: pointer; padding: 0 }
-  input[type="range"]:focus-visible { opacity: 1; accent-color: #ff6c5e }
+  input { padding: 0 14px; caret-color: var(--accent); user-select: text; -webkit-user-select: text }
+  input::placeholder { color: #aeb6c7; opacity: 1 }
+  input[type=search] { appearance: none; padding: 0 12px }
+  input[type=search]::-webkit-search-cancel-button { display: none }
+  input[type=range] { opacity: 0; cursor: pointer; padding: 0; touch-action: none }
+  input[type=range]:is(:focus-visible, :active) { opacity: 1; accent-color: var(--accent); background: #0c101a }
   #notice { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  button { cursor: pointer }
-  button:hover { background: #ffffff0d }
+  button { cursor: pointer; -webkit-tap-highlight-color: transparent }
+  @media (hover: hover) { button:hover { background: #ffffff0d } }
   button:active { background: #ffffff1a }
-  input:focus, button:focus-visible { outline: 2px solid #ff6c5e; outline-offset: 3px }
+  button:is([aria-label="Show controls"], [aria-label="Hide controls"]) { background: transparent }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+  input[type=search]:focus-visible { outline-offset: -2px }
   #status { position: absolute; inset: 40% 10%; text-align: center; overflow-wrap: anywhere }
 </style>
-<main id="surface" aria-label="Redtide">
-  <canvas id="back" width="960" height="600" aria-hidden="true"></canvas>
-  <canvas id="labels" width="960" height="600" aria-hidden="true"></canvas>
-  <form id="controls" method="post"></form>
-  <div id="notice" aria-live="polite"></div>
-  <p id="status" role="status">Opening Redtide…</p>
-</main>
+<div id="viewport">
+  <main id="surface" aria-label="Redtide">
+    <canvas id="back" width="960" height="600" aria-hidden="true"></canvas>
+    <canvas id="labels" width="960" height="600" aria-hidden="true"></canvas>
+    <div id="art" aria-hidden="true"></div>
+    <form id="controls" method="post"></form>
+    <div id="notice" role="status"></div>
+    <p id="status" role="status">Opening Redtide…</p>
+  </main>
+</div>
 <script src="renderer.js"></script>
 <script src="redtide.js"></script>
 </html>

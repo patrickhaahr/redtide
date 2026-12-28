@@ -31,11 +31,13 @@ pub const FALSE: Value = Value { handle: 8 }
 @derive(Copy)
 pub struct Bindings {
     priv methods: [u32; 9]
+    priv constructor: u32
     priv to_number: u32
     priv from_number: u32
 }
 
 priv const METHOD: u32 = 1
+priv const CONSTRUCTOR: u32 = 2
 priv const CAST: u32 = 3
 priv const VALUE: u32 = 1
 priv const NUMBER: u32 = 2
@@ -50,6 +52,7 @@ pub fn init() -> Bindings needs { Host } {
     }
     Bindings {
         methods
+        constructor: Host.invoker(1, [VALUE], CONSTRUCTOR)
         to_number: Host.invoker(2, [NUMBER, VALUE], CAST)
         from_number: Host.invoker(2, [VALUE, NUMBER], CAST)
     }
@@ -96,6 +99,13 @@ pub fn Scope.module(mut s: Scope, name: std.ffi.CStr) -> Value needs { Host } {
 
 pub fn Scope.object(mut s: Scope) -> Value needs { Host } {
     own(mut s, Host.object())
+}
+
+pub fn Scope.construct(mut s: Scope, name: std.ffi.CStr) -> Value needs { Host } {
+    let target = s.global(name)
+    let cleanup = 0u32
+    let h = Host.invoke(s.bindings.constructor, target.handle, c"", mut cleanup, [])
+    own(mut s, h.to_u32())
 }
 
 pub fn Scope.text(mut s: Scope, text: str) -> Value needs { Host } {

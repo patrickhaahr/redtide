@@ -1,0 +1,33 @@
+namespace playback
+
+test "libmpv can reopen the Android trust bundle for each HTTPS range" {
+    provide { TrustFile, std.sys.TlsRoots.Test, std.sys.SystemFs } {
+        std.sys.TlsRoots.Test.set_pem(b"first-root\nsecond-root\n")
+        let fd = trust_file()?
+        defer { let _ = TrustFile.close(fd) }
+        let path = "/proc/self/fd/$fd"
+        assert std.sys.Fs.read_text(path)? == "first-root\nsecond-root\n"
+        assert std.sys.Fs.read_text(path)? == "first-root\nsecond-root\n"
+    }
+}
+
+test "missing trust roots fail closed" {
+    provide { TrustFile, std.sys.TlsRoots.Empty } {
+        let result = try trust_file()
+        assert result is .Err(decoder.Error.Init)
+    }
+}
+
+test "an absent media URL cannot leave playback loading" {
+    provide { TrustFile, decoder.Mpv, ui.WindowHost, std.sys.TlsRoots.Empty } {
+        let player = start(.Android)
+        defer destroy(move player)
+        let model = app.start()
+        model.status = .Loading
+        model.epoch = 5
+        command(mut player, .Load { epoch: 5, path: "", start_ms: 0 }, mut model, 0, "", "token")
+        assert model.status is .Failed
+        assert !pending(player)
+        assert !update(mut player, mut model, 0)
+    }
+}

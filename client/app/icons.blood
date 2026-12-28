@@ -1,0 +1,61 @@
+namespace app
+
+@derive(Copy)
+priv enum Icon { Refresh, Search, Clear, Left, Right, First, Last, Fullscreen, Play, Pause }
+
+priv fn icon(mut v: ui.View<Msg>, kind: Icon, ink: ui.Color) {
+    v.canvas_static("icon", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+        let line = ui.canvas.StrokeStyle { ink, width: 1.9, caps: ui.CAP_ROUND }
+        match kind {
+            .Refresh => {
+                c.arc(pt(10.0, 10.0), 7.0, -0.5, 4.95, line)
+                c.line(pt(11.5, 3.2), pt(8.8, 0.9), line)
+                c.line(pt(11.5, 3.2), pt(8.8, 6.1), line)
+            }
+            .Search => {
+                c.arc(pt(8.4, 8.4), 6.3, 0.0, 6.2832, line)
+                c.line(pt(13.0, 13.0), pt(18.0, 18.0), line)
+            }
+            .Clear => {
+                c.line(pt(5.0, 5.0), pt(15.0, 15.0), line)
+                c.line(pt(15.0, 5.0), pt(5.0, 15.0), line)
+            }
+            .Left | .Right | .First | .Last => {
+                let d: f32 = if kind is .Left | .First { -3.0 } else { 3.0 }
+                if kind is .First | .Last {
+                    c.line(pt(10.0 + d * 2.4, 4.0), pt(10.0 + d * 2.4, 16.0), line)
+                }
+                c.line(pt(10.0 - d, 4.0), pt(10.0 + d, 10.0), line)
+                c.line(pt(10.0 + d, 10.0), pt(10.0 - d, 16.0), line)
+            }
+            .Fullscreen => {
+                for i in 0..4u64 {
+                    let x: f32 = if i % 2 == 0 { 2.0 } else { 18.0 }
+                    let y: f32 = if i < 2 { 2.0 } else { 18.0 }
+                    c.line(pt(x, y), pt(x, 0.4 * y + 6.0), line)
+                    c.line(pt(x, y), pt(0.4 * x + 6.0, y), line)
+                }
+            }
+            .Play => {
+                c.line(pt(5.0, 3.0), pt(5.0, 17.0), line)
+                c.line(pt(5.0, 3.0), pt(17.0, 10.0), line)
+                c.line(pt(5.0, 17.0), pt(17.0, 10.0), line)
+            }
+            .Pause => {
+                let bar = ui.canvas.StrokeStyle { ink, width: 3.5, caps: ui.CAP_ROUND }
+                c.line(pt(6.5, 4.0), pt(6.5, 16.0), bar)
+                c.line(pt(13.5, 4.0), pt(13.5, 16.0), bar)
+            }
+        }
+    }
+}
+
+priv fn icon_button(mut v: ui.View<Msg>, key: str, text: str, kind: Icon, msg: Msg, primary: bool) {
+    v.row(key, ui.Box {
+        w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: button_style(mut v, primary)
+    }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label(text)
+        icon(mut v, kind, if primary { background() } else { paper() })
+    }
+}

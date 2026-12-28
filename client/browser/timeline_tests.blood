@@ -1,0 +1,16 @@
+namespace browser
+
+test "file positions already include native seeks" {
+    let file = Timeline.Direct { start_ms: 90000 }
+    assert file.time(90.5, 120.0) == .Some((90500, 120000))
+    assert file.time(0.0, 0.0).is_none()
+}
+
+test "each streamed seek uses the new absolute offset and ignores the partial duration" {
+    let first = Timeline.Stream { offset_ms: 90000, duration_ms: 120000 }
+    assert first.time(0.0, 0.0) == .Some((90000, 120000))
+    assert first.time(0.5, 0.5) == .Some((90500, 120000))
+    let second = Timeline.Stream { offset_ms: 80500, duration_ms: 120000 }
+    assert second.time(1.0, 39.5) == .Some((81500, 120000))
+    assert second.time(39.6, 39.6) == .Some((120000, 120000))
+}

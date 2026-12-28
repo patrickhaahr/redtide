@@ -1,0 +1,131 @@
+namespace app
+
+@derive(Copy, Eq, Show)
+pub enum Filter { All, Movies, Shows, Continue }
+
+@derive(Copy)
+enum Location {
+    Library
+    Series { index: u64, season: u32, return_page: u64 }
+}
+
+@derive(Copy)
+struct Tile {
+    index: u64
+    episodes: u64 = 0
+}
+
+struct Browse {
+    location: Location = .Library
+    filter: Filter = .All
+    query: str = ""
+    page: u64 = 0
+    tiles: Vec<Tile> = []
+    seasons: Vec<u32> = []
+}
+
+pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
+    if slot_id < 2 || !(m.session is .Library) { return .None }
+    let index = slot_id.to_u64() - 2
+    if index < m.library.items.len() { .Some(m.library.items[index].id) } else { .None }
+}
+
+priv fn episode_code(item: protocol.Video) -> str {
+    let season = two_digits(item.season.to_u64())
+    if item.episode == 0 { return "S$season" }
+    "S${season}E${two_digits(item.episode.to_u64())}"
+}
+
+priv fn matches(item: protocol.Video, query: str) -> bool {
+    if query.is_empty() || std.text.lower(item.title).contains(query) { return true }
+    if item.year != 0 && "${item.year}".contains(query) { return true }
+    !item.series.is_empty() && std.text.lower("${item.series} ${episode_code(item)}").contains(query)
+}
+
+priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
+    b.tiles.clear()
+    b.seasons.clear()
+    let query = std.text.lower(b.query.trim())
+    let groups = Map.new<str, u64>()
+    for index in 0..items.len() {
+        let item = items[index]
+        if b.location is .Series { index: show, season, .. } {
+            if item.series != items[show].series { continue }
+            if b.seasons.is_empty() || b.seasons[b.seasons.len() - 1] != item.season {
+                b.seasons.push(item.season)
+            }
+            if item.season == season { b.tiles.push(Tile { index }) }
+            continue
+        }
+        let movie = item.series.is_empty()
+        match b.filter {
+            .Movies if !movie => continue
+            .Shows if movie => continue
+            .Continue if item.position_ms == 0 => continue
+            _ => {}
+        }
+        if !matches(item, query) { continue }
+        if movie || b.filter is .Continue || (!query.is_empty() && !std.text.lower(item.series).contains(query)) {
+            b.tiles.push(Tile { index })
+        } else if groups.get_cloned(item.series) is .Some(group) {
+            b.tiles[group].episodes += 1
+            let current = items[b.tiles[group].index]
+            if item.position_ms > 0 || (current.position_ms == 0 && current.season == 0 && item.season != 0) {
+                b.tiles[group].index = index
+            }
+        } else {
+            groups.insert_str_view(item.series, b.tiles.len())
+            b.tiles.push(Tile { index, episodes: 1 })
+        }
+    }
+    b.page = std.num.min(b.page, b.tiles.len().saturating_sub(1) / PAGE_SIZE)
+}
+
+priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
+    match msg {
+        .Page(page) => {
+            if page <= b.tiles.len().saturating_sub(1) / PAGE_SIZE { b.page = page }
+            return
+        }
+        .Search(query) => {
+            b.query = query.clone()
+            b.location = .Library
+            b.page = 0
+        }
+        .Filter(filter) => {
+            b.filter = filter
+            b.location = .Library
+            b.page = 0
+        }
+        .Series(index) if index < items.len() && !items[index].series.is_empty() => {
+            b.location = .Series { index, season: items[index].season, return_page: b.page }
+            b.page = 0
+        }
+        .Season(next) => {
+            let .Series { index, return_page, .. } = b.location else { return }
+            if !b.seasons.contains(next) { return }
+            b.location = .Series { index, season: next, return_page }
+            b.page = 0
+        }
+        .Back => match b.location {
+            .Library => {
+                b.query = ""
+                b.page = 0
+            }
+            .Series { return_page, .. } => {
+                b.location = .Library
+                b.page = return_page
+            }
+        }
+        _ => return
+    }
+    update_tiles(mut b, items)
+    if msg is .Series(index) {
+        for i in 0..b.tiles.len() {
+            if b.tiles[i].index == index {
+                b.page = i / PAGE_SIZE
+                break
+            }
+        }
+    }
+}

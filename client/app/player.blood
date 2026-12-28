@@ -9,6 +9,7 @@ pub enum Action {
     Pause { paused: bool }
     Seek { position_ms: u64 }
     Close
+    Fullscreen
 }
 
 pub enum Msg {
@@ -18,6 +19,12 @@ pub enum Msg {
     Logout
     Refresh
     Page(u64)
+    Search(str)
+    Filter(Filter)
+    Series(u64)
+    Season(u32)
+    Fullscreen
+    ToggleControls
     Select(u64)
     SaveAgain
     Tick(u32)
@@ -30,13 +37,26 @@ pub enum Msg {
     Report { epoch: u32, status: Status, position_ms: u64, duration_ms: u64 }
 }
 
+@derive(Copy)
+pub struct Artwork {
+    pub item_id: i64
+    pub image: ui.ImageId
+}
+
+@derive(Copy)
+enum Controls { Visible, Hidden }
+
 pub struct Model {
+    controls: Controls = .Visible
+    pub artwork: Vec<Artwork> = []
+    pub fullscreen_available: bool = false
+    pub fullscreen: bool = false
+    browse: Browse = Browse {}
     session: Session
     save: Save = .Idle
     probe: Option<u32> = .None
     library: protocol.Library = protocol.Library { username: "", items: [] }
     next_id: u32 = 0
-    page: u64 = 0
     username: str = ""
     password: ui.TextField = ui.TextField {}
     notice: str = ""
@@ -64,6 +84,7 @@ priv fn close(mut m: Model, next: Status) {
 
 priv fn load(mut m: Model) {
     let .Watching(index) = m.session else { return }
+    m.controls = .Visible
     m.epoch += 1
     m.status = .Loading
     m.outbox.push(.Load { epoch: m.epoch, path: "/api/media/${m.library.items[index].id}", start_ms: m.position_ms })
@@ -91,7 +112,16 @@ priv fn transition(mut m: Model, msg: Msg) {
             .Unavailable => refresh(mut m)
             _ => {}
         }
-        .Page(page) => if m.session is .Library && page <= m.library.items.len().saturating_sub(1) / PAGE_SIZE { m.page = page }
+        .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) => if m.session is .Library {
+            navigate(mut m.browse, m.library.items, msg)
+        }
+        .Fullscreen => if m.fullscreen_available && active(m.status) {
+            m.controls = .Visible
+            m.outbox.push(.Fullscreen)
+        }
+        .ToggleControls => if m.fullscreen && active(m.status) {
+            m.controls = if m.controls is .Visible { .Hidden } else { .Visible }
+        }
         .Select(index) => select_video(mut m, index)
         .SaveAgain => if m.save is .Failed(index) { save(mut m, index) }
         .Tick(epoch) => if epoch == m.epoch && active(m.status) { persist(mut m, false) }
@@ -100,10 +130,14 @@ priv fn transition(mut m: Model, msg: Msg) {
             .Playing | .Paused => m.outbox.push(.Pause { paused: m.status is .Playing })
             .Idle | .Loading => {}
         }
+        .Back if m.session is .Library => navigate(mut m.browse, m.library.items, msg)
         .Back => {
             if active(m.status) { persist(mut m, false) }
             close(mut m, .Idle)
-            if m.session is .Watching(_) { m.session = .Library }
+            if m.session is .Watching(_) {
+                m.session = .Library
+                update_tiles(mut m.browse, m.library.items)
+            }
         }
         .Timeout(epoch) => {
             if m.status is .Loading && epoch == m.epoch { close(mut m, .Failed) }
@@ -118,7 +152,7 @@ priv fn transition(mut m: Model, msg: Msg) {
                     let paused = status is .Paused && !(m.status is .Paused)
                     m.status = status
                     if duration_ms > 0 { m.duration_ms = duration_ms }
-                    m.position_ms = std.num.min(position_ms, m.duration_ms)
+                    m.position_ms = if m.duration_ms == 0 { position_ms } else { std.num.min(position_ms, m.duration_ms) }
                     if paused { persist(mut m, false) }
                 }
                 .Ended => {

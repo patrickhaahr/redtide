@@ -1,0 +1,21 @@
+namespace browser
+
+@derive(Copy)
+pub enum Timeline {
+    Direct { start_ms: u64 }
+    Stream { offset_ms: u64, duration_ms: u64 }
+}
+
+fn Timeline.time(t: Timeline, position: f64, duration: f64) -> Option<(u64, u64)> {
+    if !(position >= 0.0 && position < 1.0e12) { return .None }
+    let elapsed = (position * 1000.0).to_u64()
+    match t {
+        .Direct { .. } => {
+            if !(duration > 0.0 && duration < 1.0e12) { return .None }
+            .Some((elapsed, (duration * 1000.0).to_u64()))
+        }
+        .Stream { offset_ms, duration_ms } => {
+            .Some((std.num.min(duration_ms, offset_ms.saturating_add(elapsed)), duration_ms))
+        }
+    }
+}
