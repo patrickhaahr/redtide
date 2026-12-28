@@ -153,7 +153,8 @@ priv fn edit(mut s: State, mut js: browser.Scope, el: browser.Value) needs { bro
     defer std.text.zeroize(mut value)
     let size = 0u32
     for node in s.surface.controls { if node.id == id { size = node.value_len } }
-    let _ = s.surface.edit_with(mut s.model, id, now_ns(), h.focus_rev, ui.web.EDIT_PASTE, 0, size, value, app.draw, app.on)
+    let command = if value.is_empty() { ui.web.EDIT_BACKSPACE } else { ui.web.EDIT_PASTE }
+    let _ = s.surface.edit_with(mut s.model, id, now_ns(), h.focus_rev, command, 0, size, value, app.draw, app.on)
 }
 
 @derive(Copy)

@@ -10,6 +10,8 @@ Open Settings next to Sign out. Select Account, Devices, Users or Server. Use a 
 
 ## Driving it with Ardia
 
+Fill both sign-in fields with valid fixture credentials. Select the whole password, press Backspace and submit. The browser must remain signed out without sending the old password. Clear the username with the keyboard, retype both fields and sign in. In search, backspace the final character, including a non-ASCII character, and check that the full catalog returns.
+
 With ava, add a third synthetic viewer. Sign in as that viewer using a separate profile. Play a video for at least six seconds and refresh Devices as ava. Confirm the title is visible while playing and clears after pause. Revoke the viewer's session and check its next request returns to sign-in. Test password reset, change and disabling and enabling the synthetic viewer. Verify lou cannot see administrator tabs.
 
 Sign in to two clients as ava. Change quality in one and autoplay in the other, refresh and verify both. In two tabs sharing a cookie, save progress from one then mark watched in the other. Reload to verify completion. Try signing out while offline, then reconnect and reload. The signed-out browser must stay signed out.
