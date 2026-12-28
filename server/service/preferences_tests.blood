@@ -63,6 +63,7 @@ test "two devices save independent preferences without restoring stale fields" {
         assert storage.create_user("viewer", hash)?
         assert storage.create_user("guest", hash)?
         let state = maintenance()
+        defer close_maintenance(move state)
         assert scan_library(state)
         edit_preferences(hash, state)?
     }

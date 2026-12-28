@@ -1,0 +1,103 @@
+namespace plugins
+
+priv struct Snapshot {
+    plugins: Vec<protocol.Plugin> = []
+    descriptions: Map<i64, str> = Map.new()
+}
+
+pub struct Registry {
+    priv bundled: str
+    priv local: str
+    priv current: std.sync.Mutex<Snapshot>
+}
+
+pub fn Registry.new(bundled: str, local: str) -> Registry {
+    Registry { bundled: bundled.clone(), local: local.clone(), current: std.sync.Mutex.new(Snapshot {}) }
+}
+
+pub fn Registry.close(move registry: Registry) {
+    let Registry { current, .. } = move registry
+    let _ = std.sync.Mutex.into_inner(move current)
+}
+
+priv fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.len > 48 || id.starts_with("-") || id.ends_with("-") { return false }
+    for i in 0..id.len {
+        let c = id.byte(i)
+        if !(c >= 'a' && c <= 'z') && !std.text.is_ascii_digit(c) && c != '-' { return false }
+    }
+    true
+}
+
+priv fn discover(registry: Registry) -> Map<str, str> needs { std.sys.Fs } {
+    let files: Map<str, str> = Map.new()
+    for dir in [registry.bundled.clone(), registry.local.clone()] {
+        if dir.is_empty() { continue }
+        let entries = std.sys.Fs.list(dir) ?? continue
+        for entry in entries {
+            if files.len() == 16 { break }
+            if !(entry.kind is .File) || entry.hidden { continue }
+            let id = entry.name.strip_suffix(".wasm") ?? continue
+            if !valid_id(id) || files.contains(id) { continue }
+            files.insert(id.clone(), std.path.join(dir, entry.name))
+        }
+    }
+    move files
+}
+
+pub fn Registry.refresh(registry: Registry)
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { sql.Error } {
+    let files = discover(registry)
+    let enabled = storage.enabled_plugins()?
+    let snapshot = Snapshot {}
+    let titles = if enabled.is_empty() { [] } else { storage.filenames()? }
+    let deadline = std.sys.Clock.now().saturating_add(5_000_000_000)
+    for id in enabled {
+        let path = files.get_view(id) ?? {
+            snapshot.plugins.push(protocol.Plugin { id: id.clone(), status: .Missing })
+            continue
+        }
+        let descriptions = run(path, titles.view_of(), deadline) ?? {
+            snapshot.plugins.push(protocol.Plugin { id: id.clone(), status: .Failed })
+            continue
+        }
+        let applied = 0u64
+        for i in 0..titles.len() {
+            if !descriptions[i].is_empty() && !snapshot.descriptions.contains(titles[i].id) {
+                snapshot.descriptions.insert(titles[i].id, descriptions[i].clone())
+                applied += 1
+            }
+        }
+        snapshot.plugins.push(protocol.Plugin { id: id.clone(), status: .Active, applied })
+    }
+    for id in files.keys_view() {
+        if !enabled.contains(id) { snapshot.plugins.push(protocol.Plugin { id: id.clone(), status: .Disabled }) }
+    }
+    snapshot.plugins.sort_by_key { plugin => plugin.id.clone() }
+    registry.current.with { mut current => current = move snapshot }
+}
+
+pub fn Registry.configure(registry: Registry, digest: str, change: protocol.PluginToggle) -> storage.AccountResult
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { sql.Error } {
+    if !valid_id(change.id) || (change.enabled && !discover(registry).contains(change.id)) { return .Missing }
+    let result = storage.set_plugin(digest, change.id, change.enabled)?
+    if result is .Changed { registry.refresh()? }
+    result
+}
+
+pub fn Registry.status(registry: Registry) -> Vec<protocol.Plugin> {
+    registry.current.with { mut current =>
+        current.plugins.map { p => protocol.Plugin { id: p.id.clone(), status: p.status, applied: p.applied } }
+    }
+}
+
+pub fn Registry.enrich(registry: Registry, mut items: Vec<protocol.Video>) {
+    registry.current.with { mut current =>
+        if current.descriptions.is_empty() { return }
+        for i in 0..items.len() {
+            if items[i].description.is_empty() && current.descriptions.get_cloned(items[i].id) is .Some(text) {
+                items[i].description = move text
+            }
+        }
+    }
+}

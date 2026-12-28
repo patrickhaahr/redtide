@@ -23,6 +23,15 @@ priv fn change_details(s: SettingsState, change: Change) -> str {
             if folder.enabled { return "Hide ${folder.root} from everyone’s library? Files will stay on disk." }
             "Include ${folder.root} in everyone’s library?"
         }
+        .Plugin(i) => {
+            let .Some(activity) = s.activity else { return "" }
+            let plugin = activity.plugins[i]
+            let name = plugin_name(plugin.id)
+            if plugin.status is .Disabled {
+                return "Allow $name to read video filenames and suggest descriptions for everyone? Existing descriptions take priority."
+            }
+            "Remove descriptions supplied by $name from the library? Your files and watch history will stay unchanged."
+        }
         .Scan | .Backup => ""
     }
 }

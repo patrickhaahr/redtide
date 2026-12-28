@@ -52,6 +52,7 @@ pub struct Folder {
 @derive(std.Json)
 pub struct Activity {
     pub folders: Vec<Folder>
+    pub plugins: Vec<Plugin> = []
     pub scanning: bool
     pub last_scan: i64
     pub last_backup: i64
@@ -63,5 +64,21 @@ pub struct Activity {
 @derive(std.Json)
 pub struct FolderToggle {
     pub root: str
+    pub enabled: bool
+}
+
+@derive(Copy, std.Json)
+pub enum PluginStatus { Disabled, Active, Failed, Missing }
+
+@derive(std.Json)
+pub struct Plugin {
+    pub id: str
+    pub status: PluginStatus
+    pub applied: u64 = 0
+}
+
+@derive(std.Json)
+pub struct PluginToggle {
+    pub id: str
     pub enabled: bool
 }

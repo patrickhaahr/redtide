@@ -2,6 +2,7 @@ namespace redtide
 
 priv struct Maintenance {
     signups: Option<bool>
+    modules: plugins.Registry
     registering: std.sync.Atomic<bool>
     indexed: std.sync.Latch
     partial_after: u64
@@ -10,9 +11,10 @@ priv struct Maintenance {
     last_backup: std.sync.Atomic<i64>
 }
 
-priv fn maintenance(signups: Option<bool> = .None) -> Maintenance needs { std.sys.Clock } {
+priv fn maintenance(signups: Option<bool> = .None, bundled: str = "", local: str = "") -> Maintenance needs { std.sys.Clock } {
     Maintenance {
         signups
+        modules: plugins.Registry.new(bundled, local)
         registering: std.sync.Atomic.new(false)
         indexed: std.sync.Latch.new(1)
         partial_after: std.sys.Clock.now().saturating_add(5_000_000_000)
@@ -22,19 +24,24 @@ priv fn maintenance(signups: Option<bool> = .None) -> Maintenance needs { std.sy
     }
 }
 
+priv fn close_maintenance(move state: Maintenance) {
+    let Maintenance { modules, .. } = move state
+    modules.close()
+}
+
 priv fn wall_seconds() -> i64 needs { std.sys.Clock } {
     std.sys.Clock.wall().ns / 1_000_000_000
 }
 
-priv fn scan_library(state: Maintenance) -> bool needs { sql.Db, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
-    let ok = (try catalog.scan_folders()) is .Ok(_)
+priv fn scan_library(state: Maintenance) -> bool needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let ok = (try catalog.scan_folders()) is .Ok(_) && (try state.modules.refresh()) is .Ok(_)
     let now = wall_seconds()
     state.last_scan.store(if ok { now } else { -now }, .Release)
     state.indexed.count_down()
     ok
 }
 
-priv fn indexing(state: Maintenance) needs { sql.Db, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+priv fn indexing(state: Maintenance) needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     while !std.tasks.scope_cancelled() {
         if !state.scanning.swap(true, .AcqRel) {
             let _ = scan_library(state)
@@ -77,6 +84,7 @@ priv fn activity(db: str, state: Maintenance) -> media.Transfer needs { sql.Db, 
     let saved = state.last_backup.load(.Acquire)
     let folders = storage.folders()?
     let data = protocol.Activity {
+        plugins: state.modules.status()
         folders: folders.map { f =>
             protocol.Folder { root: f.root.clone(), enabled: f.enabled, online: f.online, files: f.files, bytes: f.bytes }
         }

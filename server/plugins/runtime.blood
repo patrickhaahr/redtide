@@ -1,0 +1,96 @@
+namespace plugins
+
+@derive(std.Json)
+priv struct Batch {
+    version: u32 = 1
+    names: Vec<str>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ResultBatch {
+    version: u32
+    descriptions: Vec<str>
+}
+
+priv fn valid_description(text: str) -> bool {
+    if text.len > 256 { return false }
+    let at = 0u64
+    while at < text.len {
+        let next = std.text.decode_char(text, at)
+        let c = next.c
+        if c < 32 || (c >= 127 && c < 160) || c == 0x2028 || c == 0x2029 { return false }
+        at += next.len
+    }
+    true
+}
+
+priv fn invoke(file: std.os.Fd, input: str, until: u64) -> Option<ResultBatch>
+    needs { std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let deadline = std.num.min(until, std.sys.Clock.now().saturating_add(3_000_000_000))
+    let cmd = std.sys.command("wasmtime")
+    cmd.args = [
+        "run", "-C", "cache=n,parallel-compilation=n",
+        "-W", "fuel=1500000000,max-memory-size=67108864,max-table-elements=65536,max-tables=1,max-memories=1,timeout=1500ms,threads=n,component-model=n",
+        "-S", "inherit-network=n,allow-ip-name-lookup=n,tcp=n,udp=n,http=n",
+        "/proc/${std.sys.Process.pid()}/fd/${file.borrow().raw_fd()}"
+    ]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true
+    })?
+    defer child.abort()
+    let bytes: [u8] = input
+    let offset = 0u64
+    while offset < bytes.len {
+        if std.sys.Clock.now() >= deadline || std.tasks.scope_cancelled() { return .None }
+        let count = child.write_some(bytes[offset..]) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                std.tasks.sleep(std.time.millis(1)) ?? return .None
+                continue
+            }
+            err => fail err
+        }
+        offset += count
+    }
+    child.close_stdin()
+    let out = std.bytes.Bytes.with_capacity(65536)
+    loop {
+        let remaining = deadline.saturating_sub(std.sys.Clock.now())
+        if remaining == 0 || std.tasks.scope_cancelled() { return .None }
+        let read = child.read_stdout_within(mut out, remaining)?
+        if out.len() > 2_097_152 { return .None }
+        if read == 0 { break }
+    }
+    let exit = child.wait_within(deadline.saturating_sub(std.sys.Clock.now()))?
+    if exit != .Some(.Code { code: 0 }) { return .None }
+    try std.json.decode_bytes<ResultBatch>(out.view_of())
+}
+
+priv fn run(path: str, titles: [storage.Filename], deadline: u64) -> Option<Vec<str>>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
+    defer std.sys.Fs.close_quiet(move file)
+    let stat = std.sys.Fs.stat_fd(file) ?? return .None
+    if !(stat.kind is .File) || stat.len > 4_194_304 { return .None }
+    let header = std.bytes.Bytes.with_capacity(8)
+    if (std.sys.Fs.read_at(file, 0, 8, mut header) ?? 0) != 8 || (header.to_str() ?? "") != "\0asm\x01\0\0\0" { return .None }
+    let descriptions: Vec<str> = []
+    let start = 0u64
+    loop {
+        if std.sys.Clock.now() >= deadline { return .None }
+        let end = std.num.min(start + 4096, titles.len)
+        let batch = Batch { names: [] }
+        for i in start..end { batch.names.push(titles[i].title.clone()) }
+        let input = std.json.encode(batch)
+        if input.len > 2_097_152 { return .None }
+        let result = (invoke(file, input, deadline) ?? return .None) ?? return .None
+        if result.version != 1 || result.descriptions.len() != end - start { return .None }
+        for text in move result.descriptions {
+            if !valid_description(text) { return .None }
+            descriptions.push(text.trim().clone())
+        }
+        if end == titles.len { break }
+        start = end
+    }
+    .Some(move descriptions)
+}

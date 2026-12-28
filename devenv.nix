@@ -2,6 +2,17 @@
 
 let
   version = "0.0.25";
+  wasmtime = pkgs.wasmtime.overrideAttrs {
+    outputs = [ "out" ];
+    cargoBuildFlags = [ "--package" "wasmtime-cli" ];
+    postInstall = "";
+  };
+  fonts = pkgs.makeFontsConf {
+    fontDirectories = [
+      pkgs.dejavu_fonts
+      pkgs.noto-fonts-cjk-sans
+    ];
+  };
   blood = pkgs.stdenvNoCC.mkDerivation {
     pname = "blood";
     inherit version;
@@ -78,9 +89,11 @@ in
   packages = with pkgs; [
     blood
     clang
-    lld
+    llvmPackages_22.lld
     just
     ffmpeg
+    mpv-unwrapped
+    wasmtime
     git
     rsync
     sqlite
@@ -93,8 +106,11 @@ in
 
   env = {
     REDTIDE_RUNTIME = pkgs.runCommand "redtide-runtime" { } ''
-      mkdir "$out"
-      ln -s ${lib.getBin pkgs.ffmpeg}/bin "$out/bin"
+      mkdir -p "$out/bin"
+      ln -s ${lib.getBin pkgs.ffmpeg}/bin/{ffmpeg,ffprobe} "$out/bin/"
+      ln -s ${lib.getBin pkgs.mpv-unwrapped}/bin/mpv "$out/bin/"
+      ln -s ${wasmtime}/bin/wasmtime "$out/bin/"
+      ln -s ${fonts} "$out/fonts.conf"
       ln -s ${deps}/lib "$out/lib"
     '';
     BLOOD_TOOLCHAIN = "local";
@@ -102,6 +118,6 @@ in
     BLOOD_PKG_OFFICIAL_REPO = "${source}";
     BLOOD_CC = "${bloodClang}/bin/blood-clang";
     REDTIDE_WEB_LINKER = "${webLinker}";
-    BLOOD_WASM_LD = "${pkgs.lld}/bin/wasm-ld";
+    BLOOD_WASM_LD = "${pkgs.llvmPackages_22.lld}/bin/wasm-ld";
   };
 }

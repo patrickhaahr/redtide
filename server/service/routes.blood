@@ -114,6 +114,7 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
             items: storage.list(user.id)?
             instance: credentials.token()[0..32].clone()
         }
+        state.modules.enrich(mut data.items)
         return response(http.Response.json(200, data).with_header("X-Redtide-Session", digest[0..32].clone()))
     }
     if method is .Put && (path == "/api/preferences" || path.starts_with("/api/preferences/")) {
@@ -128,10 +129,14 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
         if !backup(db, state, true) { return status(503) }
         return response(http.Response.no_content())
     }
-    if (path == "/api/rescan" || path == "/api/folder") && method is .Post {
+    if (path == "/api/rescan" || path == "/api/folder" || path == "/api/plugins") && method is .Post {
         if !user.admin { return status(403) }
         if state.scanning.swap(true, .AcqRel) { return status(409) }
         defer state.scanning.store(false, .Release)
+        if path == "/api/plugins" {
+            let change = req.json<protocol.PluginToggle>() ?? return status(400)
+            return account_response(state.modules.configure(digest, change)?)
+        }
         if path == "/api/folder" {
             let change = req.json<protocol.FolderToggle>() ?? return status(400)
             if !storage.enable_folder(change.root, change.enabled)? { return status(404) }

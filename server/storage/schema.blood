@@ -84,6 +84,11 @@ priv fn schema() -> Vec<sql.Migration> {
                 INSERT INTO server_settings VALUES (1, 1);
             """
         }
+        sql.Migration {
+            version: 10
+            name: "metadata_plugins"
+            up: "CREATE TABLE enabled_plugins (id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;"
+        }
     ]
 }
 

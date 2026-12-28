@@ -5,6 +5,7 @@ Description=Redtide private media library
 Type=exec
 WorkingDirectory=%h/.local/share/redtide
 Environment=PATH=%h/.local/share/redtide/runtime/bin
+Environment=FONTCONFIG_FILE=%h/.local/share/redtide/runtime/fonts.conf
 ExecStart=%h/.local/share/redtide/out/redtide-server serve library.sqlite /mnt/media
 Restart=on-failure
 RestartSec=15s

@@ -5,7 +5,6 @@
   makeWrapper,
   makeDesktopItem,
   copyDesktopItems,
-  ffmpeg,
 }:
 stdenvNoCC.mkDerivation {
   pname = "redtide";
@@ -20,6 +19,7 @@ stdenvNoCC.mkDerivation {
       ../client
       ../server
       ../shared
+      ../plugins
     ];
   };
 
@@ -43,9 +43,12 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     install -Dm755 -t "$out/bin" out/redtide out/redtide-server
     install -Dm644 -t "$out/share/redtide/web" out/web/*
+    install -Dm644 -t "$out/share/redtide/plugins" out/plugins/release-details.wasm
     install -Dm644 client/web/icon.svg "$out/share/icons/hicolor/scalable/apps/redtide.svg"
     wrapProgram "$out/bin/redtide-server" \
-      --prefix PATH : ${lib.makeBinPath [ ffmpeg ]} \
+      --prefix PATH : ${tools.env.REDTIDE_RUNTIME}/bin \
+      --set-default FONTCONFIG_FILE ${tools.env.REDTIDE_RUNTIME}/fonts.conf \
+      --set REDTIDE_PLUGIN_ROOT "$out/share/redtide/plugins" \
       --set REDTIDE_WEB_ROOT "$out/share/redtide/web"
     runHook postInstall
   '';

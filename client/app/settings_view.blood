@@ -26,6 +26,10 @@ priv fn change_title(s: SettingsState, change: Change) -> str {
             if s.activity is .Some(activity) && activity.folders[i].enabled { return "Disable folder" }
             "Enable folder"
         }
+        .Plugin(i) => {
+            if s.activity is .Some(activity) && activity.plugins[i].status is .Disabled { return "Enable plugin" }
+            "Disable plugin"
+        }
         .Scan => "Scan now"
         .Backup => "Back up now"
     }
@@ -36,6 +40,7 @@ priv fn settings_announcement(m: Model) -> str {
     match s.phase {
         .Loading(_) => if s.tab is .Server { "Loading server activity…" } else { "Loading settings…" }
         .Saving { change: .Backup, .. } => "Backing up the database…"
+        .Saving { change: .Plugin(_), .. } => "Updating metadata plugins…"
         .Saving { change: .Scan | .Folder(_), .. } => "Scanning library…"
         .Saving { .. } => "Saving changes…"
         .Editing(.Signups(allow)) => change_details(s, .Signups(allow))
@@ -216,6 +221,35 @@ priv fn storage_size(bytes: u64) -> str {
     ""
 }
 
+priv fn plugin_name(id: str) -> str {
+    if id == "release-details" { "Release details" } else { id.clone() }
+}
+
+priv fn plugin_settings(activity: protocol.Activity, mut v: ui.View<Msg>, width: f32) {
+    if activity.plugins.is_empty() { return }
+    settings_heading(mut v, "plugins", "Metadata plugins")
+    for i in 0..activity.plugins.len() {
+        let plugin = activity.plugins[i]
+        v.col_at("plugin", i, settings_panel(mut v)) { mut v =>
+            let title = plugin_name(plugin.id)
+            let limit = ((width - 28.0) / 9.0).to_u64()
+            wrapped_text(mut v, "title", title, limit, label(mut v, 16.0, ui.FACE_SEMIBOLD, paper()))
+            let info = match plugin.status {
+                .Disabled if plugin.id == "release-details" => "Adds resolution, HDR and codec from filenames when a description is missing."
+                .Disabled => "Adds descriptions from video filenames."
+                .Active => if plugin.applied == 1 { "Enabled · 1 match" } else { "Enabled · ${plugin.applied} matches" }
+                .Failed => "Plugin failed. Check the file and use Scan now to retry."
+                .Missing => "Plugin file missing. Restore it and scan again or disable the plugin."
+            }
+            wrapped_text(mut v, "status", info, limit, label(mut v, 14.0, ui.FACE_REGULAR, muted()))
+            if !activity.scanning {
+                let action = if plugin.status is .Disabled { "Enable" } else { "Disable" }
+                button(mut v, "toggle", action, 100.0, .Manage(.Edit(.Plugin(i))), false, "$action $title")
+            }
+        }
+    }
+}
+
 priv fn server_settings(activity: protocol.Activity, mut v: ui.View<Msg>, width: f32) {
     let bytes: u64 = 0
     for folder in activity.folders { bytes = bytes.saturating_add(folder.bytes) }
@@ -240,6 +274,7 @@ priv fn server_settings(activity: protocol.Activity, mut v: ui.View<Msg>, width:
             button(mut v, "backup", "Back up now", 114.0, .Manage(.Edit(.Backup)), false)
         }
     }
+    plugin_settings(activity, mut v, width)
     settings_heading(mut v, "folders", "Media folders")
     if activity.folders.is_empty() { settings_text(mut v, "empty", "No folders configured.") }
     for i in 0..activity.folders.len() {

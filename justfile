@@ -23,7 +23,11 @@ playback:
     cd out/blood-playback && blood pkg lock && blood check && blood lint && blood test
     cd out && tar --sort=name --mtime=@0 --owner=0 --group=0 -czf blood-playback.tar.gz blood-playback/{workspace.blood,package.lock,README.md,browser,html_video,mpv}
 
-server: deps
+plugins: deps
+    mkdir -p out/plugins
+    blood build release_info.main --release --target wasm32-wasip1 -o out/plugins/release-details.wasm
+
+server: deps plugins
     mkdir -p out
     blood build redtide.main -o out/redtide-server
 
@@ -45,7 +49,7 @@ android-emulator: deps
     bash mobile/android/build.sh --emulator
 
 deploy:
-    @if test -e /etc/systemd/user/redtide.service || test -L "$HOME/.config/systemd/user/redtide.service"; then echo "Redtide has a managed user service. Update its Nix package instead." >&2; exit 1; fi
+    @if test -e /etc/systemd/user/redtide.service || test -L "$HOME/.config/systemd/user/redtide.service" || test -L "$HOME/.local/share/systemd/user/redtide.service"; then echo "Redtide has a managed user service. Update its Nix package instead." >&2; exit 1; fi
     test -f /mnt/media/.media-online
     test -f "$HOME/.local/share/redtide/library.sqlite"
     test -x out/redtide-server && test -f out/web/index.html && test -s out/web/redtide.js
@@ -53,6 +57,7 @@ deploy:
     install -d -m700 "$HOME/.local/share/redtide/out/web"
     nix-store --realise "$REDTIDE_RUNTIME" --add-root "$HOME/.local/share/redtide/runtime"
     install -m700 out/redtide-server "$HOME/.local/share/redtide/out/"
+    install -Dm600 out/plugins/release-details.wasm "$HOME/.local/share/redtide/out/plugins/release-details.wasm"
     install -m600 out/web/{index.html,redtide.js,renderer.js,ui.wgsl,LICENSE.blood-ui,app.webmanifest,icon.svg,icon-192.png,icon-512.png} "$HOME/.local/share/redtide/out/web/"
     if test -f out/redtide.apk; then install -m600 out/redtide.apk "$HOME/.local/share/redtide/out/"; fi
     install -m644 deploy/redtide.service "$HOME/.config/systemd/user/"

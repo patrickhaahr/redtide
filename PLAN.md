@@ -11,7 +11,7 @@ Use Blood for the application, including the browser bridge. Share the UI and pl
 | Accounts | Viewer registration, saved signup policy with deployment overrides, persistent sessions, account management and isolated history |
 | Player | Audio selection, external SRT and embedded captions, subtitle timing, volume, mute, speed, keyboard and fullscreen controls |
 | Episodes | Season browsing, watched state, manual completion, next episode and optional autoplay |
-| Library | Film and series details, shelves, local NFO fields and JPEG artwork, frame extraction and search |
+| Library | Film and series details, shelves, local NFO fields and JPEG artwork, frame extraction, search and optional [metadata plugins](plugins/README.md) |
 | Delivery | Direct byte ranges, compatible track copying, video size limits, VA-API with software fallback and accurate converted seeks |
 | Operations | Multiple roots, periodic scans, offline folders, device and stream activity, storage totals, verified daily snapshots and restore |
 | Android | Native touch controls, portrait and landscape layouts, background pause, private HTTPS build and emulator build |
@@ -27,7 +27,7 @@ Follow the [verification guide](.agents/skills/verify-redtide/SKILL.md) with gen
 - [x] Use a Pixel 7a for playback, caption selection, Home and return, landscape, episode progression and library access through private HTTPS. The playback run used a forwarded fixture. The private HTTPS check covered sign-in and the mounted library.
 - [ ] Verify playback through private HTTPS on the final phone build, audible output on physical speakers and interruptions from calls. The final testing scope uses the emulator and the Pixel checks already completed.
 
-Plugin loading, online metadata providers, iOS and TV packaging, downloads, watch parties, recommendations and music or photo libraries are outside this release.
+Online metadata providers, iOS and TV packaging, downloads, watch parties, recommendations and music or photo libraries are outside this release.
 
 ## Foundation milestones
 

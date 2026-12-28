@@ -143,7 +143,10 @@ pub fn main() -> u8 {
                 }
             }
         } else { .None }
-        let state = maintenance(forced)
+        let bundled = std.sys.Env.var_non_empty("REDTIDE_PLUGIN_ROOT") ?? "out/plugins"
+        let local = if args.len() > 1 { std.path.join(std.path.parent(args[1]) ?? "", "plugins") } else { "" }
+        let state = maintenance(forced, bundled, local)
+        defer close_maintenance(move state)
         run(args.view_of(), state) catch {
             std.sys.IoError { kind, path, .. } => {
                 std.sys.Stdio.eprintln("I/O error ($kind) $path")

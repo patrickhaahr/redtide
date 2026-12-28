@@ -1,0 +1,5 @@
+Package {
+    name: "release_info"
+    entry: "release_info.main"
+    caps: [.Stdio]
+}

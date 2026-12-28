@@ -12,6 +12,7 @@ pub enum Change {
     Access(u64)
     Revoke(u64)
     Folder(u64)
+    Plugin(u64)
     Scan
     Backup
 }
@@ -67,11 +68,12 @@ priv fn can_manage(s: SettingsState, change: Change) -> bool {
         .Add => data.admin && s.tab is .Users
         .Signups(allow) => data.admin && s.tab is .Users && !data.signups_managed && data.allow_signups != allow
         .Reset(i) | .Access(i) => data.admin && s.tab is .Users && i < data.users.len() && data.users[i].username != data.username
-        .Scan | .Backup | .Folder(_) => {
+        .Scan | .Backup | .Folder(_) | .Plugin(_) => {
             let .Some(activity) = s.activity else { return false }
             if !data.admin || !(s.tab is .Server) { return false }
             match change {
                 .Folder(i) => !activity.scanning && i < activity.folders.len()
+                .Plugin(i) => !activity.scanning && i < activity.plugins.len()
                 .Scan => !activity.scanning
                 _ => true
             }
@@ -112,6 +114,13 @@ priv fn submit_settings(mut m: Model, change: Change) {
             let folder = activity.folders[i]
             ("/api/folder", std.json.encode(protocol.FolderToggle { root: folder.root.clone(), enabled: !folder.enabled }))
         }
+        .Plugin(i) => {
+            let .Some(activity) = m.settings.activity else { return }
+            let plugin = activity.plugins[i]
+            ("/api/plugins", std.json.encode(protocol.PluginToggle {
+                id: plugin.id.clone(), enabled: plugin.status is .Disabled
+            }))
+        }
         .Scan => ("/api/rescan", "")
         .Backup => ("/api/backup", "")
     }
@@ -133,7 +142,7 @@ priv fn manage(mut m: Model, msg: Manage) {
             m.settings.notice = ""
             return
         }
-        let stale = m.settings.stale || m.settings.phase is .Saving { change: .Folder(_) | .Scan, .. }
+        let stale = m.settings.stale || m.settings.phase is .Saving { change: .Folder(_) | .Plugin(_) | .Scan, .. }
         m.settings = SettingsState {}
         if stale { refresh(mut m) } else { m.session = .Library }
         return
@@ -179,6 +188,7 @@ priv fn changed_notice(change: Change) -> str {
         .Access(_) => "Access updated."
         .Revoke(_) => "Device signed out."
         .Folder(_) => "Folder updated."
+        .Plugin(_) => "Plugin setting saved."
         .Scan => "Scan complete."
         .Backup => "Backup created."
     }
@@ -194,7 +204,7 @@ priv fn rejected_notice(change: Change, status: u16) -> str {
         403 => "You no longer have permission for this action."
         404 => "No longer available. Refresh settings."
         409 if change is .Add => "That username is already in use."
-        409 if change is .Scan | .Folder(_) => "A scan is already running."
+        409 if change is .Scan | .Folder(_) | .Plugin(_) => "A scan is already running."
         409 => "Conflicting change. Refresh settings."
         _ if change is .Backup => "Backup failed. Try again."
         _ if change is .Scan | .Folder(_) => "Scan failed. Check your media folders."
@@ -216,14 +226,14 @@ priv fn settings_response(mut m: Model, id: u32, status: u16, body: str) -> bool
         if status == 204 {
             m.settings.notice = changed_notice(change)
             m.settings.username = ""
-            if change is .Folder(_) | .Scan { m.settings.stale = true }
+            if change is .Folder(_) | .Plugin(_) | .Scan { m.settings.stale = true }
             load_settings(mut m)
         } else {
             m.settings.phase = if change is .Password | .Add | .Reset(_) && (status == 400 || status == 403 || status == 409) {
                 .Editing(change)
             } else { .Ready }
             m.settings.notice = rejected_notice(change, status)
-            if change is .Scan | .Folder(_) && (status == 0 || status >= 500) { m.settings.stale = true }
+            if change is .Scan | .Folder(_) | .Plugin(_) && (status == 0 || status >= 500) { m.settings.stale = true }
             if change is .Signups(_) && status == 403 { load_settings(mut m) }
             if m.settings.tab is .Server && (status == 409 || status >= 500) { load_settings(mut m) }
         }

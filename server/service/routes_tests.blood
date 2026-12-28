@@ -131,6 +131,7 @@ test "authenticated routes isolate progress, police media IDs and revoke stream 
         credentials.init()?
         storage.migrate("library.db")?
         let scanning = maintenance()
+        defer close_maintenance(move scanning)
         let dir = std.r#test.TempDir.with_prefix("redtide-api")?
         defer std.r#test.TempDir.close_quiet(move dir)
         exercise(dir.path(), scanning)?

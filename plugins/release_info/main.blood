@@ -1,0 +1,75 @@
+namespace release_info
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Request {
+    version: u32
+    names: Vec<str>
+}
+
+@derive(std.Json)
+struct Response {
+    version: u32
+    descriptions: Vec<str>
+}
+
+priv fn label(previous: str, word: str) -> str {
+    match word {
+        "480p" | "576p" | "720p" | "1080i" | "1080p" | "1440p" => word.clone()
+        "2160p" | "4k" | "uhd" => "2160p"
+        "4320p" | "8k" => "4320p"
+        "h265" | "x265" | "hevc" => "HEVC"
+        "265" if previous == "h" => "HEVC"
+        "h264" | "x264" | "avc" => "H.264"
+        "264" if previous == "h" => "H.264"
+        "av1" => "AV1"
+        "vp9" => "VP9"
+        "hdr" => "HDR"
+        "hdr10" => "HDR10"
+        "hdr10+" | "hdr10plus" => "HDR10+"
+        "dolbyvision" | "dovi" | "dv" => "Dolby Vision"
+        "vision" if previous == "dolby" => "Dolby Vision"
+        "webdl" => "WEB-DL"
+        "dl" if previous == "web" => "WEB-DL"
+        "webrip" => "WEBRip"
+        "rip" if previous == "web" => "WEBRip"
+        "bluray" => "BluRay"
+        "ray" if previous == "blu" => "BluRay"
+        "hdtv" => "HDTV"
+        _ => ""
+    }
+}
+
+priv fn description(name: str) -> str {
+    let source = name.ascii_lower_str()
+    let tags: Vec<str> = []
+    let previous = ""
+    let start = 0u64
+    for end in 0..source.len + 1 {
+        let b = if end < source.len { source.byte(end) } else { 0u8 }
+        if b >= 128 || std.text.is_ascii_alnum(b) { continue }
+        if end > start {
+            let word = source[start..end].clone()
+            if b == '+' && word == "hdr10" { word.push("+") }
+            let tag = label(previous, word)
+            if !tag.is_empty() && !tags.contains(tag) { tags.push(move tag) }
+            previous = move word
+        }
+        start = end + 1
+    }
+    if tags.contains("HDR10+") { tags.retain { tag => tag != "HDR" && tag != "HDR10" } }
+    else if tags.contains("HDR10") { tags.retain { tag => tag != "HDR" } }
+    std.text.join(tags, " · ")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        let bytes = std.sys.Stdio.read_all_bytes(2_097_152) ?? return 1
+        let request = std.json.decode_bytes<Request>(bytes.view_of()) ?? return 2
+        if request.version != 1 || request.names.len() > 4096 { return 3 }
+        let descriptions = request.names.map { name => description(name) }
+        let response = Response { version: 1, descriptions: move descriptions }
+        std.sys.Stdio.write_out(std.json.encode(response)) ?? return 4
+        0
+    }
+}

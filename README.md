@@ -71,6 +71,12 @@ shows/Coast/Season 01/Coast S01E01.en.forced.srt
 
 Redtide reads local NFO fields including title, plot, premiere or air date, season and episode. It also recognizes `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. With no artwork, it extracts frames on demand. No external metadata account is needed. Keep the SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
 
+## Metadata plugins
+
+In **Settings → Server → Metadata plugins**, enable **Release details** to fill missing descriptions with resolution, codec and other tags from filenames. Existing NFO descriptions stay in place. All plugins start disabled. An administrator can switch them on or off while the server is running.
+
+Place additional WASI modules in a private `plugins` folder next to the SQLite file and choose **Scan now**. See the [Blood example and plugin protocol](plugins/README.md) for installation, the data each plugin receives and resource limits.
+
 ## Playback formats
 
 | Client | Delivery |

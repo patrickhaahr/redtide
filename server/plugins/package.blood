@@ -1,0 +1,9 @@
+Package {
+    name: "plugins"
+    caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "protocol" }
+        Dep { name: "storage", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+}
