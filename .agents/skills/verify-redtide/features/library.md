@@ -24,7 +24,7 @@ For an upgrade, use the version 11 server to save a poster and a manual override
 
 For online verification use only public sample titles in a separate disposable library. Give the fixture movie the title Inception and year 2010 and use Sherlock and 2010 in the show NFO. Start with `REDTIDE_AUTO_POSTERS=true`. Expect one match per title and a single series cover shared by both episodes. On a phone layout and desktop, search by title and by `tt1475582`, select a different series poster and confirm both episodes change. Verify **Restore default** and the same session after restart. Disable automatic lookup for other fixtures.
 
-Hold the initial poster details request, enter a different title and submit Search. Release the request and confirm the search uses the typed query. Hold a selection request and verify the preview takes the place of the old cover immediately. Return a 409 and check that the original cover and choices are restored. Retry the choice and confirm it persists.
+Hold the initial poster details request, enter a different title and submit Search. Release the request and confirm the search uses the typed query. Hold a selection request and verify the preview takes the place of the old cover immediately. Return a 409 and check that the original cover and choices are restored. Retry the choice and confirm it persists. The selected preview should stay visible without a second image request. Unrelated covers and episode frames should still be cached. For series artwork, compare the saved images for two episodes as the other viewer.
 
 ## Mobile web scrolling
 

@@ -21,7 +21,7 @@ enum PosterPhase {
 
 struct PosterEditor {
     phase: PosterPhase = .Closed
-    background_saves: Vec<u32> = []
+    background_saves: Vec<(u32, u64)> = []
     index: u64 = 0
     query: str = ""
     info: protocol.PosterInfo = protocol.PosterInfo {}
@@ -32,7 +32,7 @@ struct PosterEditor {
 priv fn replace_editor(mut current: PosterEditor, move next: PosterEditor) {
     next.background_saves = std.mem.take(mut current.background_saves)
     if current.phase is .Pending { id, job } && job is .Upload | .Choose(_) | .Reset {
-        next.background_saves.push(id)
+        next.background_saves.push((id, current.index))
     }
     current = move next
 }
@@ -88,9 +88,9 @@ priv fn poster_action(mut m: Model, action: PosterAction) {
 }
 
 priv fn poster_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
-    if m.posters.background_saves.contains(id) {
-        m.posters.background_saves.retain { pending => pending != id }
-        if status == 200 { m.art_epoch += 1 }
+    if m.posters.background_saves.find_index({ pending => pending.0 == id }) is .Some(i) {
+        let (_, index) = m.posters.background_saves.remove(i) ?? return false
+        if status == 200 || status == 0 { update_poster(mut m, index) }
         return true
     }
     let .Pending { id: pending, job } = m.posters.phase else { return false }
@@ -105,15 +105,22 @@ priv fn poster_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
         }
         m.posters.matches = move results.matches
         if m.posters.matches.is_empty() { m.posters.notice = "No matches. Try a different title." }
+    } else if status == 0 && (job is .Choose(_) | .Upload | .Reset) {
+        update_poster(mut m, m.posters.index)
+        m.posters.notice = "Could not confirm the save. Refresh to check the poster."
     } else if status == 200 {
         m.posters.info = std.json.decode<protocol.PosterInfo>(body) ?? {
+            if !(job is .Inspect { .. }) { update_poster(mut m, m.posters.index) }
             m.posters.notice = "Refresh to check the current poster."
             return true
         }
         if job is .Inspect { search } {
             if search { poster_action(mut m, .Search) }
         } else {
-            m.art_epoch += 1
+            let preview = if job is .Choose(i) && m.posters.info.imdb == m.posters.matches[i].imdb {
+                art_id(m, art_slot(i, .Candidate)) ?? 0
+            } else { 0 }
+            update_poster(mut m, m.posters.index, preview)
             m.posters.matches.clear()
             m.posters.notice = if job is .Reset { "Default poster restored." } else { "Poster saved for everyone." }
         }

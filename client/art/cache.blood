@@ -76,6 +76,39 @@ priv fn upload(cache: Cache, mut model: app.Model, host: u64, id: i64, img: imag
     true
 }
 
+priv fn refresh_art(mut cache: Cache, mut model: app.Model, host: u64, token: str) needs { ui.WindowHost } {
+    let same_user = cache.token == token
+    let images = std.mem.take(mut model.artwork)
+    for entry in move images {
+        let next = if same_user { app.retained_art(model, entry.epoch, entry.item_id) } else { 0 }
+        if entry.image.is_none() { continue }
+        if next != 0 {
+            entry.item_id = next
+            entry.epoch = model.art_epoch
+            model.artwork.push(move entry)
+        } else if host != 0 {
+            let _ = ui.WindowHost.release_image(host, entry.image.raw.to_u64())
+        }
+    }
+    let posters = std.mem.take(mut cache.posters)
+    for poster in move posters {
+        if !same_user { continue }
+        poster.id = app.retained_art(model, cache.art_epoch, poster.id)
+        if poster.id != 0 { cache.posters.push(move poster) }
+    }
+    for i in 0..cache.loaders.len() {
+        if cache.loaders[i].load is .Fetching(id) && (!same_user || app.retained_art(model, cache.art_epoch, id) != id) {
+            cache.loaders[i].load = .Discarding
+        }
+    }
+    cache.previous.clear()
+    cache.art_epoch = model.art_epoch
+    if !same_user {
+        std.text.zeroize(mut cache.token)
+        cache.token = token.clone()
+    }
+}
+
 pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene<app.Msg>, token: str)
     -> bool needs { ui.WindowHost } {
     let before = model.artwork.len()
@@ -83,15 +116,8 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
     std.mem.swap(mut cache.previous, mut cache.visible)
     cache.visible.clear()
     if cache.token != token || cache.art_epoch != model.art_epoch {
-        cache.art_epoch = model.art_epoch
-        cache.posters.clear()
-        cache.previous.clear()
-        changed = retain(mut model, host, cache.visible)
-        for i in 0..cache.loaders.len() {
-            if !(cache.loaders[i].load is .Idle) { cache.loaders[i].load = .Discarding }
-        }
-        std.text.zeroize(mut cache.token)
-        cache.token = token.clone()
+        refresh_art(mut cache, mut model, host, token)
+        changed = before != model.artwork.len()
     }
     if host != 0 && !cache.token.is_empty() && !cache.origin.is_empty() && !cache.loaders.is_empty() {
         for surface in scene.surfaces() {

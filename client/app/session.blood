@@ -124,7 +124,7 @@ priv fn refresh(mut m: Model, retries: u32 = 0) {
 
 priv fn clear_session(mut m: Model, notice: str) {
     close(mut m, .Idle)
-    if !(m.session is .SigningOut(_)) { m.art_epoch += 1 }
+    if !(m.session is .SigningOut(_)) { reset_art(mut m) }
     if !m.library.username.is_empty() { m.viewer_root = "home-${m.next_id}" }
     m.session = .SignIn
     m.signup = .Checking(request(mut m, "GET", "/api/signup", ""))
@@ -238,7 +238,7 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
             }
             m.session = .Library
             m.posters = PosterEditor {}
-            m.art_epoch += 1
+            reset_art(mut m)
             update_tiles(mut m.browse, m.library.items)
         }
         .SigningOut(pending) if id == pending => {

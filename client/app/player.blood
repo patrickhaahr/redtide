@@ -96,6 +96,7 @@ pub struct Model {
     pub options: Options = Options {}
     pub artwork: Vec<Artwork> = []
     pub art_epoch: u32 = 0
+    art_change: ArtworkChange = .Reset
     posters: PosterEditor = PosterEditor {}
     pub fullscreen_available: bool = false
     pub fullscreen: bool = false
@@ -188,7 +189,7 @@ priv fn transition(mut m: Model, msg: Msg) {
         }
         .Login => login(mut m)
         .Logout => if can_browse(m) || m.session is .Unavailable | .Settings {
-            m.art_epoch += 1
+            reset_art(mut m)
             m.settings = SettingsState {}
             m.posters = PosterEditor {}
             m.saves.clear()

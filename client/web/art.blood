@@ -42,13 +42,30 @@ priv fn show_image(mut s: State, mut js: browser.Scope, id: i64, current: bool) 
     img
 }
 
+priv fn refresh_images(mut ids: Vec<i64>, model: app.Model, epoch: u32, mut js: browser.Scope) needs { browser.Host } {
+    let old = std.mem.take(mut ids)
+    for id in old {
+        let next = app.retained_art(model, epoch, id)
+        if next == id {
+            ids.push(id)
+            continue
+        }
+        let img = js.element("art-$id")
+        if next != 0 && js.get(img, c"complete") == browser.TRUE && js.read(img, c"naturalWidth") > 0.0 && js.element("art-$next") == browser.NULL {
+            js.set_text(img, c"id", "art-$next")
+            ids.push(next)
+        } else {
+            js.set(img, c"onload", browser.NULL)
+            let _ = js.call(img, c"remove", [])
+        }
+    }
+}
+
 fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     if s.art_epoch != s.model.art_epoch {
+        refresh_images(mut s.recent_art, s.model, s.art_epoch, mut js)
+        refresh_images(mut s.art, s.model, s.art_epoch, mut js)
         s.art_epoch = s.model.art_epoch
-        s.art.clear()
-        s.recent_art.clear()
-        let parent = js.element("art")
-        let _ = js.call(parent, c"replaceChildren", [])
     }
     let previous = std.mem.take(mut s.art)
     for slot in s.surface.win.surfaces() {
@@ -68,6 +85,8 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
             let bottom = std.num.max(0.0, r.y + r.h - clip.y - clip.h)
             let left = std.num.max(0.0, clip.x - r.x)
             js.set_text(style, c"clipPath", "inset(${top}px ${right}px ${bottom}px ${left}px)")
+        } else {
+            js.set_text(style, c"clipPath", "")
         }
     }
     for id in previous {
