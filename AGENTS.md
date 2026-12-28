@@ -1,5 +1,6 @@
 # Redtide development
 
+- For installation or upgrades, start with [INSTALL.md](INSTALL.md). Choose one of the [Nix](deploy/nix.md) or [Docker Compose](deploy/compose.md) guides, check for existing state before creating an administrator and run the [handoff checks](INSTALL.md#verify-the-installation).
 - Follow the [Redtide verification skill](.agents/skills/verify-redtide/SKILL.md) for private end-to-end checks, release builds, recovery and cleanup. The feature map includes selectors and the generated two-track library.
 
 - Keep application logic and browser bindings in Blood. Use the pinned Blood renderer and platform hosts, Emscripten's runtime, libmpv, libsodium, FFmpeg and ffprobe. Keep build output in `out/`. The Nix environment pins Blood 0.0.25. Keep the root and Android package locks aligned with that revision.

@@ -4,32 +4,34 @@ Redtide serves a private movie and TV library to a browser, a Linux desktop or a
 
 The server, clients and browser bindings are written in [Blood](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). All clients share the `pkg/ui` screens and player state. The WebAssembly build uses Emscripten's generated JavaScript runtime and Blood's upstream renderer. Native clients use libmpv. Redtide has no handwritten JavaScript, Java, Kotlin or C.
 
+## Install Redtide
+
+Start with the [installation checklist](INSTALL.md). It covers new and existing libraries, creating the first administrator and checking the running server.
+
+| Deployment | Guide |
+| --- | --- |
+| NixOS machine with a persistent user service | [NixOS module](deploy/nix.md#nixos-user-service) |
+| x86-64 Linux with Nix and a foreground server | [Native Nix package](deploy/nix.md) |
+| x86-64 Linux with Docker Engine and Compose | [Docker Compose](deploy/compose.md) |
+
+Keep the server private. It listens on [127.0.0.1:8787](http://127.0.0.1:8787/) by default. **Viewer signup starts open** and gives access to the full shared library. [Choose a signup policy](INSTALL.md#signup-policy) before connecting other devices.
+
 ## Try it locally
 
-Use an x86-64 Linux machine with Nix. The desktop player needs Wayland and Vulkan. For audio, use PipeWire or PulseAudio. The browser needs H.264 and AAC support. It uses hardware WebGPU when available and Blood’s Canvas 2D renderer otherwise. For a permanent installation, see the [NixOS service](#run-as-a-nixos-user-service). The development commands below use [devenv](https://devenv.sh/) and Nushell from the repository root.
+For a development demo on x86-64 Linux, run these Nushell commands from the repository root with [devenv](https://devenv.sh/). Use an unused port and a separate browser profile. This creates a temporary database and a test movie without touching an installed library.
 
 ```nu
 devenv shell -- just build
 devenv shell -- just fixture
-mkdir ~/.local/share/redtide
-chmod 700 ~/.local/share/redtide
-./out/redtide-server user-add ~/.local/share/redtide/library.sqlite alex
-devenv shell -- ./out/redtide-server serve ~/.local/share/redtide/library.sqlite out/library
+let demo = (mktemp -d -t redtide-demo.XXXXXXXX)
+let db = ($demo | path join library.sqlite)
+./out/redtide-server user-add $db alex
+devenv shell -- ./out/redtide-server serve $db out/library 18987
 ```
 
-The password prompt hides input. The fixture is a 128-second test pattern with a quiet tone. To use your videos, skip the fixture command and replace `out/library` with a trusted folder such as `~/Videos`. Run the server inside the development environment so it can find FFmpeg, ffprobe, mpv and Wasmtime.
+Choose a password at the hidden prompt. Open [the demo](http://127.0.0.1:18987/) and sign in as `alex`. Stop it with Ctrl+C. To try episodes, alternate audio and subtitles, run `devenv shell -- just fixture-series` and serve `out/verification/library` on the same demo port.
 
-Open [Redtide in the browser](http://127.0.0.1:8787/) or run the desktop client from another terminal in the same directory.
-
-```nu
-./out/redtide
-```
-
-The first account is the administrator. To try the episode picker, two audio tracks and captions, use `devenv shell -- just fixture-series` and serve `out/verification/library` instead. For multiple libraries, pass each separate directory before the optional port.
-
-```nu
-devenv shell -- ./out/redtide-server serve ~/.local/share/redtide/library.sqlite ~/Movies ~/Shows 8787
-```
+The desktop player needs Wayland and Vulkan, with PipeWire or PulseAudio for sound. Run `./out/redtide 18987` from another terminal. The browser needs H.264 and AAC support. It uses hardware WebGPU when available and Blood’s Canvas 2D renderer otherwise.
 
 ## Watching
 
@@ -45,7 +47,7 @@ devenv shell -- ./out/redtide-server serve ~/.local/share/redtide/library.sqlite
 - To enforce a setting, use `services.redtide.allowSignups = false;` in NixOS or set `REDTIDE_ALLOW_SIGNUPS` to `"false"` for the server process or container. Use `true` to enforce open signups. Explicit values lock the control. Set the Nix option to `null` or leave the environment variable empty or unset and restart to restore the saved choice.
 - Add viewers under **Settings → Users**. The administrator can disable accounts and reset passwords. A viewer can change their own password. To add an account from the terminal, stop the server and use `user-add` with the same database. Usernames are case-insensitive and accept 1–64 ASCII letters, digits, periods, underscores or hyphens. Passwords accept 1–1024 bytes of UTF-8 without control characters or line separators.
 - Sign in separately on each device. Sessions last 30 days unless revoked. **Settings → Devices** shows active playback and lets you sign out a device. Administrators can manage all sessions. Tabs share a browser cookie, so use separate profiles for simultaneous accounts. The Linux client saves its session in a private file under `$XDG_STATE_HOME/redtide`, defaulting to `~/.local/state/redtide`.
-- The server listens on `127.0.0.1` and serves the browser files from `out/web`. To change the port, append the same number to the server's `serve` command and `./out/redtide`. Use the matching port in your browser.
+- The packaged server includes the web player. A development build reads `out/web` from the working directory. When changing the server port, use the same port in your browser and pass it to the Linux player as `redtide PORT`.
 - The Linux client connects to loopback. For a phone or another computer, use a trusted HTTPS proxy such as Tailscale Serve on the server machine. Forward to `http://127.0.0.1:8787`, preserve the original Host header and restrict access to your private network. Keep the service off the public internet.
 - Open the private HTTPS address on your phone. The web client has a home screen icon, swipe scrolling, touch seeking and landscape playback. Playback requires a connection to the server.
 
@@ -102,77 +104,6 @@ Open **CC** or **Playback settings → Subtitles** on any client. Choose a langu
 Use embedded tracks or matching `.srt`, `.ass` or `.ssa` files up to 4 MiB beside the video. A forced track is eligible for automatic selection when you have no saved subtitle language.
 
 Burn-in uses mpv, libass and software H.264/AAC encoding on the server. It takes one of the three conversion slots and can use substantial CPU on high-resolution video. The packaged server includes DejaVu and Noto CJK fallback fonts. Redtide waits half a second after the last timing adjustment before replacing a burned stream. If that stream fails, the player tries once without captions and keeps the saved language. The original file stays unchanged.
-
-## Docker Compose
-
-The [Compose guide](deploy/compose.md) builds a local image with Nix and runs the same packaged server on x86-64 Linux. The service runs as a non-root user, binds to loopback, reads media from a read-only mount and keeps its database and plugins under `/data`. It accepts the same `REDTIDE_ALLOW_SIGNUPS` override.
-
-## Native Nix package
-
-The [flake](flake.nix) builds the server, web player and Linux desktop player on x86-64 Linux. The package includes its web assets and locates FFmpeg and ffprobe automatically. No development shell is needed to run it. From the checkout, with Nix flakes enabled, run
-
-```nu
-let source = $"git+file://(pwd)"
-mkdir out
-nix build $source --out-link out/nix
-nix flake check $source
-```
-
-For a **new** library, run the following as the Linux user who will run Redtide. Use a trusted folder in place of `~/Videos`. The first Redtide username can differ from the Linux username.
-
-```nu
-mkdir ~/.local/share/redtide
-chmod 700 ~/.local/share/redtide
-./out/nix/bin/redtide-server user-add ~/.local/share/redtide/library.sqlite alex
-./out/nix/bin/redtide-server serve ~/.local/share/redtide/library.sqlite ~/Videos
-```
-
-Open [the web player](http://127.0.0.1:8787/) or run `./out/nix/bin/redtide`. Use `nix develop $"git+file://(pwd)"` for an interactive Blood development shell. The flake also exposes the server CLI through `nix run $"git+file://(pwd)#server"`.
-
-## Run as a NixOS user service
-
-Add the Redtide checkout to your NixOS flake inputs. Use an absolute path to a committed checkout on the machine that evaluates the configuration.
-
-```nix
-inputs.redtide.url = "git+file:///home/alex/dev/redtide";
-inputs.redtide.inputs.nixpkgs.follows = "nixpkgs";
-```
-
-Import the [module](nix/module.nix) in your host configuration. Here `inputs` refers to the flake inputs. Replace `alex` with the existing Linux account that owns the database.
-
-```nix
-{
-  imports = [ inputs.redtide.nixosModules.default ];
-  users.users.alex.linger = true;
-  services.redtide = {
-    enable = true;
-    user = "alex";
-    mediaDirectories = [ "/mnt/media" ];
-    allowSignups = null;
-    port = 8787;
-  };
-}
-```
-
-The unit runs as that user, binds to loopback and reads `~/.local/share/redtide/library.sqlite`. It skips startup if that file is missing. To set up the first administrator, use the package instructions above and stop the foreground server before starting the service. Lingering lets the service start at boot without a desktop login. Keep the database on local disk. Configure private HTTPS separately.
-
-On a share marked by a regular `.media-online` file, Redtide indexes only the `movies` and `shows` directories. If the marker disappears, the library goes offline and scans retry automatically. A read-only mount is sufficient.
-
-For an [existing library](#upgrading-an-existing-library), keep its folder order and database. A manually installed `~/.config/systemd/user/redtide.service` takes precedence over the NixOS unit. Before switching, preserve that unit for rollback and move it and its enablement link out of the systemd search path. Once the host configuration is active, reload the user manager and check the running unit.
-
-```nu
-systemctl --user daemon-reload
-systemctl --user restart redtide
-systemctl --user show redtide -p FragmentPath -p ActiveState -p ExecStart
-```
-
-Expect an active service using the Nix store executable. Update the Redtide input and rebuild the host for each release. The older `just deploy` recipe is for manual installations only. It refuses to overwrite a managed unit.
-
-The signed Android download stays outside the Nix store. To offer an APK built for this server, copy it separately. The service reads the new file without a restart.
-
-```nu
-install -Dm600 out/redtide.apk ~/.local/share/redtide/out/redtide.apk
-```
 
 ## Build the Android APK
 
