@@ -49,7 +49,8 @@ priv fn folder_year(path: str, series: str) -> u32 {
     let parts = path.split("/")
     for i in 0..(parts.len() - 1) {
         let (name, year) = headline(words(parts[i]).view_of())
-        if year > 0 && ((i == 1 && parts[0] == "shows") || name.eq_ignore_ascii_case(series)) { return year }
+        if i == 1 && parts[0] == "shows" { return year }
+        if year > 0 && name.eq_ignore_ascii_case(series) { return year }
     }
     0
 }

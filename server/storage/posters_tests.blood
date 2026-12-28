@@ -227,6 +227,26 @@ test "a series search combines sibling metadata and its poster covers every comp
     }
 }
 
+test "dated season folders beneath an undated show share one poster after rescans" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let files = [
+            File { title: "S01E01", path: "shows/Orbit/Orbit.2018.S01/S01E01.mkv", identity: "pilot" }
+            File { title: "S02E01", path: "shows/Orbit/Orbit.2020.S02/S02E01.mkv", identity: "later" }
+        ]
+        rescan(files)?
+        let missing = missing_posters(1)?
+        assert missing.len() == 1 && missing[0].year == 0
+        auto_poster(missing[0], .Some(matched_poster()), 2)?
+        rescan(files)?
+        assert missing_posters(3)?.is_empty()
+        for episode in list(1)? {
+            let item = poster_subject(episode.id)? ?? fail sql.Error.NotFound
+            assert (poster(item)? ?? fail sql.Error.NotFound).source == "auto"
+        }
+    }
+}
+
 test "incompatible series identifiers and remake years do not trigger a shared automatic lookup" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
