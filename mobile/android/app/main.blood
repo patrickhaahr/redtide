@@ -91,7 +91,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, _re
         if background { app.suspend_playback(mut s.model) }
         perform(mut s, handle, background)
         if kind == ui.engine.EV_TICK {
-            if playback.update(mut s.player, mut s.model, handle) { s.surface.inner.window.invalidate() }
+            if playback.update(mut s.player, mut s.model, handle, s.surface.inner.window) { s.surface.inner.window.invalidate() }
             let keys = s.keys
             s.surface.frame_with(s.model, handle, |m: app.Model, mut v: ui.View<app.Msg>| { keyboard.draw(m, mut v, keys) })
             if art.update(mut s.cache, mut s.model, handle, s.surface.inner.window, s.client.token) {

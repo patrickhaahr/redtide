@@ -57,7 +57,7 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
             scene.invalidate()
         }
         if !running { break }
-        if playback.update(mut player, mut model, handle) { scene.invalidate() }
+        if playback.update(mut player, mut model, handle, scene) { scene.invalidate() }
         let kind = scene.step_host_with(model, mut window, app.draw)
         if !(kind is .Idle) || window.has_pending_submit() {
             let _ = window.present(mut scene, kind, scene.wants_frame())

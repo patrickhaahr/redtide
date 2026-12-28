@@ -57,15 +57,15 @@ priv fn settle(mut p: Player) needs { Mpv, std.sys.Clock } {
     assert p.poll() is .Paused
 }
 
-priv fn expect_text(mut p: Player, visible: bool) needs { Mpv, std.sys.Clock } fails { Error } {
+priv fn expect_text(mut p: Player, visible: bool, scale: u64 = 20) needs { Mpv, std.sys.Clock } fails { Error } {
     let deadline = std.perf.now_ns() + 3_000_000_000
-    let pixels = std.bytes.Bytes.zeroed(320 * 180 * 4)
+    let pixels = std.bytes.Bytes.zeroed(scale * 16 * scale * 9 * 4)
     while std.perf.now_ns() < deadline {
         assert p.poll() is .Paused
         let frame = pixels.slice_mut(0, pixels.len())
-        if p.render(mut frame, 320, 180)? {
+        if p.render(mut frame, scale * 16, scale * 9)? {
             let white = false
-            for i in 0u64..320 * 180 {
+            for i in 0u64..frame.len / 4 {
                 if frame[i * 4] > 160 { white = true; break }
             }
             if white == visible { return }
@@ -126,7 +126,9 @@ test "resuming partway through an indexed Matroska cue draws the active caption"
         defer player.close()
         player.pause(true)?
         settle(mut player)
-        expect_text(mut player, true)?
+        for scale in 12u64..33 {
+            expect_text(mut player, true, scale)?
+        }
     }
 }
 

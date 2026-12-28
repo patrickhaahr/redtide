@@ -34,9 +34,13 @@ priv fn settings(o: app.Options) -> decoder.Settings {
     }
 }
 
-priv fn frame_size(platform: Platform, width: u64, height: u64) -> (u64, u64) {
+priv fn frame_size(platform: Platform, width: u64, height: u64, stage: ui.Rect, density: f32) -> (u64, u64) {
     let max_height = if platform is .Android { 1080u64 } else { 2160u64 }
-    let scale = std.num.min(max_height / 9, std.num.max((width + 15) / 16, (height + 8) / 9))
+    let source = std.num.max((width + 15) / 16, (height + 8) / 9)
+    let display = if density > 0.0 {
+        std.f32.ceil(std.num.min(stage.w * density / 16.0, stage.h * density / 9.0)).to_u64()
+    } else { source }
+    let scale = std.num.min(max_height / 9, std.num.min(source, std.num.max(1u64, display)))
     (scale * 16, scale * 9)
 }
 
@@ -115,7 +119,7 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
     }
 }
 
-priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Platform)
+priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Platform, stage: Option<ui.Rect>)
     -> bool needs { decoder.Mpv, ui.WindowHost } fails { decoder.Error } {
     let elapsed = std.perf.now_ns() - active.opened_ns
     let status: app.Status = match active.decoder.poll() {
@@ -136,9 +140,11 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
         app.caption_failed(mut model, active.epoch)
         changed = true
     }
-    if handle != 0 && (status is .Playing || status is .Paused) {
+    if handle != 0 && (status is .Playing || status is .Paused) && stage is .Some(rect) {
+        let metrics: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
+        let density = if ui.WindowHost.window_display(handle, mut metrics) == 1 { metrics[0].scale } else { 0.0 }
         let (w, h) = active.decoder.dimensions()
-        let (width, height) = frame_size(platform, w, h)
+        let (width, height) = frame_size(platform, w, h, rect, density)
         let bytes = width * height * 4
         if active.pixels.len() != bytes { active.pixels = std.bytes.Bytes.zeroed(bytes) }
         let frame = active.pixels.slice_mut(0, bytes)
@@ -153,9 +159,11 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
     changed
 }
 
-pub fn update(mut player: Player, mut model: app.Model, handle: u64) -> bool needs { decoder.Mpv, TrustFile, ui.WindowHost } {
+pub fn update(mut player: Player, mut model: app.Model, handle: u64, scene: ui.Scene<app.Msg>)
+    -> bool needs { decoder.Mpv, TrustFile, ui.WindowHost } {
     let .Some(active) = std.mem.replace(mut player.current, .None) else { return false }
-    let changed = match try poll(mut active, mut model, handle, player.platform) {
+    let root = if player.platform is .Android { ui.key("android").child("player") } else { ui.key("player") }
+    let changed = match try poll(mut active, mut model, handle, player.platform, scene.rect_of(root.child("stage"))) {
         .Ok(value) => value
         .Err(_) => {
             app.feedback(mut model, active.epoch, .Failed, 0, 0)
