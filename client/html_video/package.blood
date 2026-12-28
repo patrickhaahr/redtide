@@ -1,0 +1,7 @@
+Package {
+    name: "html_video"
+    caps: []
+    deps: [
+        Dep { name: "browser", allow_ffi: true }
+    ]
+}

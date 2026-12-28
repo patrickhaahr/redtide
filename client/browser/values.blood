@@ -64,6 +64,10 @@ pub fn Bindings.open(b: Bindings) -> Scope {
     Scope { bindings: b }
 }
 
+pub fn Scope.nested(s: Scope) -> Scope {
+    s.bindings.open()
+}
+
 pub fn Scope.close(move s: Scope) needs { Host } {
     for h in s.handles { Host.release(h) }
 }

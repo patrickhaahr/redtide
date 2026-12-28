@@ -1,4 +1,4 @@
-namespace browser
+namespace html_video
 
 test "file positions already include native seeks" {
     let file = Timeline.Direct { start_ms: 90000, duration_ms: 120000 }

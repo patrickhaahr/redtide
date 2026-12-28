@@ -1,4 +1,4 @@
-namespace browser
+namespace html_video
 
 @derive(Copy)
 pub enum Timeline {

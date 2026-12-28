@@ -3,11 +3,11 @@ namespace web
 @derive(Copy)
 enum Playback {
     Idle
-    Open { video: browser.Video, id: i64, options: app.Options }
-    Seeking { video: browser.Video, id: i64, due_ms: f64 }
+    Open { video: html_video.Video, id: i64, options: app.Options }
+    Seeking { video: html_video.Video, id: i64, due_ms: f64 }
 }
 
-fn Playback.current(p: Playback) -> Option<(browser.Video, i64)> {
+fn Playback.current(p: Playback) -> Option<(html_video.Video, i64)> {
     match p {
         .Open { video, id, .. } | .Seeking { video, id, .. } => .Some((video, id))
         .Idle => .None
@@ -64,7 +64,7 @@ priv fn stream_duration(info: protocol.Info, audio: u32) -> u64 {
     if info.stream_ms > 0 { info.stream_ms } else { info.duration_ms }
 }
 
-priv fn source(info: protocol.Info, options: app.Options, id: i64, position_ms: u64) -> (str, browser.Timeline) {
+priv fn source(info: protocol.Info, options: app.Options, id: i64, position_ms: u64) -> (str, html_video.Timeline) {
     let original = direct(info, options)
     let duration_ms = if original { info.duration_ms } else { stream_duration(info, options.audio) }
     let start_ms = if position_ms < duration_ms { position_ms } else { 0 }
@@ -78,7 +78,7 @@ priv fn caption_failed(mut s: State, epoch: u32, mut options: app.Options) {
     s.surface.win.invalidate()
 }
 
-priv fn apply(mut s: State, mut js: browser.Scope, handle: u64, move video: browser.Video, id: i64,
+priv fn apply(mut s: State, mut js: browser.Scope, handle: u64, move video: html_video.Video, id: i64,
     previous: app.Options, move options: app.Options) needs { browser.Host } {
     video.configure(mut js, options.volume, options.muted, options.speed)
     if options.subtitle != previous.subtitle {
@@ -113,7 +113,7 @@ priv fn open_video(mut s: State, mut js: browser.Scope, handle: u64, epoch: u32,
     close_video(mut s, mut js)
     let (url, timeline) = source(s.model.info, options, id, start_ms)
     let container = js.element("surface")
-    let video = browser.Video.open(mut js, container, epoch, url, timeline, s.listener)
+    let video = html_video.Video.open(mut js, container, epoch, url, timeline, s.listener)
     let doc = js.global(c"document")
     s.model.fullscreen_available = js.get(doc, c"fullscreenEnabled") == browser.TRUE ||
         js.get(video.element, c"webkitEnterFullscreen") != browser.UNDEFINED
