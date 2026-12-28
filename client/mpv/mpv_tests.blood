@@ -29,7 +29,7 @@ test "an undersized frame is rejected before the renderer can write it" {
     }
 }
 
-priv fn reply(listener: std.os.Fd, path: str, kind: str, body: [u8]) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+priv fn reply(listener: std.os.Fd, path: str, kind: str, body: [u8], chunked: bool = false) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poller) ?? ()
     std.sys.Poll.register(mut poller, listener.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
@@ -47,8 +47,11 @@ priv fn reply(listener: std.os.Fd, path: str, kind: str, body: [u8]) needs { std
     assert request.contains("X-Format: original\r\n")
     let status = if body.len == 0 { "401 Unauthorized" } else { "200 OK" }
     let ranges = if kind == "video/x-matroska" { "Accept-Ranges: bytes\r\n" } else { "" }
-    std.sys.Net.send(peer, "HTTP/1.1 $status\r\n${ranges}Content-Type: $kind\r\nContent-Length: ${body.len}\r\nConnection: close\r\n\r\n")?
+    let length = if chunked { "Transfer-Encoding: chunked" } else { "Content-Length: ${body.len}" }
+    std.sys.Net.send(peer, "HTTP/1.1 $status\r\n${ranges}Content-Type: $kind\r\n$length\r\nConnection: close\r\n\r\n")?
+    if chunked { std.sys.Net.send(peer, "${std.text.fmt_hex_u64(body.len, 0)}\r\n")? }
     std.sys.Net.send(peer, body)?
+    if chunked { std.sys.Net.send(peer, "\r\n0\r\n\r\n")? }
 }
 
 priv fn settle(mut p: Player) needs { Host, std.sys.Clock } {
@@ -111,6 +114,41 @@ test "a missing desktop audio output does not turn the end of a movie into a str
             let _ = player.render(mut pixels.slice_mut(0, pixels.len()), 320, 180)?
         }
         assert silent
+    }
+}
+
+test "a chunked fragmented MP4 must reach its expected duration before reporting completion" {
+    provide { Host, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
+        let temp = std.r#test.TempDir.with_prefix("mpv-fragments")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/Segment.mp4"
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-v", "error", "-f", "lavfi", "-i", "color=s=320x180:r=24:d=2",
+            "-threads", "1", "-c:v", "libx264", "-tune", "zerolatency",
+            "-movflags", "delay_moov+default_base_moof+frag_keyframe", "-frag_duration", "750000", path.clone()]
+        cmd.timeout_ns = 10_000_000_000
+        let _ = std.sys.Process.run(cmd)?
+        let movie = std.sys.Fs.read(path)?
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/stream"
+        for expected in [2000u64, 24000u64] {
+            let player = Player.open(url, ["X-Viewer: example", "X-Format: original"], 0, .Desktop, Settings { speed: 200 }, false, expected)?
+            defer player.close()
+            reply(listener, "/stream", "video/mp4", movie.view_of(), true)?
+            let deadline = std.perf.now_ns() + 5_000_000_000
+            let pixels = std.bytes.Bytes.zeroed(320 * 180 * 4)
+            loop {
+                let status = poll_events(mut player, 0.012)
+                if status is .Ended | .Failed {
+                    assert (status is .Ended) == (expected == 2000)
+                    assert player.duration_ms() == expected && player.position_ms() > 1500
+                    break
+                }
+                assert std.perf.now_ns() < deadline
+                let _ = player.render(mut pixels.slice_mut(0, pixels.len()), 320, 180)?
+            }
+        }
     }
 }
 

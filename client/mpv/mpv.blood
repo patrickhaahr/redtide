@@ -130,7 +130,8 @@ priv fn valid_header(header: str) -> bool {
     true
 }
 
-pub fn Player.open(source: str, headers: Vec<str> = [], start_ms: u64 = 0, runtime: Runtime = .Desktop, move settings: Settings = Settings {}, matroska: bool = false)
+pub fn Player.open(source: str, headers: Vec<str> = [], start_ms: u64 = 0, runtime: Runtime = .Desktop,
+    move settings: Settings = Settings {}, matroska: bool = false, expected_duration_ms: u64 = 0)
     -> Player needs { Host } fails { Error } {
     let (path, origin) = location(source, headers)?
     check_subtitle(mut settings.subtitle, origin)?
@@ -194,7 +195,7 @@ pub fn Player.open(source: str, headers: Vec<str> = [], start_ms: u64 = 0, runti
         let uri = string_arg(path)?
         command(handle, [c"loadfile".as_ptr(), uri.as_ptr(), 0u64])?
     }
-    Player { handle, renderer, position: start_ms, settings: move settings, origin: move origin }
+    Player { handle, renderer, position: start_ms, duration: expected_duration_ms, settings: move settings, origin: move origin }
 }
 
 pub fn Player.close(move p: Player) needs { Host } {
@@ -268,7 +269,7 @@ fn poll_events(mut p: Player, wait_seconds: f64) -> Status needs { Host } {
         if event.kind == MPV_EVENT_END_FILE && event.data != 0 {
             let reason = Event {}
             let _ = Host.copy_event(mut reason, event.data, std.mem.size_of<i32>())
-            let near_end = p.duration > 0 && p.duration.saturating_sub(p.position) <= END_TOLERANCE_MS
+            let near_end = !(p.status is .Loading { .. }) && p.duration > 0 && p.duration.saturating_sub(p.position) <= END_TOLERANCE_MS
             p.status = if reason.kind == MPV_END_FILE_REASON_EOF && near_end { .Ended } else { .Failed }
             return p.status
         }
@@ -286,7 +287,7 @@ fn poll_events(mut p: Player, wait_seconds: f64) -> Status needs { Host } {
                 p.status = .Failed
                 return .Failed
             }
-            p.duration = time_ms(p.handle, c"duration", 0)
+            if p.duration == 0 { p.duration = time_ms(p.handle, c"duration", 0) }
             p.status = if paused { .Paused } else { .Playing }
             if p.settings.subtitle is .External(_) { select_subtitle(mut p) }
         }
