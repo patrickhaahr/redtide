@@ -21,12 +21,12 @@ test "a pinned movie or local JPEG yields a bounded portrait and backdrop after 
             for poster in [true, false] {
                 let bytes = artwork(descriptor, poster, source) ?? { assert false; return }
                 assert bytes.len() <= 2_097_152
-                let output = "$root/output.jpg"
+                let output = "$root/output"
                 std.sys.Fs.write(output, bytes)?
                 let probe = capture("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height",
                     "-of", "csv=p=0", output.clone()], 5_000_000_000, 1024) ?? { assert false; return }
-                let width = if poster { 480u64 } else { 1280u64 }
-                assert std.bytes.to_str(probe.view_of())? == "mjpeg,$width,720\n"
+                let expected = if poster { "webp,480,720\n" } else { "mjpeg,1280,720\n" }
+                assert std.bytes.to_str(probe.view_of())? == expected
             }
             assert artwork(path, true, source).is_none()
         }
@@ -44,15 +44,15 @@ test "piped JPEG, PNG and WebP yield the same bounded poster as local artwork an
                 10_000_000_000, 8_388_608) ?? { assert false; return }
             let bytes = image.view_of()
             assert image_source(bytes[0..16]) == .Some(source)
-            let jpeg = poster_image(bytes) ?? { assert false; return }
-            assert jpeg.len() <= 2_097_152
+            let webp = poster_image(bytes) ?? { assert false; return }
+            assert webp.len() <= 2_097_152
             std.sys.Fs.write(path, image)?
             let local = artwork(path, true, source)
-            std.sys.Fs.write(path, jpeg)?
-            assert local == .Some(move jpeg)
+            std.sys.Fs.write(path, webp)?
+            assert local == .Some(move webp)
             let probe = capture("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height",
                 "-of", "csv=p=0", path.clone()], 5_000_000_000, 1024) ?? { assert false; return }
-            assert std.bytes.to_str(probe.view_of())? == "mjpeg,480,720\n"
+            assert std.bytes.to_str(probe.view_of())? == "webp,480,720\n"
             assert poster_image(bytes[0..bytes.len - 1]).is_none()
             let broken = image.clone()
             for i in 16..broken.len() - 12 { broken[i] = 0 }

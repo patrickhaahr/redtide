@@ -1,7 +1,42 @@
 namespace redtide
 
-priv fn poster_reply(move jpeg: Vec<u8>) -> media.Transfer {
-    response(http.Response.bytes(200, move jpeg).with_content_type("image/jpeg"))
+priv fn poster_reply(move bytes: Vec<u8>) -> media.Transfer {
+    let mime = match protocol.image_format(bytes.view_of()) {
+        .Some(.Webp) => "image/webp"
+        .Some(.Jpeg) => "image/jpeg"
+        _ => return status(404)
+    }
+    response(http.Response.bytes(200, move bytes).with_content_type(mime))
+}
+
+priv fn convert_next(cursor: i64) -> Option<i64> needs { sql.Db, std.sys.Process, std.sys.Stdio } fails { sql.Error } {
+    let item = storage.next_jpeg(cursor)? ?? return .None
+    if previews.poster_image(item.bytes.view_of()) is .Some(webp) {
+        storage.replace_jpeg(item, webp)?
+    } else {
+        std.sys.Stdio.eprintln("Poster conversion failed. Keeping the JPEG until the next start.")
+    }
+    .Some(item.id)
+}
+
+priv fn convert_posters() needs { sql.Db, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let cursor = 0i64
+    let retries = 0i64
+    while !std.tasks.scope_cancelled() {
+        match (try convert_next(cursor)) {
+            .Ok(.None) => return
+            .Ok(.Some(id)) => {
+                cursor = id
+                retries = 0
+            }
+            .Err(err) => {
+                if retries >= 2 || !sql.is_retryable(err) { break }
+                retries += 1
+                std.tasks.sleep(std.time.millis(1000 * retries)) ?? return
+            }
+        }
+    }
+    if !std.tasks.scope_cancelled() { std.sys.Stdio.eprintln("Poster conversion interrupted. It will resume on the next start.") }
 }
 
 priv fn poster_info(subject: storage.PosterSubject, automatic: bool) -> media.Transfer needs { sql.Db } fails { sql.Error } {
@@ -88,7 +123,7 @@ priv fn poster_api(req: http.Request, path: str, digest: str, state: Maintenance
             let imdb = path[prefix.len..]
             if !protocol.imdb_id(imdb) { return status(400) }
             let image = cached_choice(state, imdb) ?? return status(404)
-            return poster_reply(move image.jpeg)
+            return poster_reply(move image.bytes)
         }
         let id = item_id(path, "/api/posters/") ?? return status(404)
         return poster_info(storage.poster_subject(id)? ?? return status(404), state.auto_posters)?
@@ -127,8 +162,8 @@ priv fn poster_api(req: http.Request, path: str, digest: str, state: Maintenance
             if protocol.image_format(bytes) != .Some(format) { return status(422) }
             if state.uploading.swap(true, .AcqRel) { return status(429) }
             defer state.uploading.store(false, .Release)
-            let jpeg = previews.poster_image(bytes) ?? return status(422)
-            .Some(storage.Poster { source: "upload", jpeg: move jpeg })
+            let webp = previews.poster_image(bytes) ?? return status(422)
+            .Some(storage.Poster { source: "upload", bytes: move webp })
         }
         .Reset => .None
     }

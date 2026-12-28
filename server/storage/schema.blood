@@ -90,6 +90,11 @@ priv fn schema() -> Vec<sql.Migration> {
             up: "CREATE TABLE enabled_plugins (id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;"
         }
         poster_migration()
+        sql.Migration {
+            version: 12
+            name: "poster_images"
+            up: "ALTER TABLE posters RENAME COLUMN jpeg TO bytes;"
+        }
     ]
 }
 

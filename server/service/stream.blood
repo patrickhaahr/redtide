@@ -70,14 +70,18 @@ priv fn render_art(file: std.os.Fd, root: str, path: str, kind: Resource, source
         previews.artwork(media.descriptor(file), kind is .Poster, source) ?? return .Err(())
     }
     std.sys.Fs.make_dir_all(root) ?? ()
-    std.sys.Fs.write_atomic(path, bytes.view_of()) ?? ()
+    if (try std.sys.Fs.write_atomic(path, bytes.view_of())) is .Ok(_) && kind is .Poster
+        && (try std.path.with_extension(path, "jpg")) is .Ok(legacy) {
+        std.sys.Fs.remove(legacy) ?? ()
+    }
     .Ok(.Some(move bytes))
 }
 
 priv fn art_reply(req: http.Request, file: std.os.Fd, cache: ArtCache, identity: str, kind: Resource, source: previews.Source)
     -> Option<media.Transfer> needs { std.sys.Fs, std.sys.Process } {
     let style = if kind is .Poster { "poster" } else if kind is .Backdrop { "backdrop" } else { "frame" }
-    let name = "v3-${style}-${std.hash.xxh64(identity, 0)}.jpg"
+    let (ext, mime) = if kind is .Poster { ("webp", "image/webp") } else { ("jpg", "image/jpeg") }
+    let name = "v3-${style}-${std.hash.xxh64(identity, 0)}.$ext"
     let path = std.path.join(cache.root, name)
     if !(std.sys.Fs.exists(path) ?? false) {
         let result = cache.pending.run_cloned(name.clone()) {
@@ -85,10 +89,10 @@ priv fn art_reply(req: http.Request, file: std.os.Fd, cache: ArtCache, identity:
         } ?? return .None
         let .Ok(image) = move result else { return .None }
         if move image is .Some(bytes) {
-            return .Some(response(http.Response.bytes(200, move bytes).with_content_type("image/jpeg")))
+            return .Some(response(http.Response.bytes(200, move bytes).with_content_type(mime)))
         }
     }
-    .Some(.Static(media.open(req, cache.root, name, "image/jpeg")))
+    .Some(.Static(media.open(req, cache.root, name, mime)))
 }
 
 priv fn artwork(req: http.Request, file: std.os.Fd, cache: ArtCache, item: storage.Stored, kind: Resource)

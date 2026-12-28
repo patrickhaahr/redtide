@@ -153,7 +153,7 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
         let item = storage.find(id)? ?? return status(404)
         if !item.online { return status(503) }
         if kind is .Poster && storage.poster_subject(id)? is .Some(subject)
-            && storage.poster(subject)? is .Some(image) { return poster_reply(move image.jpeg) }
+            && storage.poster(subject)? is .Some(image) { return poster_reply(move image.bytes) }
         return serve_item(req, item.root, cache, item, kind, probes)
     }
     if method is .Put && item_id(path, "/api/progress/") is .Some(id) {

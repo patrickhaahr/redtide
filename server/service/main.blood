@@ -119,10 +119,12 @@ priv fn run(args: [str], state: view Maintenance) -> u8
             scope {
                 let scan = fork { indexing(state) }
                 let copies = fork { snapshots(db, state) }
+                let conversion = fork { convert_posters() }
                 let posters = fork { if state.auto_posters { fill_posters(state) } }
                 media.serve(listener)
                 std.tasks.Task.join_ok(move scan)
                 std.tasks.Task.join_ok(move copies)
+                std.tasks.Task.join_ok(move conversion)
                 std.tasks.Task.join_ok(move posters)
             }
         }

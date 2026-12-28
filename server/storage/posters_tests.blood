@@ -1,11 +1,11 @@
 namespace storage
 
 priv fn picked_poster() -> Poster {
-    Poster { source: "chosen", label: "Orbit (2018)", imdb: "tt1234567", jpeg: [255, 216, 255, 0, 217] }
+    Poster { source: "chosen", label: "Orbit (2018)", imdb: "tt1234567", bytes: [255, 216, 255, 0, 217] }
 }
 
 priv fn matched_poster() -> Poster {
-    Poster { source: "auto", label: "Orbit", imdb: "tt2345678", jpeg: [255, 216, 255, 1, 217] }
+    Poster { source: "auto", label: "Orbit", imdb: "tt2345678", bytes: [255, 216, 255, 1, 217] }
 }
 
 test "poster overrides follow the exact series when the active episode changes and recheck the session on writes" {
@@ -41,14 +41,14 @@ test "poster overrides follow the exact series when the active episode changes a
         assert next.id != first.id && next.key == first.key && next.year == 2018
         let selected = poster(next)? ?? fail sql.Error.NotFound
         assert selected.source == "chosen" && selected.label == "Orbit (2018)" && selected.imdb == "tt1234567"
-        assert selected.jpeg == picked_poster().jpeg
+        assert selected.bytes == picked_poster().bytes
         let missing = missing_posters(1)?
         assert missing.len() == 1 && missing[0].title == "orbit"
         revoke("owner")?
         assert !edit_poster("owner", next, .None)?
         create_session(1, "again", 0, 100)?
         assert edit_poster("again", next, .None)?
-        assert (poster(next)? ?? fail sql.Error.NotFound).jpeg == matched_poster().jpeg
+        assert (poster(next)? ?? fail sql.Error.NotFound).bytes == matched_poster().bytes
         offline(1)?
         assert poster_subject(active)? is .None && missing_posters(1)?.is_empty()
         assert !edit_poster("again", next, .Some(picked_poster()))?
@@ -113,7 +113,7 @@ test "poster searches forget stale hits and misses and preserve local artwork be
         rescan(files)?
         let local = poster_subject(id)? ?? fail sql.Error.NotFound
         assert local.local && poster(local)? is .None && missing_posters(23)?.is_empty()
-        assert edit_poster("owner", local, .Some(Poster { source: "upload", jpeg: [255, 216, 255, 2, 217] }))?
+        assert edit_poster("owner", local, .Some(Poster { source: "upload", bytes: [255, 216, 255, 2, 217] }))?
         assert (poster(local)? ?? fail sql.Error.NotFound).source == "upload"
         assert edit_poster("owner", local, .None)? && poster(local)? is .None
         metadata.poster = ""
@@ -155,19 +155,71 @@ test "version ten libraries retain IDs and poster selections across restart and 
         provide { sql.sqlite.Open(db, readers: 2) } {
             migrate(db)?
             let subject = poster_subject(id)? ?? fail sql.Error.NotFound
-            assert (poster(subject)? ?? fail sql.Error.NotFound).jpeg == picked_poster().jpeg
+            assert (poster(subject)? ?? fail sql.Error.NotFound).bytes == picked_poster().bytes
             assert missing_posters(1)?.is_empty()
             restore(backup(db, true)?, restored)?
         }
         provide { sql.sqlite.Open(restored, readers: 2) } {
             migrate(restored)?
             let subject = poster_subject(id)? ?? fail sql.Error.NotFound
-            assert (poster(subject)? ?? fail sql.Error.NotFound).jpeg == picked_poster().jpeg
+            assert (poster(subject)? ?? fail sql.Error.NotFound).bytes == picked_poster().bytes
             assert !edit_poster("owner", subject, .None)?
             create_session(1, "fresh", 0, 100)?
             assert edit_poster("fresh", subject, .None)?
-            assert (poster(subject)? ?? fail sql.Error.NotFound).jpeg == matched_poster().jpeg
+            assert (poster(subject)? ?? fail sql.Error.NotFound).bytes == matched_poster().bytes
             assert missing_posters(1)?.is_empty() && missing_posters(604800)?.len() == 1
+        }
+    }
+}
+
+test "version eleven keeps both poster layers and a late conversion cannot overwrite a new upload" {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-upgrade")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db = std.path.join(dir.path(), "library.db")
+        let old: Vec<u8> = [255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 255, 217]
+        let replacement: Vec<u8> = [82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80]
+        let id = provide { sql.sqlite.Open(db, readers: 2) } {
+            let changes = schema()
+            apply(db, changes.view_of()[0..11])?
+            let id = populate()?
+            let subject = "movie:$id"
+            let _ = sql"""
+                INSERT INTO posters VALUES
+                    ($subject, 0, 'Orbit', 0, '', 'auto', 'Original', 'tt2345678', 42, $old),
+                    ($subject, 1, 'Orbit', 0, '', 'chosen', 'Choice', 'tt1234567', 43, $old),
+                    ('movie:99', 0, 'Missing', 0, '', 'auto', '', '', 44, X'')
+            """.exec()?
+            migrate(db)?
+            let first = next_jpeg(0)? ?? fail sql.Error.NotFound
+            assert first.bytes == old
+            replace_jpeg(first, replacement)?
+            assert next_jpeg(first.id)?.is_some()
+            id
+        }
+        provide { sql.sqlite.Open(db, readers: 2) } {
+            migrate(db)?
+            check_library(id)?
+            let subject = poster_subject(id)? ?? fail sql.Error.NotFound
+            let current = poster(subject)? ?? fail sql.Error.NotFound
+            assert current.label == "Choice" && current.bytes == old
+            let pending = next_jpeg(0)? ?? fail sql.Error.NotFound
+            create_session(1, "owner", 0, 100)?
+            let upload = picked_poster()
+            upload.source = "upload"
+            assert edit_poster("owner", subject, .Some(upload.clone()))?
+            replace_jpeg(pending, replacement)?
+            assert (poster(subject)? ?? fail sql.Error.NotFound).bytes == upload.bytes
+            assert edit_poster("owner", subject, .None)?
+            let original = poster(subject)? ?? fail sql.Error.NotFound
+            assert original.label == "Original" && original.imdb == "tt2345678" && original.bytes == replacement
+            assert sql"SELECT checked FROM posters WHERE manual = 0 AND length(bytes) > 0".scalar<i64>()? == 42
+            assert sql"SELECT checked FROM posters WHERE length(bytes) = 0".scalar<i64>()? == 44
+            assert next_jpeg(0)?.is_none()
+        }
+        provide { sql.sqlite.Open("${db}.v11.bak", .{}) } {
+            assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 11
+            assert sql"SELECT count(*) FROM posters WHERE jpeg = $old".scalar<i64>()? == 2
         }
     }
 }

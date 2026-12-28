@@ -5,7 +5,7 @@ priv layer ColdPosters(writes: std.sync.Atomic<u64>): std.sys.Fs needs { std.sys
 
     fn exists(path: str) -> bool fails { std.sys.IoError } {
         let found = std.sys.Fs.exists(path)?
-        if !found && path.ends_with(".jpg") && !misses.try_wait() {
+        if !found && path.ends_with(".webp") && !misses.try_wait() {
             misses.count_down()
             assert misses.wait_timeout(std.time.millis(5000))
         }
@@ -14,7 +14,7 @@ priv layer ColdPosters(writes: std.sync.Atomic<u64>): std.sys.Fs needs { std.sys
 
     fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
         std.sys.Fs.rename_os(from, to)?
-        if to.display_safe().ends_with(".jpg") { let _ = writes.fetch_add(1, .Relaxed) }
+        if to.display_safe().ends_with(".webp") { let _ = writes.fetch_add(1, .Relaxed) }
     }
     ..
 }
@@ -31,7 +31,7 @@ priv fn poster(req: http.Request, movie: std.os.Fd, cache: ArtCache) -> http.Res
     }
 }
 
-test "concurrent cold poster requests publish one JPEG and return identical bytes" {
+test "concurrent cold poster requests publish one WebP and return identical bytes" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("redtide-posters")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -50,8 +50,14 @@ test "concurrent cold poster requests publish one JPEG and return identical byte
         let request = http.Request.from_wire(req, move rx)
         let writes = std.sync.Atomic.new(0u64)
         defer { let _ = std.sync.Atomic.into_inner(move writes) }
+        let hash = std.hash.xxh64("movie", 0)
+        let legacy = "$root/v3-poster-$hash.jpg"
+        let frame = "$root/v3-frame-$hash.jpg"
+        std.sys.Fs.write(legacy, b"old cover")?
+        std.sys.Fs.write(frame, b"frame")?
         request_posters(request, file, root, writes)
         assert writes.load(.Relaxed) == 1
+        assert !std.sys.Fs.exists(legacy)? && std.sys.Fs.exists(frame)?
         request_posters(request, file, "$root/Shore.mp4", writes)
         assert writes.load(.Relaxed) == 1
     }
@@ -71,7 +77,8 @@ priv fn simultaneous(request: http.Request, file: std.os.Fd, cache: ArtCache) ne
         let a = poster(request, file, cache)
         let b = std.tasks.Task.join_ok(move other)
         assert a.status == 200 && b.status == 200
-        assert a.content_type == "image/jpeg" && b.content_type == "image/jpeg"
-        assert a.body.as_bytes().len > 0 && std.bytes.eq(a.body.as_bytes(), b.body.as_bytes())
+        assert a.content_type == "image/webp" && b.content_type == "image/webp"
+        assert protocol.image_format(a.body.as_bytes()) == .Some(.Webp)
+        assert std.bytes.eq(a.body.as_bytes(), b.body.as_bytes())
     }
 }

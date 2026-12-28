@@ -44,7 +44,7 @@ priv fn change_poster(owner: str, viewer: str) needs { media.Routes, std.sys.Fs,
     let subject = storage.poster_subject(1)? ?? fail sql.Error.NotFound
     assert read_poster_info(api("GET /api/posters/1", owner))?.source == "frame"
     let original = api("GET /api/poster/1", viewer)
-    assert original.status == 200 && original.content_type == "image/jpeg"
+    assert original.status == 200 && original.content_type == "image/webp"
     for (codec, kind, pattern) in [
         ("mjpeg", "image/jpeg", "color=c=red:s=240x320")
         ("png", "image/png", "testsrc2=s=1280x720")
@@ -69,12 +69,12 @@ priv fn change_poster(owner: str, viewer: str) needs { media.Routes, std.sys.Fs,
         assert post_image(owner, kind, b"not an image").status == 422
         assert read_poster_info(api("GET /api/posters/1", owner))?.source == "upload"
         let current = api("GET /api/poster/1", viewer)
-        assert current.status == 200 && current.content_type == "image/jpeg"
+        assert current.status == 200 && current.content_type == "image/webp"
         let saved = storage.poster(subject)? ?? fail sql.Error.NotFound
-        assert saved.source == "upload" && protocol.image_format(saved.jpeg.view_of()) == .Some(.Jpeg)
-        assert std.bytes.eq(current.body.as_bytes(), saved.jpeg.view_of())
+        assert saved.source == "upload" && protocol.image_format(saved.bytes.view_of()) == .Some(.Webp)
+        assert std.bytes.eq(current.body.as_bytes(), saved.bytes.view_of())
         assert !std.bytes.eq(current.body.as_bytes(), original.body.as_bytes())
-        assert previews.poster_image(bytes) == .Some(move saved.jpeg)
+        assert previews.poster_image(bytes) == .Some(move saved.bytes)
     }
     assert read_poster_info(api("POST /api/posters/reset/1", owner))?.source == "frame"
     assert storage.poster(subject)? is .None
@@ -87,6 +87,46 @@ priv fn poster_routes(root: str, hash: str, state: view Maintenance)
     fails { sql.Error, std.sys.IoError } {
     provide { Server("$root/library.db", "$root/.art", hash, state, "out/web") } {
         change_poster(sign_in("owner"), sign_in("viewer"))?
+    }
+}
+
+test "poster conversion passes a damaged JPEG, resumes offline and never recompresses finished WebP" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-poster-format")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db = std.path.join(dir.path(), "library.db")
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=480x720", "-frames:v", "1",
+            "-threads", "1", "-f", "mjpeg", "pipe:1"]
+        cmd.timeout_ns = 10_000_000_000
+        let jpeg = std.sys.run_bytes(cmd, 2_097_152)?.stdout
+        let webp = previews.poster_image(jpeg.view_of()) ?? fail sql.Error.Decode
+        let broken = jpeg.clone()
+        broken.truncate(20)
+        provide { sql.sqlite.Open(db, readers: 2) } {
+            storage.migrate(db)?
+            storage.sync(storage.snapshot()?, [
+                storage.File { path: "A.mp4", title: "A", identity: "a" }
+                storage.File { path: "B.mp4", title: "B", identity: "b" }
+            ], false)?
+            let first = storage.poster_subject(1)? ?? fail sql.Error.NotFound
+            let second = storage.poster_subject(2)? ?? fail sql.Error.NotFound
+            storage.auto_poster(first, .Some(storage.Poster { source: "auto", bytes: broken.clone() }), 1)?
+            storage.auto_poster(second, .Some(storage.Poster { source: "auto", bytes: jpeg.clone() }), 1)?
+            convert_posters()
+            assert (storage.poster(first)? ?? fail sql.Error.NotFound).bytes == broken
+            assert (storage.poster(second)? ?? fail sql.Error.NotFound).bytes == webp
+            storage.auto_poster(first, .Some(storage.Poster { source: "auto", bytes: move jpeg }), 2)?
+        }
+        provide { sql.sqlite.Open(db, readers: 2) } {
+            storage.migrate(db)?
+            convert_posters()
+            assert storage.next_jpeg(0)?.is_none()
+            for id in 1i64..3i64 {
+                let subject = storage.poster_subject(id)? ?? fail sql.Error.NotFound
+                assert (storage.poster(subject)? ?? fail sql.Error.NotFound).bytes == webp
+            }
+        }
     }
 }
 

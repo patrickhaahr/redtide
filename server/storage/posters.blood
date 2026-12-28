@@ -42,7 +42,26 @@ pub struct Poster {
     pub source: str
     pub label: str = ""
     pub imdb: str = ""
-    pub jpeg: Vec<u8> = []
+    pub bytes: Vec<u8> = []
+}
+
+@derive(sql.Row)
+pub struct LegacyPoster {
+    pub id: i64
+    pub bytes: Vec<u8>
+}
+
+pub fn next_jpeg(after: i64) -> Option<LegacyPoster> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT rowid AS id, bytes FROM posters
+        WHERE rowid > $after AND length(bytes) BETWEEN 12 AND 2097152 AND substr(bytes, 1, 3) = X'FFD8FF'
+        ORDER BY rowid LIMIT 1
+    """.query_opt<LegacyPoster>()?
+}
+
+pub fn replace_jpeg(old: LegacyPoster, webp: Vec<u8>) needs { sql.Db } fails { sql.Error } {
+    if protocol.image_format(webp.view_of()) != .Some(.Webp) { fail sql.Error.Usage }
+    let _ = sql"UPDATE posters SET bytes = $webp WHERE rowid = ${old.id} AND bytes = ${old.bytes}".exec()?
 }
 
 priv fn folder_year(path: str, series: str) -> u32 {
@@ -132,7 +151,7 @@ pub fn missing_posters(now: i64) -> Vec<PosterSubject> needs { sql.Db } fails { 
     }
     let cached = sql"""
         SELECT subject, manual, title, year, requested_imdb FROM posters
-        WHERE length(jpeg) > 0 OR checked > $now - 604800
+        WHERE length(bytes) > 0 OR checked > $now - 604800
     """.query_as<PosterMatch>()?
     for entry in cached {
         let i = groups.get_cloned(entry.subject) ?? continue
@@ -147,7 +166,7 @@ pub fn missing_posters(now: i64) -> Vec<PosterSubject> needs { sql.Db } fails { 
 
 pub fn poster(subject: PosterSubject) -> Option<Poster> needs { sql.Db } fails { sql.Error } {
     sql"""
-        SELECT source, label, imdb, jpeg FROM posters WHERE subject = ${subject.key} AND length(jpeg) > 0
+        SELECT source, label, imdb, bytes FROM posters WHERE subject = ${subject.key} AND length(bytes) > 0
         AND (manual OR (NOT ${subject.local} AND title = ${subject.title}
             AND (year = ${subject.year} OR ${subject.series && subject.year == 0})
             AND (requested_imdb = ${subject.imdb} OR ${subject.series && subject.imdb.is_empty()})))
@@ -158,9 +177,9 @@ pub fn poster(subject: PosterSubject) -> Option<Poster> needs { sql.Db } fails {
 priv fn store_poster(tx: sql.Tx, subject: PosterSubject, value: Poster, manual: bool, now: i64)
     needs { sql.Db } fails { sql.Error } {
     let _ = tx.exec(sql"""
-        INSERT OR REPLACE INTO posters(subject, manual, title, year, requested_imdb, source, label, imdb, checked, jpeg)
+        INSERT OR REPLACE INTO posters(subject, manual, title, year, requested_imdb, source, label, imdb, checked, bytes)
         VALUES (${subject.key}, $manual, ${subject.title}, ${subject.year}, ${subject.imdb},
-                ${value.source}, ${value.label}, ${value.imdb}, $now, ${value.jpeg})
+                ${value.source}, ${value.label}, ${value.imdb}, $now, ${value.bytes})
     """)?
 }
 
@@ -173,7 +192,7 @@ pub fn edit_poster(digest: str, subject: PosterSubject, value: Option<Poster>) -
         let row = tx.query_opt<Video>(available_video(subject.id))? ?? return false
         if subject_for(row) != subject { return false }
         if value is .Some(image) {
-            if image.jpeg.is_empty() || (image.source != "upload" && image.source != "chosen") { return false }
+            if image.bytes.is_empty() || (image.source != "upload" && image.source != "chosen") { return false }
             store_poster(tx, subject, image, true, now)?
         } else {
             let _ = tx.exec(sql"DELETE FROM posters WHERE subject = ${subject.key} AND manual")?
@@ -196,7 +215,7 @@ pub fn auto_poster(subject: PosterSubject, value: Option<Poster>, now: i64) need
         if current != subject { return }
         if tx.scalar<bool>(sql"SELECT EXISTS(SELECT 1 FROM posters WHERE subject = ${subject.key} AND manual)")? { return }
         if value is .Some(image) {
-            if image.source != "auto" || image.jpeg.is_empty() { fail sql.Error.Usage }
+            if image.source != "auto" || image.bytes.is_empty() { fail sql.Error.Usage }
             store_poster(tx, subject, image, false, now)?
         } else {
             store_poster(tx, subject, Poster { source: "auto" }, false, now)?

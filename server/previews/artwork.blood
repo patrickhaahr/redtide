@@ -20,6 +20,10 @@ pub fn image_source(bytes: [u8]) -> Option<Source> {
     })
 }
 
+priv fn complete_webp(bytes: [u8]) -> bool {
+    bytes.len > 20 && image_source(bytes) == .Some(.Webp) && std.bytes.load_u32_le(bytes, 4).to_u64() == bytes.len - 8
+}
+
 priv fn artwork_args(path: Option<str>, poster: bool, source: Source, seek_ms: u64) -> Vec<str> {
     let width = if poster { 480u64 } else { 1280u64 }
     let filter = "crop='min(iw,ih*$width/720/sar)':'min(ih,iw*720/$width*sar)',scale=$width:720:flags=lanczos,setsar=1,sidedata=mode=delete"
@@ -39,9 +43,13 @@ priv fn artwork_args(path: Option<str>, poster: bool, source: Source, seek_ms: u
     }
     args.append_move([
         "-i", path.clone() ?? "pipe:0", "-map", "0:V:0", "-map_metadata", "-1", "-frames:v", "1",
-        "-vf", move filter, "-pix_fmt", "yuvj420p", "-q:v", "3", "-threads", "1", "-flags:v", "+bitexact",
-        "-f", "mjpeg", "pipe:1"
+        "-vf", move filter, "-threads", "1", "-flags:v", "+bitexact"
     ])
+    if poster {
+        args.append_move(["-pix_fmt", "yuv420p", "-c:v", "libwebp", "-quality", "78", "-f", "webp", "pipe:1"])
+    } else {
+        args.append_move(["-pix_fmt", "yuvj420p", "-q:v", "3", "-f", "mjpeg", "pipe:1"])
+    }
     move args
 }
 
@@ -69,19 +77,19 @@ pub fn poster_image(bytes: [u8], timeout_ns: u64 = ARTWORK_TIMEOUT) -> Option<Ve
     defer child.abort()
     child.write_all(bytes[0..end]) ?? return .None
     child.close_stdin()
-    let jpeg = std.bytes.Bytes.with_capacity(65536)
-    while (child.read_stdout_some(mut jpeg) ?? return .None) > 0 {
-        if jpeg.len() > ARTWORK_LIMIT { return .None }
+    let webp = std.bytes.Bytes.with_capacity(65536)
+    while (child.read_stdout_some(mut webp) ?? return .None) > 0 {
+        if webp.len() > ARTWORK_LIMIT { return .None }
     }
     let exit = child.wait_within(cmd.timeout_ns) ?? return .None
-    if exit != .Some(.Code { code: 0 }) || jpeg.len() == 0 { return .None }
-    .Some(std.bytes.Bytes.into_vec(move jpeg))
+    if exit != .Some(.Code { code: 0 }) || !complete_webp(webp.view_of()) { return .None }
+    .Some(std.bytes.Bytes.into_vec(move webp))
 }
 
 priv fn render_artwork(path: str, poster: bool, source: Source, seek_ms: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
     let args = artwork_args(.Some(path.clone()), poster, source, seek_ms)
     let bytes = capture("ffmpeg", move args, ARTWORK_TIMEOUT, ARTWORK_LIMIT) ?? return .None
-    if bytes.is_empty() { return .None }
+    if bytes.is_empty() || (poster && !complete_webp(bytes.view_of())) { return .None }
     .Some(move bytes)
 }
 

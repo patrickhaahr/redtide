@@ -20,10 +20,13 @@ fn fetch(move req: http.ClientRequest) -> Option<image.Image> needs { http.Clien
     let reply = http.Client.execute(req) ?? { return .None }
     defer http.internal.zeroize_client_response(mut reply)
     if reply.status != 200 { return .None }
-    let caps = image.Caps { max_pixels: if frame { 512 * 288 } else { 1280 * 720 }, max_chunks: 256 }
-    let pixels = image.jpeg_decode_with(reply.bytes(), caps, image.JpegOptions {}) ?? { return .None }
-    if pixels.w > 1280 || pixels.h > 720 || (frame && (pixels.w > 512 || pixels.h > 288)) { return .None }
-    .Some(move pixels)
+    let (width, height) = if frame { (512u32, 288u32) } else { (1280u32, 720u32) }
+    let caps = image.Caps { max_pixels: (width * height).to_u64(), max_chunks: 256 }
+    let bytes = reply.bytes()
+    let header = image.probe(bytes, caps) ?? return .None
+    if header.format != .Jpeg && header.format != .Webp { return .None }
+    if header.w > width || header.h > height { return .None }
+    (try image.decode(bytes, caps)).ok()
 }
 
 priv fn release(move worker: Worker) {

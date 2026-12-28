@@ -104,11 +104,11 @@ priv fn download_poster(imdb: str, label: str, source: str, deadline: u64) -> Lo
     let path = "poster/medium/$imdb/img"
     let bytes = remote_get("https://images.metahub.space/$path", 8_388_608, deadline, "https://live.metahub.space/$path") ?? return .Unavailable
     if bytes.is_empty() { return .Miss }
-    let jpeg = previews.poster_image(bytes.view_of(), deadline.saturating_sub(std.sys.Clock.now())) ?? {
+    let webp = previews.poster_image(bytes.view_of(), deadline.saturating_sub(std.sys.Clock.now())) ?? {
         if std.sys.Clock.now() >= deadline { return .Unavailable }
         return .Miss
     }
-    .Found(storage.Poster { source: source.clone(), label: label.clone(), imdb: imdb.clone(), jpeg: move jpeg })
+    .Found(storage.Poster { source: source.clone(), label: label.clone(), imdb: imdb.clone(), bytes: move webp })
 }
 
 priv fn lookup(subject: storage.PosterSubject) -> Lookup needs { std.sys.Process, std.sys.Clock } {
