@@ -30,6 +30,9 @@ web: deps
 android: deps
     bash mobile/android/build.sh
 
+android-emulator: deps
+    bash mobile/android/build.sh --emulator
+
 deploy:
     test -f /mnt/media/.media-online
     test -f "$HOME/.local/share/redtide/library.sqlite"

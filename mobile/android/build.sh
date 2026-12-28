@@ -4,7 +4,13 @@ ui="$BLOOD_SOURCE/pkg/ui"
 build=out/android
 tools="$ANDROID_HOME/build-tools/37.0.0"
 libc="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/30/libc.so"
-origin=${REDTIDE_ORIGIN:-http://127.0.0.1:8787}
+origin=http://127.0.0.1:8787
+if [[ ${1:-} == --emulator ]]; then
+    apk=../redtide-emulator.apk
+else
+    origin=${REDTIDE_ORIGIN:-$origin}
+    apk=../redtide.apk
+fi
 if ! [[ "$origin" =~ ^(https://[a-zA-Z0-9.-]+|http://127\.0\.0\.1)(:([1-9][0-9]{0,4}))?$ ]] ||
     (( ${BASH_REMATCH[3]:-0} > 65535 )); then
     echo "Expected REDTIDE_ORIGIN to be an HTTPS origin or loopback URL." >&2
@@ -46,6 +52,6 @@ else
             -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Redtide Debug"
     )
 fi
-"$tools/apksigner" sign --ks debug.keystore --ks-pass pass:android --out ../redtide.apk aligned.apk
-"$tools/apksigner" verify --verbose ../redtide.apk
-"$tools/zipalign" -c -P 16 4 ../redtide.apk
+"$tools/apksigner" sign --ks debug.keystore --ks-pass pass:android --out "$apk" aligned.apk
+"$tools/apksigner" verify --verbose "$apk"
+"$tools/zipalign" -c -P 16 4 "$apk"

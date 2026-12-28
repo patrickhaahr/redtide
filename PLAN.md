@@ -78,7 +78,8 @@ Use [SQLite](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75
 
 - [x] Verify smartphone layouts, swipe scrolling, search, filters, seeking, rotation, fullscreen, browser back, resume, logout and failed playback recovery.
 - [x] Package the shared Blood screens with [ui.android](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/ui/android), a Blood touch keyboard and libmpv. Verify the signed APK and the private download.
-- [ ] In a future device run, check installation, sign-in, touch input, video and audio output, seeking, rotation, suspend and audio focus. Current validation stops at the APK build and mobile web.
+- [x] Install the local APK on an Android 15 emulator. Check touch sign-in, loading the library, play, pause, touch seeking, resume and account isolation.
+- [ ] Check the private HTTPS APK on a physical ARM64 phone, including audible output, rotation, suspend and audio focus.
 
 ## Local verification
 
@@ -108,7 +109,9 @@ The first checks used x86-64 Linux, an isolated Wayland compositor and audio sin
 | Clean build | All 78 main tests ran and passed with zero lint findings. Built the server, Linux desktop and WebAssembly bundle. The Android workspace passed both keyboard tests and produced a v3-signed ARM64 APK. The clean build reproduced both native libraries byte for byte. Signature verification, 16 KiB alignment and the private download comparison passed. |
 | Private service | The user service started with a read-only network mount. A second host retrieved the library, a JPEG and an exact byte range over HTTPS. The same range returned HTTP 401 after logout. SQLite reported a clean integrity check. |
 | Mobile web | Ardia showed the real library at phone width, decoded audio and video from a movie and an episode, and displayed the landscape player. Touch tests in Chromium covered 320, 375, 390, 430 and 844 pixel widths. An MKV seek past one hour resumed at the saved position. |
-| Playback and isolation | Two temporary accounts kept separate positions across a server restart. Restoring a SQLite backup preserved their positions of 65.100 s and 0.573 s on the same MP4. Tests also covered converted MKV, delayed subtitle end, failed decoding, blocked autoplay, retry, fullscreen, back and replay. No Android device or emulator was used for playback. |
+| Playback and isolation | Two temporary accounts kept separate positions across a server restart. Restoring a SQLite backup preserved their positions of 65.100 s and 0.573 s on the same MP4. Tests also covered converted MKV, delayed subtitle end, failed decoding, blocked autoplay, retry, fullscreen, back and replay. |
+| Android emulator | The API 35 Google APIs x86-64 image ran the ARM64 APK. In the translated process, Blood 0.0.25 selected the x86-64 directory flag when reading Android's certificate store. The open failed with EINVAL. The [local build and port forward](README.md#run-the-android-emulator-locally) reached the same server through loopback. |
+| Native playback | The emulator showed moving frames from the fixture, paused at 7.542 s, sought to 91.750 s and resumed. Android reported audio frames delivered to AudioTrack. Two accounts saved independent positions of 93.708 s and 1.750 s. After reconnecting to the live service, the app displayed the mounted library and thumbnails. |
 
 ## Future platforms
 

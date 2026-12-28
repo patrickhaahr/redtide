@@ -71,11 +71,29 @@ with-env {
 }
 ```
 
-The build checks and tests the Blood keyboard, packages the upstream `pkg/ui/android` NativeActivity host with [libmpv](mobile/android/NOTICE), and signs and verifies `out/redtide.apk`. It targets ARM64 devices with Android 11 or later and Vulkan 1.1. The on-screen keyboard includes English and Danish letters. The APK has been built and inspected. Device playback remains unverified.
+The build checks and tests the Blood keyboard, packages the upstream `pkg/ui/android` NativeActivity host with [libmpv](mobile/android/NOTICE), and signs and verifies `out/redtide.apk`. It targets ARM64 devices with Android 11 or later and Vulkan 1.1. The on-screen keyboard includes English and Danish letters. Physical phone playback remains unverified.
 
 The APK includes the origin, with no login credentials. Preserve `out/android/debug.keystore` privately to sign updates with the same key. This is a personal debug build. When the APK is present in the server's `out` directory, anyone with access to the private endpoint can download `/redtide.apk` before signing in. The media library still requires authentication.
 
-### Back up and restore
+### Run the Android emulator locally
+
+Use the SDK and NDK above. For a new emulator, choose a system image that is installed and can run ARM64 apps. With the API 35 Google APIs x86-64 image, create a profile once with the following command.
+
+```nu
+"no" | avdmanager create avd --name redtide --device pixel_6 --package "system-images;android-35;google_apis;x86_64"
+```
+
+Start the profile in the Device panel and run Redtide on the host. Use the emulator's serial in place of `emulator-5554` if it differs.
+
+```nu
+devenv shell -- just android-emulator
+adb -s emulator-5554 reverse tcp:8787 tcp:8787
+adb -s emulator-5554 install -r out/redtide-emulator.apk
+```
+
+Open Redtide in the emulator. Repeat the `adb reverse` command after the emulator restarts or loses its connection. The emulator build always uses `http://127.0.0.1:8787` through this local port forward. It ignores `REDTIDE_ORIGIN` and leaves the phone download unchanged. Both APKs have the same application ID, so installing one replaces the other on that device.
+
+## Back up and restore
 
 Stop Redtide first. SQLite can keep committed changes in the write-ahead log. Use SQLite's backup command to create a snapshot in the private data directory. Pick a fresh filename for each backup.
 
