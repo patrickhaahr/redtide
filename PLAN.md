@@ -1,10 +1,35 @@
-# Redtide first release
+# Redtide household release
 
 [Run Redtide locally](README.md) on one server with SQLite on local disk and video files on local or read-only network storage. Two people can browse the same library and watch at different positions. Pause on one client and resume on another with the same account.
 
-Use Blood for the application, including the browser bridge. Share the UI and player state across web, Linux and Android. Stream originals to native players and compatible MP4 files to browsers. Convert other supported files on demand for the web. Keep metadata parsing separate from playback so future plugins can enrich a title without handling credentials. Defer plugin loading, online metadata, subtitle selection and iOS packaging.
+Use Blood for the application, including the browser bridge. Share the UI and player state across web, Linux and Android. Stream originals to native players and compatible MP4 files to browsers. Convert other supported files on demand for the web. Keep metadata parsing separate from playback so future plugins can enrich a title without handling credentials. Keep the two playback libraries in this workspace until a second project needs their API. There is no custom codec. Blood controls the browser media element and libmpv, and the server invokes FFmpeg for conversion.
 
-## Implementation status
+## Household features
+
+| Area | Delivered |
+| --- | --- |
+| Accounts | Persistent per-device sessions, viewer management, password changes, session revocation and isolated history |
+| Player | Audio selection, external SRT and embedded captions, subtitle timing, volume, mute, speed, keyboard and fullscreen controls |
+| Episodes | Season browsing, watched state, manual completion, next episode and optional autoplay |
+| Library | Film and series details, shelves, local NFO fields and JPEG artwork, frame extraction and search |
+| Delivery | Direct byte ranges, compatible track copying, video size limits, VA-API with software fallback and accurate converted seeks |
+| Operations | Multiple roots, periodic scans, offline folders, device and stream activity, storage totals, verified daily snapshots and restore |
+| Android | Native touch controls, portrait and landscape layouts, background pause, private HTTPS build and emulator build |
+
+### Release checks
+
+Follow the [verification guide](.agents/skills/verify-redtide/SKILL.md) with generated media and separate accounts. Run each QA session for at most 30 minutes. Use the same input and traffic on both sides of each performance comparison. Count successful responses and decode actual frames before comparing speed.
+
+- [x] Run a real browser, Linux client and Android client. Pause on one screen and resume on another. Verify that another viewer has independent progress and cannot administer other accounts.
+- [x] Exercise account changes, lost connections, stale sessions, offline media, manual backup and restore. Verify a recovered database opens independently with no signed-in sessions.
+- [x] Play a 20-minute generated title to completion. Verify the watch state, decoder failures and dropped frame count.
+- [x] Reproduce rapid converted seeks while paused and playing. Confirm five fast skips produce one new stream, keep pause state and reach the requested offset.
+- [x] Use a Pixel 7a for playback, caption selection, Home and return, landscape, episode progression and library access through private HTTPS. The playback run used a forwarded fixture. The private HTTPS check covered sign-in and the mounted library.
+- [ ] Verify playback through private HTTPS on the final phone build, audible output on physical speakers and interruptions from calls. The final testing scope uses the emulator and the Pixel checks already completed.
+
+Plugin loading, online metadata providers, iOS and TV packaging, downloads, watch parties, recommendations and music or photo libraries are outside this release.
+
+## Foundation milestones
 
 | Phase | Implementation | Result |
 | --- | --- | --- |
@@ -43,13 +68,13 @@ Use [SQLite](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75
 - [x] Centralize queries and migrations in `server/storage/` using Blood's `sql.Db`. Share one `sql.sqlite.Open` pool with WAL enabled, dedicated readers and a bounded wait for the writer.
 - [x] Normalize users, media and progress into separate tables. Enforce unique case-insensitive usernames, foreign keys and one progress row per `(user_id, media_id)`.
 - [x] Apply versioned migrations transactionally. Before upgrading an existing schema, automatically create a consistent backup that includes committed WAL data. Abort the upgrade if backup fails.
-- [x] Index one trusted read-only folder at startup. Skip symlinks. Give each item a persistent ID independent of its path. Preserve the ID on an unambiguous rename or move within the library. Never transfer watch history based on a reused filename alone.
+- [x] Index the configured trusted read-only folders at startup. Skip symlinks. Give each item a persistent ID independent of its path. Preserve the ID on an unambiguous rename or move within the library. Never transfer watch history based on a reused filename alone.
 - [x] Walk the filesystem outside write transactions. Commit scan updates in short batches so viewers can save progress between batches. Accept only catalog IDs from clients. Remove the fixture route.
 
 ### Accounts and sessions
 
 - [x] Create accounts locally with a hidden password prompt. Use [libsodium Argon2id](https://doc.libsodium.org/password_hashing/default_phf) through Blood FFI given [Blood's crypto warning](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/std/crypto/README.md).
-- [x] Define shared Blood records for login, logout, library, stream and progress. Issue random expiring sessions. Use same-origin HttpOnly SameSite cookies on web and an in-memory credential on desktop. Derive the user from the session. Authenticate every media request including seeks. Keep credentials out of URLs and logs.
+- [x] Define shared Blood records for login, logout, library, stream and progress. Issue random expiring sessions. Use same-origin HttpOnly SameSite cookies on web and a private persistent session file on Linux and Android. Derive the user from the session. Authenticate every media request including seeks. Keep credentials out of URLs and logs.
 
 ### Verification
 
@@ -79,7 +104,7 @@ Use [SQLite](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75
 - [x] Verify smartphone layouts, swipe scrolling, search, filters, seeking, rotation, fullscreen, browser back, resume, logout and failed playback recovery.
 - [x] Package the shared Blood screens with [ui.android](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/ui/android), a Blood touch keyboard and libmpv. Verify the signed APK and the private download.
 - [x] Install the local APK on an Android 15 emulator. Check touch sign-in, loading the library, play, pause, touch seeking, resume and account isolation.
-- [ ] Check the private HTTPS APK on a physical ARM64 phone, including audible output, rotation, suspend and audio focus.
+- [x] Check the private HTTPS APK on a physical ARM64 phone for sign-in and library access. See the [release checks](#release-checks) for the separate playback run.
 
 ## Local verification
 
@@ -89,29 +114,7 @@ The first checks used x86-64 Linux, an isolated Wayland compositor and audio sin
 - For the large-file check, run `mkdir out/large` and `devenv shell -- ffmpeg -stream_loop 48 -i out/library/Orbit.mp4 -map 0 -c copy -movflags +faststart out/large/Orbit.mp4`. Serve `out/large` in isolation. Compare a full transfer and selected byte ranges with the file while other clients stall. Measure memory and open descriptors in `/proc`.
 - For durability, exercise the migration and failure cases with `devenv shell -- blood test server/storage/`. Test a rescan of 1,000 items while two viewers save, interrupt the server, start it with the same database and check both accounts again.
 
-### Results on 2026-12-27
-
-| Check | Observation |
-| --- | --- |
-| Build at `9182b41` | Fresh source export and empty Blood caches. All 37 tests passed with zero lint findings. Built the server, Linux desktop and browser bundle. Validated the embedded Wasm module. |
-| Local playback | Linux and Chromium showed moving video and could seek, cancel a stalled load, recover from an invalid file, finish and replay. The isolated Linux audio capture contained the fixture's 420 Hz tone. Chromium reported decoded audio. |
-| Five warm starts | Direct Linux playback in P1 had a 283 ms median. On loopback it was 267 ms with the test audio sink active and 1,117 ms when the sink idled between starts. The browser median was 248 ms. Measurements used the first changed video frame in Wayland recordings or Chromium screencasts. |
-| Range delivery at `28f35a5` | The 1,155,483,043-byte file matched the original. With three stalled readers, peak RSS rose 2,020 KiB and descriptors returned to 14. Seeking to 80% returned HTTP 206 from byte 924,909,568 in Chromium and 924,915,358 on Linux through a rate-limited test proxy. |
-| Rapid seeking at `9182b41` | With native playback paused at the start, eight Page Up presses 125 ms apart reached 80% in both trials on the throttled stream. The player waited for the decoder to finish seeking before reading its clock again. |
-| Accounts at `9182b41` | A paused at 90.000 s on web, resumed on Linux and paused at 92.083 s. B started at zero and could seek after A signed out. A forced restart preserved both positions. Repeated the handoff after restart. Browser tests rejected a stale tab’s save. A server test rejected its logout request. |
-| Storage at `09e5d8a` | Two saves completed during a 1,000-item scan. After a forced stop, restart rebuilt the index and retained progress. Twenty authenticated library reads during streaming had a 0.69 ms median. A database made by `d46c14c` upgraded from schema 1 with outstanding WAL commits. Its independent backup and the upgraded database passed integrity checks. |
-| Setup at `10b7700` | The Nushell setup and restore commands ran in a temporary home. The restored account signed in and read its 58.031 s position. |
-
-### Results on 2026-12-28
-
-| Check | Observation |
-| --- | --- |
-| Clean build | All 78 main tests ran and passed with zero lint findings. Built the server, Linux desktop and WebAssembly bundle. The Android workspace passed both keyboard tests and produced a v3-signed ARM64 APK. The clean build reproduced both native libraries byte for byte. Signature verification, 16 KiB alignment and the private download comparison passed. |
-| Private service | The user service started with a read-only network mount. A second host retrieved the library, a JPEG and an exact byte range over HTTPS. The same range returned HTTP 401 after logout. SQLite reported a clean integrity check. |
-| Mobile web | Ardia showed the real library at phone width, decoded audio and video from a movie and an episode, and displayed the landscape player. Touch tests in Chromium covered 320, 375, 390, 430 and 844 pixel widths. An MKV seek past one hour resumed at the saved position. |
-| Playback and isolation | Two temporary accounts kept separate positions across a server restart. Restoring a SQLite backup preserved their positions of 65.100 s and 0.573 s on the same MP4. Tests also covered converted MKV, delayed subtitle end, failed decoding, blocked autoplay, retry, fullscreen, back and replay. |
-| Android emulator | The API 35 Google APIs x86-64 image ran the ARM64 APK. In the translated process, Blood 0.0.25 selected the x86-64 directory flag when reading Android's certificate store. The open failed with EINVAL. The [local build and port forward](README.md#run-the-android-emulator-locally) reached the same server through loopback. |
-| Native playback | The emulator showed moving frames from the fixture, paused at 7.542 s, sought to 91.750 s and resumed. Android reported audio frames delivered to AudioTrack. Two accounts saved independent positions of 93.708 s and 1.750 s. After reconnecting to the live service, the app displayed the mounted library and thumbnails. |
+See the [household release results](VERIFICATION.md#household-release-on-2026-12-28) for device, playback and recovery checks. The [performance comparison](VERIFICATION.md#household-performance-on-2026-12-28) covers server load, startup, seeking and native rendering.
 
 ## Future platforms
 

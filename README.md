@@ -1,12 +1,12 @@
 # Redtide
 
-Redtide is a private media server for MP4 and MKV files. Browse movies and shows, search by title, or open **Continue watching** to resume. Each account has its own watch history. The same library works in a mobile or desktop browser and a Linux window. An Android APK is available to build.
+Redtide serves a private movie and TV library to a browser, a Linux desktop or an Android phone. Search by title, browse a show by season, switch audio and captions, and continue on another screen. Each account has its own watch history and playback preferences.
 
 The server, clients and browser bindings are written in [Blood](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). All clients share the `pkg/ui` screens and player state. The WebAssembly build uses Emscripten's generated JavaScript runtime and Blood's upstream renderer. Native clients use libmpv. Redtide has no handwritten JavaScript, Java, Kotlin or C.
 
 ## Try it locally
 
-Use an x86-64 Linux machine with Nix and [devenv](https://devenv.sh/). The desktop player needs a graphical session with Vulkan. Run these Nushell commands from the repository root.
+Use an x86-64 Linux machine with Nix and [devenv](https://devenv.sh/). The desktop player needs Wayland and Vulkan. For audio, use PipeWire or PulseAudio. The browser needs WebGPU and support for H.264 and AAC. Run these Nushell commands from the repository root.
 
 ```nu
 devenv shell -- just build
@@ -25,12 +25,23 @@ Open [Redtide in the browser](http://127.0.0.1:8787/) or run the desktop client 
 ./out/redtide
 ```
 
-Use **Refresh** to rescan after adding or moving videos. Space toggles playback, Left and Right seek ten seconds, and Escape returns to the library. Redtide saves roughly every five seconds as well as on pause and exit. Finishing a video clears its resume point.
+The first account is the administrator. To try the episode picker, two audio tracks and captions, use `devenv shell -- just fixture-series` and serve `out/verification/library` instead. For multiple libraries, pass each separate directory before the optional port.
+
+```nu
+devenv shell -- ./out/redtide-server serve ~/.local/share/redtide/library.sqlite ~/Movies ~/Shows 8787
+```
+
+## Watching
+
+- Choose **Play** on Home or open a title to see its details and mark it watched or unwatched. Episodes offer a next episode button and a countdown when **Settings → Account → Autoplay next episode** is enabled.
+- Open **Playback settings** to choose audio, playback speed and subtitles. The web client also has a quality limit. Use the subtitle controls to adjust timing. Redtide remembers language choices, web quality and autoplay per account.
+- Press Space or K to play or pause, J or Left to go back ten seconds, L or Right to go forward ten seconds, Up or Down to change volume, M to mute, C for subtitles and F for fullscreen where available. Escape closes the menu, exits fullscreen or returns to the library.
+- Progress saves about every five seconds, on pause and on exit. Finishing a video clears its resume point. Refresh an already open library on another device to see the latest progress. Android pauses playback when backgrounded.
 
 ## Accounts and access
 
-- Stop the server with Ctrl+C before running `user-add` again. Use the same database and a different username. Usernames are case-insensitive and accept 1–64 ASCII letters, digits, periods, underscores or hyphens. Passwords accept 1–1024 bytes of UTF-8 without control characters or line separators.
-- Sign in separately in each client. Sessions expire after seven days. Use separate browser profiles for simultaneous viewers. Tabs in one profile share a cookie, and an older tab must sign in again after the profile changes accounts.
+- Add viewers under **Settings → Users**. The administrator can disable accounts and reset passwords. A viewer can change their own password. To add an account from the terminal, stop the server and use `user-add` with the same database. Usernames are case-insensitive and accept 1–64 ASCII letters, digits, periods, underscores or hyphens. Passwords accept 1–1024 bytes of UTF-8 without control characters or line separators.
+- Sign in separately on each device. Sessions last 30 days unless revoked. **Settings → Devices** shows active playback and lets you sign out a device. Administrators can manage all sessions. Tabs share a browser cookie, so use separate profiles for simultaneous accounts. The Linux client saves its session in a private file under `$XDG_STATE_HOME/redtide`, defaulting to `~/.local/state/redtide`.
 - The server listens on `127.0.0.1` and serves the browser files from `out/web`. To change the port, append the same number to the server's `serve` command and `./out/redtide`. Use the matching port in your browser.
 - The Linux client connects to loopback. For a phone or another computer, use a trusted HTTPS proxy such as Tailscale Serve on the server machine. Forward to `http://127.0.0.1:8787`, preserve the original Host header and restrict access to your private network. Keep the service off the public internet.
 - Open the private HTTPS address on your phone. The web client has a home screen icon, swipe scrolling, touch seeking and landscape playback. Playback requires a connection to the server.
@@ -39,24 +50,49 @@ Use **Refresh** to rescan after adding or moving videos. Space toggles playback,
 
 Redtide indexes MP4 and MKV files recursively. It skips hidden entries, symlinks and incomplete downloads. Use folders like `movies/Orbit (2026)/Orbit.mkv` and `shows/Coast (2026)/Season 01/Coast S01E02.mkv` for movie years and grouped seasons. Unnumbered videos keep a readable title. Renaming or moving an unchanged file within a filesystem preserves its identity when the match is unambiguous. Editing, replacing or copying it can create a new item.
 
-Native clients stream the original file with HTTP byte ranges. Browsers do the same for compatible H.264/AAC MP4 files. For MKV and other supported inputs, FFmpeg converts the first video and audio tracks on demand to H.264 and stereo AAC at up to 1280×720. Seeking starts a new stream at the requested time. Conversion uses CPU on the server. It leaves the original files untouched. There is no subtitle or audio track picker.
+Redtide scans at startup and every five minutes. **Settings → Server** shows storage, recent scans, backup status and each configured folder. Use **Scan now** to pick up changes immediately. You can disable a folder without removing its watch history. Disconnected folders keep their catalog entries and are marked offline.
 
-The [Blood playback library](client/browser/playback.blood) wraps the browser video element. It exposes play, pause, seek and close, translates the [stream timeline](client/browser/timeline.blood) to media time and tags events so the client ignores stale callbacks. It uses the [Blood browser bindings](client/browser/values.blood) and [Emscripten linker settings](devenv.nix).
+Use matching files beside the video for richer details. These examples show a movie and an episode.
 
-Keep the SQLite database on local disk outside the media folder. Redtide generates thumbnails from video frames on demand and caches them beside the database in `library.sqlite.art/`. Protect that directory like the library. You can remove it with the server stopped to rebuild thumbnails.
+```text
+movies/Orbit (2026)/Orbit.mkv
+movies/Orbit (2026)/Orbit.nfo
+movies/Orbit (2026)/poster.jpg
+movies/Orbit (2026)/fanart.jpg
+movies/Orbit (2026)/Orbit.da.srt
+shows/Coast/tvshow.nfo
+shows/Coast/Season 01/Coast S01E01.mkv
+shows/Coast/Season 01/Coast S01E01.nfo
+shows/Coast/Season 01/Coast S01E01.en.forced.srt
+```
+
+Redtide reads local NFO fields including title, plot, premiere or air date, season and episode. It also recognizes `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. With no artwork, it extracts frames on demand. No external metadata account is needed. Keep the SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
+
+## Playback formats
+
+| Client | Delivery |
+| --- | --- |
+| Browser | Compatible H.264 and AAC MP4 plays directly over HTTP ranges. Other supported files stream as fragmented MP4. Auto keeps source resolution where possible. Explicit limits are 480p, 720p and 1080p. |
+| Linux and Android | libmpv plays the original file over HTTP ranges. Redtide fits the video to a canvas capped at 2160p on Linux and 1080p on Android. |
+
+For a converted stream, FFmpeg copies compatible tracks when possible. A precise seek or lower resolution can require re-encoding. Video conversion tries VA-API and falls back to software H.264. The server allows three simultaneous converted streams. Media files are read-only.
+
+Browsers can use external SRT files and supported embedded text tracks including SubRip, ASS, SSA, WebVTT and MOV text. They receive WebVTT, so styling can differ from native playback. Image-based subtitles require native decoder support.
+
+The reusable Blood [browser package](client/browser/playback.blood) wraps HTML video, timelines and captions. The [native decoder package](client/decoder/decoder.blood) wraps libmpv. The clients import these local packages. The shared UI owns account and watch state.
 
 ## Run as a NixOS user service
 
-The [service](deploy/redtide.service) expects a mounted share at `/mnt/media` with a regular file named `.media-online` and two directories named `movies` and `shows`. On a marked share, Redtide indexes only those two directories. It refuses to replace an existing marked catalog if the marker disappears. A read-only mount is sufficient.
+The [service](deploy/redtide.service) expects a mounted share at `/mnt/media` with a regular file named `.media-online` and two directories named `movies` and `shows`. On a marked share, Redtide indexes only those two directories. After a successful scan, removing the marker makes the folder offline. The service can start without the share and will retry automatically. A read-only mount is sufficient.
 
-Create the account and database as above, build the clients you want, and stop any foreground server. Then run the following from the repository root.
+For a first installation, create an account and database as above. For upgrades, read [Upgrading an existing library](#upgrading-an-existing-library) before deploying. Build the clients you want, stop any foreground server and run the following from the repository root.
 
 ```nu
 devenv shell -- just deploy
 systemctl --user status redtide
 ```
 
-Deployment copies the current binaries and web assets to `~/.local/share/redtide/out`, pins their runtime with a Nix GC root, enables the unit and restarts it. Repeat after rebuilding. The service runs with the systemd user manager. Check `loginctl show-user $env.USER -p Linger` for startup without an interactive login. Use `systemctl --user stop redtide` before account maintenance or backups and `systemctl --user start redtide` afterwards. Configure private HTTPS separately.
+Deployment copies the current binaries and web assets to `~/.local/share/redtide/out`, pins their runtime with a Nix GC root, enables the unit and restarts it. Repeat after rebuilding. The service runs with the systemd user manager. Check `loginctl show-user $env.USER -p Linger` for startup without an interactive login. Use `systemctl --user stop redtide` before offline database maintenance and `systemctl --user start redtide` afterwards. Configure private HTTPS separately.
 
 ## Build the Android APK
 
@@ -71,7 +107,7 @@ with-env {
 }
 ```
 
-The build checks and tests the Blood keyboard, packages the upstream `pkg/ui/android` NativeActivity host with [libmpv](mobile/android/NOTICE), and signs and verifies `out/redtide.apk`. It targets ARM64 devices with Android 11 or later and Vulkan 1.1. The on-screen keyboard includes English and Danish letters. Physical phone playback remains unverified.
+The build checks and tests the Blood keyboard, packages the upstream `pkg/ui/android` NativeActivity host with [libmpv](mobile/android/NOTICE), and signs and verifies `out/redtide.apk`. It targets ARM64 devices with Android 11 or later and Vulkan 1.1. The on-screen keyboard includes English and Danish letters. The phone and emulator builds use the same staged workspace and signing key. Build them one at a time.
 
 The APK includes the origin, with no login credentials. Preserve `out/android/debug.keystore` privately to sign updates with the same key. This is a personal debug build. When the APK is present in the server's `out` directory, anyone with access to the private endpoint can download `/redtide.apk` before signing in. The media library still requires authentication.
 
@@ -95,25 +131,34 @@ Open Redtide in the emulator. Repeat the `adb reverse` command after the emulato
 
 ## Back up and restore
 
-Stop Redtide first. SQLite can keep committed changes in the write-ahead log. Use SQLite's backup command to create a snapshot in the private data directory. Pick a fresh filename for each backup.
+The server keeps seven dated SQLite snapshots in `library.sqlite.backups/`, one per UTC date. **Settings → Server → Back up now** refreshes today's snapshot. Keep an independent private copy on another disk. Snapshots include password hashes and viewing history. Back up your videos separately.
+
+Restore into a **new** database. This example opens a separate recovery server on port 8788 for inspection. Replace `out/library` with the original library folders. The restore command checks integrity, refuses an existing destination or stale sidecars and removes saved sessions.
 
 ```nu
 let data = ($env.HOME | path join .local share redtide)
-let backup = ($data | path join backup.sqlite)
-devenv shell -- sqlite3 -readonly ($data | path join library.sqlite) $".backup '($backup)'"
-chmod 600 $backup
-devenv shell -- sqlite3 -readonly $backup "PRAGMA integrity_check"
+let archive = (ls ($data | path join library.sqlite.backups) | where name ends-with '.sqlite' | sort-by name | last | get name)
+let recovered = ($data | path join recovered.sqlite)
+./out/redtide-server restore $recovered $archive
+devenv shell -- sqlite3 -readonly $recovered "PRAGMA integrity_check; PRAGMA foreign_key_check;"
+devenv shell -- ./out/redtide-server serve $recovered out/library 8788
 ```
 
-Expect `ok`. To restore, copy the snapshot to an unused database name with no existing sidecars, then run the server with that file and the original media folder.
+Expect `ok` and no foreign key errors. Sign in again in a separate browser profile. Confirm the users, library and watch history before switching the service to the restored file. Keep the original database and its SQLite sidecars together.
+
+## Upgrading an existing library
+
+Before a schema change, Redtide writes a sibling backup such as `library.sqlite.v3.bak`. Keep that file and the previous binaries together. A legacy installation with one account and one original folder upgrades on the first start. The account becomes the administrator. Sign in again on each device after the administrator upgrade.
+
+If a legacy library has more than one account or you are adding folders during the upgrade, stop the old service and explicitly associate the original folder and owner first. Use an existing username and the original media directory, including its marker if present. Run these commands from the new checkout after building. Replace `alex` and the folder as appropriate.
 
 ```nu
-cp -n ~/.local/share/redtide/backup.sqlite ~/.local/share/redtide/restored.sqlite
-devenv shell -- ./out/redtide-server serve ~/.local/share/redtide/restored.sqlite out/library
+systemctl --user stop redtide
+./out/redtide-server upgrade ~/.local/share/redtide/library.sqlite alex /mnt/media
 ```
 
-Before upgrading an older schema, Redtide checkpoints the log and writes a sibling backup such as `library.sqlite.v1.bak`. An unsuccessful backup stops the upgrade. Treat backups as private account data. They include password hashes, session records and watch history.
+On success, deploy the new version, or start it with the full list of folders. If the upgrade fails, keep the service stopped and check the reported cause. Run an older binary only with its matching database backup.
 
 ## Development
 
-`devenv shell -- just check` fetches the pinned dependencies, checks and lints Blood, runs the tests and builds the server, Linux client and web bundle. The Android workspace has its own checks in `just android`. [The release plan](PLAN.md) records the verified flows and remaining work.
+`devenv shell -- just check` fetches the pinned dependencies, checks and lints Blood, runs the tests and builds the server, Linux client and web bundle. The Android workspace has its own checks in `just android`. Use the [verification guide](.agents/skills/verify-redtide/SKILL.md) with a disposable library for end-to-end checks. The [release plan](PLAN.md) lists the household features and remaining work. The [verification record](VERIFICATION.md) covers builds, devices, recovery and performance.
