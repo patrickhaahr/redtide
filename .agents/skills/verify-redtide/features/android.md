@@ -18,7 +18,17 @@ Start Orbit at zero. Press Home immediately while the decoder opens. Return with
 
 ## Touch scrolling
 
-Open Movies with at least 20 distinct fixtures. Record a quick upward pan over a poster and follow a row in the recording. The row should follow the finger, coast beyond the drag and decelerate. On the 1080 × 2400 emulator use `gesture pan 290 1730 0 -450 180`. Repeat in reverse and at both ends of the page. A drag held still for 200 ms before release should stay put. Tap during a glide to stop it, then tap again to open the movie. Check that the header stays fixed and horizontal seeking still works.
+Open Movies with at least 20 distinct fixtures. Record an upward swipe over a poster and follow a row in the recording. The row should follow the finger, coast beyond the drag and decelerate. The header should stay fixed.
+
+On the 1080 × 2400 emulator, start each check at the first row. Test a gentle swipe with `gesture pan 290 1730 0 -160 260` and a fast flick with `gesture pan 290 1730 0 -450 180`. A fast flick alone can hide a dead stop on lift-off.
+
+Use the bound `gesture path` command for a swipe that slows down. Keep x at 290 and use these (ms, y) samples with a 250 ms duration.
+
+```text
+(0, 1730) (55, 1695) (110, 1605) (165, 1515) (205, 1472) (232, 1461) (250, 1460)
+```
+
+Repeat with a final (480, 1460) sample and a 480 ms duration. The immediate release should travel visibly farther. The held drag should stop at 270 px. Check a deliberate reversal and both ends of the page. Tap during a glide to stop it, then tap again to open the movie. Check that horizontal seeking still works.
 
 Run these checks on the APK after a Blood upgrade. The scene tests supply the release event themselves. Blood 0.0.25's NativeActivity filters out finger-up after vertical drags, so the build removes that filter from the staging copy. Drop the build adjustment once the pinned host forwards drag releases. The host currently passes a constant false for reduced motion.
 

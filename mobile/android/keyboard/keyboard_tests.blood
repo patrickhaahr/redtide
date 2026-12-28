@@ -89,6 +89,28 @@ test "a held or cancelled movie drag stays put and reduced motion skips the glid
     }
 }
 
+test "a swipe that eases off through several small movements still coasts" {
+    for ms in 8..21u64 {
+        let s = movies()
+        let .Some(range) = s.w.scroll_range(112.0, 550.0) else { assert false; return }
+        let id = ui.Id { bits: range.key }
+        drag(mut s, -8)
+        for dy in [-6i32, -4, -1, 1, -3, -2, 1, -1] {
+            input(mut s, ui.engine.EV_SCROLL, ms, 0, dy)
+        }
+        let lifted = s.w.scroll_of(id)
+        assert lifted == 79.0
+        input(mut s, ui.engine.EV_UP, 1, 112, 471)
+        input(mut s, ui.engine.EV_TICK, 100)
+        let moving = s.w.scroll_of(id)
+        assert moving > lifted + 5.0
+        input(mut s, ui.engine.EV_TICK, 900)
+        let end = s.w.scroll_of(id)
+        assert end > moving && end >= lifted + 16.0 && end < lifted + 90.0
+        assert s.scroll is .Idle
+    }
+}
+
 test "faster releases carry further and returning to the top ends the glide" {
     let s = movies()
     let .Some(range) = s.w.scroll_range(112.0, 550.0) else { assert false; return }
@@ -101,11 +123,40 @@ test "faster releases carry further and returning to the top ends the glide" {
         input(mut s, ui.engine.EV_TICK, 1000)
         let extra = s.w.scroll_of(id) - held
         assert if speed == 1 { extra == 0.0 } else { extra > prior }
+        if speed > 1 {
+            let velocity = speed.to_f32() / 0.016
+            assert extra >= velocity * 0.16 && extra <= velocity * 0.35
+        }
         prior = extra
         drag(mut s, 40)
         input(mut s, ui.engine.EV_UP, 1, 112, 870)
         input(mut s, ui.engine.EV_TICK, 650)
         assert s.w.scroll_of(id) == 0.0 && s.scroll is .Idle
+    }
+}
+
+priv fn drift(mut s: Screen, subpixels: i32) {
+    s.clock = std.num.max(s.clock, s.w.now_ns) + 8000000
+    route(mut s.keys, mut s.scroll, mut s.w, mut s.model, ui.engine.HostEvent {
+        kind: ui.engine.EV_SCROLL, mods: 0, a: 0, b: subpixels, t_ns: s.clock
+    })
+    frame(mut s)
+}
+
+test "a held finger with subpixel jitter stops a fast swipe" {
+    for subpixels in 1..16i32 {
+        let s = movies()
+        let .Some(range) = s.w.scroll_range(112.0, 550.0) else { assert false; return }
+        let id = ui.Id { bits: range.key }
+        drag(mut s, -32)
+        let held = s.w.scroll_of(id)
+        for _ in 0..10 {
+            drift(mut s, subpixels)
+            drift(mut s, -subpixels)
+        }
+        input(mut s, ui.engine.EV_UP, 1, 112, 294)
+        input(mut s, ui.engine.EV_TICK, 300)
+        assert s.w.scroll_of(id) == held && s.scroll is .Idle
     }
 }
 
@@ -115,9 +166,7 @@ test "tiny lift movements keep the swipe direction and a deliberate reversal cha
         let .Some(range) = s.w.scroll_range(112.0, 550.0) else { assert false; return }
         let id = ui.Id { bits: range.key }
         drag(mut s, -16)
-        route(mut s.keys, mut s.scroll, mut s.w, mut s.model, ui.engine.HostEvent {
-            kind: ui.engine.EV_SCROLL, mods: 0, a: 0, b: subpixels, t_ns: s.w.now_ns + 8000000
-        })
+        drift(mut s, subpixels)
         input(mut s, ui.engine.EV_UP, 1, 112, 422)
         input(mut s, ui.engine.EV_TICK, 900)
         assert s.w.scroll_of(id) > 180.0
@@ -127,6 +176,32 @@ test "tiny lift movements keep the swipe direction and a deliberate reversal cha
         input(mut s, ui.engine.EV_UP, 1, 112, 486)
         input(mut s, ui.engine.EV_TICK, 900)
         assert s.w.scroll_of(id) < turn - 60.0
+    }
+}
+
+test "a quick change of direction before release never coasts away from the finger" {
+    for correction in 4..8i32 {
+        let s = movies()
+        let .Some(range) = s.w.scroll_range(112.0, 550.0) else { assert false; return }
+        let id = ui.Id { bits: range.key }
+        drag(mut s, -16)
+        for _ in 0..correction { input(mut s, ui.engine.EV_SCROLL, 8, 0, 1) }
+        let adjusted = s.w.scroll_of(id)
+        input(mut s, ui.engine.EV_UP, 1, 112, 422 + correction)
+        input(mut s, ui.engine.EV_TICK, 150)
+        assert s.w.scroll_of(id) <= adjusted
+    }
+    for ms in 8..21u64 {
+        let s = movies()
+        let .Some(range) = s.w.scroll_range(112.0, 550.0) else { assert false; return }
+        let id = ui.Id { bits: range.key }
+        drag(mut s, -16)
+        let step = ms.to_i32() / 2
+        for _ in 0..2 { input(mut s, ui.engine.EV_SCROLL, ms, 0, step) }
+        let turn = s.w.scroll_of(id)
+        input(mut s, ui.engine.EV_UP, 1, 112, 422 + step * 2)
+        input(mut s, ui.engine.EV_TICK, 150)
+        assert s.w.scroll_of(id) < turn
     }
 }
 

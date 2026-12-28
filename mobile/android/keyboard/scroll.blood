@@ -4,15 +4,14 @@ namespace keyboard
 pub enum Scroll {
     Idle
     Pressed { id: ui.Id, since: u64, caught: bool }
-    Dragging { id: ui.Id, last: u64, speed: f32, pending: f32 }
+    Dragging { id: ui.Id, last: u64, speed: f32, pending: f32, reversed: f32 }
     Gliding { id: ui.Id, start: u64, origin: f32, distance: f32, duration: f32 }
 }
 
 priv fn release(w: ui.Scene<app.Msg>, id: ui.Id, speed: f32, now: u64) -> Scroll {
-    if speed.abs() < 90.0 { return .Idle }
-    let travel = std.num.min(ui.engine.stretch_fling_distance_px(1.0, speed), speed.abs() * 0.28)
-    let distance = if speed < 0.0 { -travel } else { travel }
-    .Gliding { id, start: now, origin: w.scroll_of(id), distance, duration: 3.0 * travel / speed.abs() }
+    if speed.abs() < 70.0 { return .Idle }
+    let duration = std.num.min(0.96, 0.6 + speed.abs() * 0.0003)
+    .Gliding { id, start: now, origin: w.scroll_of(id), distance: speed * duration / 3.0, duration }
 }
 
 fn scroll_event(mut scroll: Scroll, w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent, reduced: bool) -> Option<ui.engine.HostEvent> {
@@ -28,25 +27,27 @@ fn scroll_event(mut scroll: Scroll, w: ui.Scene<app.Msg>, ev: ui.engine.HostEven
         }
     } else if ev.kind == ui.engine.EV_BLUR {
         if scroll is .Pressed { id, since, .. } && (ev.a != 0 || ev.b != 0) {
-            scroll = .Dragging { id, last: since, speed: 0.0, pending: 0.0 }
+            scroll = .Dragging { id, last: since, speed: 0.0, pending: 0.0, reversed: 0.0 }
         } else { scroll = .Idle }
     } else if ev.kind == ui.engine.EV_SCROLL {
-        if scroll is .Dragging { id, last, speed, pending } {
+        if scroll is .Dragging { id, last, speed, pending, reversed } {
             let dt = now.saturating_sub(last).to_f32() * 1.0e-9
             let delta = pending - ev.b.to_f32() / 16.0
-            if dt < 0.004 {
-                scroll = .Dragging { id, last, speed, pending: delta }
+            if dt < 0.004 || delta.abs() < 1.0 {
+                scroll = .Dragging { id, last, speed, pending: delta, reversed }
             } else {
                 let sample = std.num.clamp(delta / dt, -4000.0, 4000.0)
-                let next = if speed == 0.0 || dt > 0.05 { sample } else { speed + (sample - speed) * dt / (dt + 0.016) }
-                scroll = .Dragging { id, last: now, speed: next, pending: 0.0 }
+                let back = if speed * delta < 0.0 { reversed + delta.abs() } else { 0.0 }
+                let reset = speed == 0.0 || dt > 0.05 || back > 7.0
+                let next = if reset { sample } else { speed + (sample - speed) * dt / (dt + 0.056) }
+                scroll = .Dragging { id, last: now, speed: next, pending: 0.0, reversed: if next * speed > 0.0 { back } else { 0.0 } }
             }
         } else { scroll = .Idle }
     } else if ev.kind == ui.engine.EV_UP {
         let previous = scroll
         scroll = .Idle
-        if previous is .Dragging { id, last, speed, .. } {
-            if !reduced && w.motion.pref is .Full && now.saturating_sub(last) <= 50000000 {
+        if previous is .Dragging { id, last, speed, reversed, .. } {
+            if !reduced && w.motion.pref is .Full && reversed < 4.0 && now.saturating_sub(last) <= 50000000 {
                 scroll = release(w, id, speed, now)
             }
             return .None
@@ -60,7 +61,7 @@ fn scroll_event(mut scroll: Scroll, w: ui.Scene<app.Msg>, ev: ui.engine.HostEven
         let left = std.num.max(0.0, 1.0 - elapsed / duration)
         let remaining = distance * left * left * left
         let target = origin + distance
-        let next = if remaining.abs() < 0.125 { target } else { target - remaining }
+        let next = if remaining.abs() < 0.5 / 16.0 { target } else { target - remaining }
         if next == target || next <= 0.0 || next >= range.most { scroll = .Idle }
         let b = std.f32.round((w.scroll_of(id) - next) * 16.0).to_i32()
         if b != 0 {
