@@ -157,53 +157,58 @@ priv fn edit(mut s: State, mut js: browser.Scope, el: browser.Value) needs { bro
     let _ = s.surface.edit_with(mut s.model, id, now_ns(), h.focus_rev, command, 0, size, value, app.draw, app.on)
 }
 
-@derive(Copy)
-enum Swipe {
-    Idle
-    Pressed(f64)
-    Moving(f64)
+priv fn scroll(mut s: State, x: f32, y: f32, dy: f32) {
+    s.surface.win.input_with(mut s.model, .Wheel { x, y, dy }, app.draw, app.on)
 }
 
-priv fn scroll(mut s: State, x: f64, y: f64, delta: f64) needs { browser.Host } {
-    let _ = step(mut s, ui.engine.EV_MOVE, 0, (16.0 * x).to_i32(), (16.0 * y).to_i32())
-    let _ = step(mut s, ui.engine.EV_SCROLL, 0, 0, (-16.0 * delta).to_i32())
-}
-
-priv fn scroll_grid(mut s: State, delta: f64) needs { browser.Host } {
-    let view = s.surface.win.slab
+priv fn scroll_center(win: ui.Scene<app.Msg>) -> Option<(f32, f32)> {
+    let view = win.slab
     for i in 0..view.v.decl.len() {
         if !(view.v.decl.kind[i] is .Scroll) { continue }
         let r = view.shown.presented[i]
-        scroll(mut s, (r.x + r.w * 0.5).to_f64(), (r.y + r.h * 0.5).to_f64(), delta)
-        return
+        return .Some((r.x + r.w * 0.5, r.y + r.h * 0.5))
     }
+    .None
 }
 
-priv fn swipe(mut s: State, mut js: browser.Scope, event: browser.Value, kind: str) needs { browser.Host } {
-    if js.read_text(event, c"pointerType") != "touch" || js.get(event, c"isPrimary") != browser.TRUE { return }
-    let y = js.read(event, c"clientY")
-    match kind {
-        "pointerdown" => {
-            let target = js.get(event, c"target")
-            if js.read_text(target, c"tagName") != "INPUT" { s.swipe = .Pressed(y) }
-        }
-        "pointermove" => {
-            let delta = match s.swipe {
-                .Idle => return
-                .Pressed(start) => {
-                    if start - y < 6.0 && y - start < 6.0 { return }
-                    let controls = js.element("controls")
-                    let id = js.get(event, c"pointerId")
-                    let _ = js.call(controls, c"setPointerCapture", [id])
-                    start - y
-                }
-                .Moving(last) => last - y
-            }
-            s.swipe = .Moving(y)
-            scroll_grid(mut s, delta)
-        }
-        _ => s.swipe = .Idle
+priv fn scroll_grid(mut s: State, delta: f32) {
+    let .Some((x, y)) = scroll_center(s.surface.win) else { return }
+    scroll(mut s, x, y, delta)
+}
+
+@derive(Copy)
+struct Scroll {
+    top: f32 = 0.0
+    limit: f32 = 0.0
+}
+
+priv fn scroll_position(win: ui.Scene<app.Msg>) -> Scroll {
+    let .Some((x, y)) = scroll_center(win) else { return Scroll {} }
+    let .Some(range) = win.scroll_range(x, y) else { return Scroll {} }
+    Scroll { top: win.eph.scroll_of(ui.Id { bits: range.key }), limit: range.most }
+}
+
+fn touch_scroll(mut s: State, top: f32) -> bool {
+    let .Some(pos) = s.touch else { return false }
+    let delta = std.num.clamp(top, 0.0, pos.limit) - pos.top
+    if delta == 0.0 { return false }
+    scroll_grid(mut s, delta)
+    true
+}
+
+fn sync_scroll(mut s: State, mut js: browser.Scope, from_browser: bool) needs { browser.Host } {
+    let .Some(prev) = s.touch else { return }
+    let pos = scroll_position(s.surface.win)
+    if prev.limit != pos.limit {
+        let spacer = js.element("travel")
+        let style = js.get(spacer, c"style")
+        js.set_text(style, c"height", "${std.f32.ceil(pos.limit)}px")
     }
+    if !from_browser && prev.top != pos.top {
+        let scroller = js.element("scroller")
+        js.set_number(scroller, c"scrollTop", pos.top.to_f64())
+    }
+    s.touch = .Some(pos)
 }
 
 priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { browser.Host } {
@@ -232,7 +237,7 @@ priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { b
     }
     if !field && (key == "PageDown" || key == "PageUp") {
         let _ = js.call(event, c"preventDefault", [])
-        let amount = std.num.max(82.0, s.height - 270.0)
+        let amount = std.num.max(82.0, s.height - 270.0).to_f32()
         scroll_grid(mut s, if key == "PageDown" { amount } else { -amount })
         return
     }
@@ -266,7 +271,6 @@ priv fn report(mut s: State, mut js: browser.Scope, event: browser.Value) needs 
 
 fn input(mut s: State, mut js: browser.Scope, kind: str, event: browser.Value) -> bool needs { browser.Host } {
     match kind {
-        "pointerdown" | "pointermove" | "pointerup" | "pointercancel" => swipe(mut s, mut js, event, kind)
         "resize" | "scroll" => resize(mut s, mut js)
         "load" => {
             let target = js.get(event, c"target")
@@ -294,12 +298,14 @@ fn input(mut s: State, mut js: browser.Scope, kind: str, event: browser.Value) -
             let _ = step(mut s, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_PRESS, id.to_i32(), (id >> 32).to_i32())
         }
         "wheel" => {
+            if js.get(event, c"ctrlKey") == browser.TRUE { return false }
+            if s.touch is .Some(pos) && pos.limit > 0.0 { let _ = js.call(event, c"preventDefault", []) }
             let x = js.read(event, c"clientX")
             let y = js.read(event, c"clientY")
             let mode = js.read(event, c"deltaMode")
             let multiplier = if mode == 1.0 { 24.0 } else if mode == 2.0 { s.height } else { 1.0 }
             let delta = js.read(event, c"deltaY") * multiplier
-            scroll(mut s, x, y, delta)
+            scroll(mut s, x.to_f32(), y.to_f32(), delta.to_f32())
         }
         _ => report(mut s, mut js, event)
     }

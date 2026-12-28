@@ -1,0 +1,32 @@
+namespace web
+
+test "browser scroll limits match both ends of the movie grid across viewport sizes" {
+    let m = app.start()
+    m.web = true
+    let library = protocol.Library { username: "Ava", items: [] }
+    for i in 1..25i64 {
+        library.items.push(protocol.Video { id: i, title: "Flight $i", position_ms: 0 })
+    }
+    app.response(mut m, 1, 200, std.json.encode(library))
+    let _ = app.on(mut m, .Filter(.Movies), ui.Cmds.new<app.Msg>())
+    let w = ui.Scene.open<app.Msg>(512, 390.0, 844.0)
+    w.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    for i in 0..96u32 {
+        let height = 100.0f32 + i.to_f32() * 9.0
+        let width = 320.0f32 + (i * 73 % 520).to_f32()
+        w.input_with(mut m, .Resize { width, height }, app.draw, app.on)
+        let _ = w.step_with(m, mut shell, ui.OutlineText {}, app.draw)
+        let start = scroll_position(w)
+        assert start.top == 0.0
+        if height >= 250.0 { assert start.limit > 0.0 }
+        let .Some((x, y)) = scroll_center(w) else { assert false; return }
+        w.input_with(mut m, .Wheel { x, y, dy: 100000.0 }, app.draw, app.on)
+        let _ = w.step_with(m, mut shell, ui.OutlineText {}, app.draw)
+        let end = scroll_position(w)
+        assert end.top == start.limit
+        w.input_with(mut m, .Wheel { x, y, dy: -100000.0 }, app.draw, app.on)
+        let _ = w.step_with(m, mut shell, ui.OutlineText {}, app.draw)
+        assert scroll_position(w).top == 0.0
+    }
+}

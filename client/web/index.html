@@ -24,8 +24,9 @@
     img[src^="/api/backdrop/"] { mask-image: linear-gradient(to right, transparent, black 44%), linear-gradient(to top, transparent, black 36%); mask-composite: intersect }
   }
   video { z-index: 1; background: #000; object-fit: contain }
-  #controls { z-index: 2; position: absolute; inset: 0; touch-action: pinch-zoom }
-  #controls:has(input[type=password]) { touch-action: manipulation }
+  #scroller { z-index: 2; position: absolute; inset: 0; overflow: hidden auto; overflow-anchor: none; scrollbar-width: none }
+  #scroller::-webkit-scrollbar { display: none }
+  #controls { position: sticky; top: 0; height: 100%; touch-action: pan-y pinch-zoom }
   input, button { margin: 0; border: 0; padding: 0; background: transparent; color: inherit; position: absolute; font: inherit; box-sizing: border-box; border-radius: 10px }
   input { padding: 0 14px; caret-color: var(--accent); user-select: text; -webkit-user-select: text }
   input::placeholder { color: #aeb6c7; opacity: 1 }
@@ -47,7 +48,10 @@
     <canvas id="back" width="960" height="600" aria-hidden="true"></canvas>
     <canvas id="labels" width="960" height="600" aria-hidden="true"></canvas>
     <div id="art" aria-hidden="true"></div>
-    <form id="controls" method="post"></form>
+    <div id="scroller">
+      <form id="controls" method="post"></form>
+      <div id="travel" aria-hidden="true"></div>
+    </div>
     <div id="notice" role="status"></div>
     <p id="status" role="status">Opening Redtide…</p>
   </main>

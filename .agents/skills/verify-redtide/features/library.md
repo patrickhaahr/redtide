@@ -14,6 +14,12 @@ At desktop and phone widths, fill Search library one letter at a time with Orbit
 
 Start with a second folder supplied before the port. Hide and show that folder in Settings. Rename only that scratch folder, rescan, and check offline entries cannot play. Put it back and confirm that refresh recovers the original progress.
 
+## Mobile web scrolling
+
+Use a private library with at least 24 movies. Enable touch before loading the page at 390 × 844. On Movies, drag from a poster, hold still for 200 ms and release. The poster should stay put. Flick up and check that the cards keep moving after release, then slow to a stop. Tap during the glide to stop without opening a title. Tap again to open the visible card and use Back to restore the row. Search for Orbit and expect the results to start at the top.
+
+Keep the header and search field fixed while the cards move. Compare a fully visible card’s change in position with the change in `#scroller.scrollTop`. Check the first and last rows, rotate the viewport and repeat in Settings. At 180 px of remaining height above a landscape keyboard, swipe to reach Sign in. Drag the playback position in landscape and verify that the video seeks without scrolling. On a touch laptop, one mouse wheel step should move the list just once.
+
 ## Gotchas
 
 Duplicate copies with identical identities collapse into one entry. Use different media for distinct films. A marked root needs the marker plus movies and shows subdirectories. Never simulate a disconnect on the household share.

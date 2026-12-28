@@ -31,7 +31,7 @@ struct State {
     width: f64 = 0.0
     height: f64 = 0.0
     scale: f64 = 1.0
-    swipe: Swipe = .Idle
+    touch: Option<Scroll> = .None
 }
 
 priv const DETACHED: u32 = 0
@@ -47,6 +47,7 @@ const SUBTITLE: u32 = 9
 priv const START: u32 = 10
 priv const ADAPTER: u32 = 11
 const PLAY_FAILED: u32 = 12
+priv const SCROLLED: u32 = 13
 
 fn callback(mut js: browser.Scope, handle: u64, kind: u32) -> browser.Value needs { browser.Host } {
     let dispatch = js.module(c"dispatch")
@@ -128,10 +129,10 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     js.set(controls, c"onwheel", s.listener)
     let navigator = js.global(c"navigator")
     if js.read(navigator, c"maxTouchPoints") > 0.0 {
-        js.set(controls, c"onpointerdown", s.listener)
-        js.set(controls, c"onpointermove", s.listener)
-        js.set(controls, c"onpointerup", s.listener)
-        js.set(controls, c"onpointercancel", s.listener)
+        s.touch = .Some(Scroll {})
+        let scroller = js.element("scroller")
+        let listener = callback(mut js, handle, SCROLLED)
+        js.set(scroller, c"onscroll", listener)
     }
     resize(mut s, mut js)
 }
@@ -205,6 +206,10 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
             let event = js.read_text(data, c"type")
             leaving = input(mut s, mut js, event, data)
         }
+        SCROLLED => {
+            let target = js.get(data, c"target")
+            if !touch_scroll(mut s, js.read(target, c"scrollTop").to_f32()) { return }
+        }
         SUBTITLE => subtitle_event(mut s, mut js, data)
         RECEIVED | BODY | OFFLINE => receive(mut s, mut js, kind, data)
         TICK => s.timer = 0.0
@@ -226,6 +231,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
     }
     paint(mut js, s.surface, s.renderer, s.width, s.height, s.scale)
     controls(mut s, mut js)
+    sync_scroll(mut s, mut js, kind == SCROLLED)
     schedule(mut s, mut js, handle)
 }
 
