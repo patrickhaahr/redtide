@@ -98,7 +98,6 @@ pub fn suspend_playback(mut m: Model) {
 priv fn login(mut m: Model) {
     if !(m.session is .SignIn) { return }
     if m.username.trim().is_empty() || m.password.value.is_empty() {
-        m.password.set("")
         m.notice = "Enter your username and password."
         return
     }

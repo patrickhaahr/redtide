@@ -51,6 +51,25 @@ test "typing, tab, masked paste, backspace and enter submit a single login" {
     assert body == std.json.encode(protocol.Login { username: "a", password: "☀y" })
 }
 
+test "a viewer can enter a missing username and resubmit the same password" {
+    let m = start(false)
+    let w = ui.Scene.open<Msg>(64, 340.0, 510.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let fields = ui.key("home").child("welcome").child("login").child("fields")
+    w.input_with(mut m, .Focus { id: fields.child("password") }, draw, on)
+    w.input_with(mut m, .Commit { text: "orbit" }, draw, on)
+    w.input_with(mut m, .Key { key: .Enter }, draw, on)
+    assert m.outbox.is_empty() && !m.notice.is_empty()
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut m, .Focus { id: fields.child("user") }, draw, on)
+    w.input_with(mut m, .Commit { text: "ava" }, draw, on)
+    w.input_with(mut m, .Key { key: .Enter }, draw, on)
+    assert m.outbox.len() == 1 && m.password.value.is_empty()
+    let .Request { path, body, .. } = m.outbox[0] else { assert false; return }
+    assert path == "/api/login" && body == std.json.encode(protocol.Login { username: "ava", password: "orbit" })
+}
+
 test "initial indexing retries only the current request and always reaches a library or recovery" {
     for pending in 0..62u32 {
         let m = start()
