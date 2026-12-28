@@ -1,6 +1,8 @@
 namespace media
 
 priv layer Fixture: Routes needs { std.sys.Fs } {
+    fn artwork(req: http.Request) -> bool { false }
+
     fn handle(req: http.Request, probes: previews.ProbeCache) -> Transfer {
         let path = std.bytes.to_str(req.path()) ?? ""
         if path == "/converted" {
@@ -27,8 +29,11 @@ priv fn request(raw: str) -> str needs { Routes, std.sys.Clock, std.sys.Fs, std.
     defer { let _ = std.sync.Atomic.into_inner(move conversions) }
     let probes = previews.ProbeCache.new()
     defer previews.ProbeCache.close(move probes)
-    exchange(mut peer, conversions, probes)
-    peer.close()
+    if move read_request(mut peer) is .Some(req) {
+        respond(Job { peer: move peer, req: move req }, conversions, probes)
+    } else {
+        peer.close()
+    }
     let response = std.bytes.Bytes.new()
     while std.sys.Net.recv(client, mut response)? > 0 {}
     std.bytes.Bytes.into_str_lossy(move response)
@@ -84,5 +89,88 @@ test "refuse symlinks, traversal and encoded or oversized request bodies" {
         assert request("POST /echo HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n")?.starts_with("HTTP/1.1 501 ")
         assert request("POST /echo HTTP/1.1\r\nHost: local\r\nExpect: 100-continue\r\n\r\n")?.starts_with("HTTP/1.1 417 ")
         assert request("PUT /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 3\r\n\r\nabc")?.ends_with("\r\n\r\nabc")
+    }
+}
+
+priv struct Gate {
+    arrived: std.sync.Atomic<u64>
+    started: std.sync.Atomic<u64>
+    open: std.sync.Atomic<bool>
+}
+
+priv layer Gated(gate: Gate): Routes needs { std.sys.Clock } {
+    fn artwork(req: http.Request) -> bool {
+        if (std.bytes.to_str(req.path()) ?? "") == "/art" {
+            let _ = gate.arrived.fetch_add(1, .AcqRel)
+            return true
+        }
+        false
+    }
+
+    fn handle(req: http.Request, probes: previews.ProbeCache) -> Transfer {
+        if (std.bytes.to_str(req.path()) ?? "") != "/art" { return .Static(.Reply(http.Response.ok("saved"))) }
+        let _ = gate.started.fetch_add(1, .AcqRel)
+        let deadline = std.sys.Clock.now().saturating_add(10_000_000_000)
+        while !gate.open.load(.Acquire) && std.sys.Clock.now() < deadline { std.sys.Clock.sleep(std.time.millis(2)) }
+        .Static(.Reply(http.Response.ok("poster")))
+    }
+}
+
+priv fn get(port: u16, path: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET $path HTTP/1.1\r\nHost: local\r\n\r\n")?
+    let response = std.bytes.Bytes.new()
+    while std.sys.Net.recv(client, mut response)? > 0 {}
+    std.bytes.Bytes.into_str_lossy(move response)
+}
+
+priv fn count(value: std.sync.Atomic<u64>) -> u64 { value.load(.Acquire) }
+
+priv fn release(gate: Gate) { gate.open.store(true, .Release) }
+
+priv fn burst(listener: std.os.Fd, gate: Gate)
+    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    let port = std.sys.Net.local_port(listener)?
+    let total = REQUEST_WORKERS * 3
+    scope {
+        let server = fork { serve(listener) }
+        let posters: Vec<std.tasks.Task<str, std.tasks.NoError>> = []
+        for _ in 0..total {
+            let poster = fork { get(port, "/art") ?? "" }
+            posters.push(move poster)
+        }
+        let deadline = std.sys.Clock.now().saturating_add(5_000_000_000)
+        while count(gate.arrived) < total || count(gate.started) < ART_WORKERS {
+            assert std.sys.Clock.now() < deadline
+            std.sys.Clock.sleep(std.time.millis(2))
+        }
+        for _ in 0..REQUEST_WORKERS { assert (get(port, "/save") ?? "").ends_with("saved") }
+        assert count(gate.started) == ART_WORKERS
+        release(gate)
+        for poster in move posters {
+            let response = std.tasks.Task.join_ok(move poster)
+            assert response.starts_with("HTTP/1.1 200 ") && response.ends_with("poster")
+        }
+        assert count(gate.started) == total
+        std.tasks.scope_token().cancel()
+        std.tasks.Task.join_ok(move server)
+    }
+}
+
+priv fn exercise_burst(gate: view Gate)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = http.listen(0)?
+    defer std.sys.Net.close_quiet(move listener)
+    provide { Gated(gate) } { burst(listener, gate)? }
+}
+
+test "a household artwork burst leaves request workers free and every poster still arrives" {
+    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), std.tasks.PoolTasks } {
+        exercise_burst(Gate {
+            arrived: std.sync.Atomic.new(0u64)
+            started: std.sync.Atomic.new(0u64)
+            open: std.sync.Atomic.new(false)
+        })?
     }
 }

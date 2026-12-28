@@ -1,0 +1,76 @@
+namespace redtide
+
+priv layer ColdPosters(writes: std.sync.Atomic<u64>): std.sys.Fs needs { std.sys.Fs } {
+    let misses: std.sync.Latch = std.sync.Latch.new(2)
+
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        let found = std.sys.Fs.exists(path)?
+        if !found && path.ends_with(".jpg") && !misses.try_wait() {
+            misses.count_down()
+            assert misses.wait_timeout(std.time.millis(5000))
+        }
+        found
+    }
+
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        std.sys.Fs.rename_os(from, to)?
+        if to.display_safe().ends_with(".jpg") { let _ = writes.fetch_add(1, .Relaxed) }
+    }
+    ..
+}
+
+priv fn poster(req: http.Request, movie: std.os.Fd, cache: ArtCache) -> http.Response needs { std.sys.Fs, std.sys.Process } {
+    let reply = art_reply(req, movie, cache, "movie", .Poster, .Video) ?? return http.Response.status(404)
+    match move reply {
+        .Static(value) => value.into_response(65536)
+        .Convert { file, .. } => {
+            std.sys.Fs.close_quiet(move file)
+            http.Response.status(500)
+        }
+    }
+}
+
+test "concurrent cold poster requests publish one JPEG and return identical bytes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-posters")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-v", "error", "-f", "lavfi", "-i", "color=s=160x90:r=8:d=2",
+            "-threads", "1", "-c:v", "libx264", "$root/Shore.mp4"]
+        cmd.timeout_ns = 10_000_000_000
+        let _ = std.sys.Process.run(cmd)?
+        let file = std.sys.Fs.open("$root/Shore.mp4", .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move file)
+        let rx = std.bytes.Bytes.new()
+        rx.push_str("GET /api/poster/1 HTTP/1.1\r\nHost: local\r\n\r\n")
+        let scan: u64 = 0
+        let .Whole { req } = http.next_request(rx.view_of(), mut scan, 0) else { assert false; return }
+        let request = http.Request.from_wire(req, move rx)
+        let writes = std.sync.Atomic.new(0u64)
+        defer { let _ = std.sync.Atomic.into_inner(move writes) }
+        request_posters(request, file, root, writes)
+        assert writes.load(.Relaxed) == 1
+        request_posters(request, file, "$root/Shore.mp4", writes)
+        assert writes.load(.Relaxed) == 1
+    }
+}
+
+priv fn request_posters(request: http.Request, file: std.os.Fd, root: str, writes: view std.sync.Atomic<u64>)
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let cache = art_cache(root)
+    defer close_art_cache(move cache)
+    provide { ColdPosters(writes) } { simultaneous(request, file, cache) }
+    assert cache.pending.in_flight() == 0
+}
+
+priv fn simultaneous(request: http.Request, file: std.os.Fd, cache: ArtCache) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    scope {
+        let other = fork { poster(request, file, cache) }
+        let a = poster(request, file, cache)
+        let b = std.tasks.Task.join_ok(move other)
+        assert a.status == 200 && b.status == 200
+        assert a.content_type == "image/jpeg" && b.content_type == "image/jpeg"
+        assert a.body.as_bytes().len > 0 && std.bytes.eq(a.body.as_bytes(), b.body.as_bytes())
+    }
+}

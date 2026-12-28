@@ -41,25 +41,50 @@ priv fn resource(path: str) -> Option<(i64, Resource)> {
     .Some((id, .Video { start_ms, audio, height }))
 }
 
-priv fn art_reply(req: http.Request, file: std.os.Fd, cache: str, identity: str, kind: Resource, source: previews.Source)
+priv struct ArtCache {
+    root: str
+    pending: std.sync.SingleFlight<str, Option<Vec<u8>>, ()>
+}
+
+priv fn art_cache(root: str) -> ArtCache {
+    ArtCache { root: root.clone(), pending: std.sync.SingleFlight.new<str, Option<Vec<u8>>, ()>() }
+}
+
+priv fn close_art_cache(move cache: ArtCache) {
+    cache.pending.release()
+}
+
+priv fn render_art(file: std.os.Fd, root: str, path: str, kind: Resource, source: previews.Source)
+    -> Result<Option<Vec<u8>>, ()> needs { std.sys.Fs, std.sys.Process } {
+    if std.sys.Fs.exists(path) ?? false { return .Ok(.None) }
+    let bytes = if kind is .Artwork {
+        previews.thumbnail(media.descriptor(file), 0) ?? return .Err(())
+    } else {
+        previews.artwork(media.descriptor(file), kind is .Poster, source) ?? return .Err(())
+    }
+    std.sys.Fs.make_dir_all(root) ?? ()
+    std.sys.Fs.write_atomic(path, bytes.view_of()) ?? ()
+    .Ok(.Some(move bytes))
+}
+
+priv fn art_reply(req: http.Request, file: std.os.Fd, cache: ArtCache, identity: str, kind: Resource, source: previews.Source)
     -> Option<media.Transfer> needs { std.sys.Fs, std.sys.Process } {
     let style = if kind is .Poster { "poster" } else if kind is .Backdrop { "backdrop" } else { "frame" }
     let name = "v3-${style}-${std.hash.xxh64(identity, 0)}.jpg"
-    let path = std.path.join(cache, name)
-    if std.sys.Fs.exists(path) ?? false {
-        return .Some(.Static(media.open(req, cache, name, "image/jpeg")))
+    let path = std.path.join(cache.root, name)
+    if !(std.sys.Fs.exists(path) ?? false) {
+        let result = cache.pending.run_cloned(name.clone()) {
+            render_art(file, cache.root, path, kind, source)
+        } ?? return .None
+        let .Ok(image) = move result else { return .None }
+        if move image is .Some(bytes) {
+            return .Some(response(http.Response.bytes(200, move bytes).with_content_type("image/jpeg")))
+        }
     }
-    let bytes = if kind is .Artwork {
-        previews.thumbnail(media.descriptor(file), 0) ?? return .None
-    } else {
-        previews.artwork(media.descriptor(file), kind is .Poster, source) ?? return .None
-    }
-    std.sys.Fs.make_dir_all(cache) ?? ()
-    std.sys.Fs.write_atomic(path, bytes.view_of()) ?? ()
-    .Some(response(http.Response.bytes(200, move bytes).with_content_type("image/jpeg")))
+    .Some(.Static(media.open(req, cache.root, name, "image/jpeg")))
 }
 
-priv fn artwork(req: http.Request, file: std.os.Fd, cache: str, item: storage.Stored, kind: Resource)
+priv fn artwork(req: http.Request, file: std.os.Fd, cache: ArtCache, item: storage.Stored, kind: Resource)
     -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
     if !(kind is .Artwork) && move catalog.cover(item.root, item.path, kind is .Poster) is .Some(cover) {
         defer std.sys.Fs.close_quiet(move cover)
@@ -69,7 +94,7 @@ priv fn artwork(req: http.Request, file: std.os.Fd, cache: str, item: storage.St
     art_reply(req, file, cache, item.identity, kind, .Video) ?? return status(404)
 }
 
-priv fn serve_item(req: http.Request, root: str, cache: str, item: storage.Stored, kind: Resource, probes: previews.ProbeCache)
+priv fn serve_item(req: http.Request, root: str, cache: ArtCache, item: storage.Stored, kind: Resource, probes: previews.ProbeCache)
     -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
     let mp4 = std.text.eq_ignore_ascii_case(std.path.extension(item.path) ?? "", "mp4")
     let content_type = if mp4 { "video/mp4" } else { "video/x-matroska" }

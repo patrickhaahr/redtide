@@ -6,6 +6,7 @@ pub enum Transfer {
 }
 
 pub service Routes {
+    fn artwork(req: http.Request) -> bool
     fn handle(req: http.Request, probes: previews.ProbeCache) -> Transfer
 }
 
@@ -13,6 +14,15 @@ priv const READ_TIMEOUT_NS: u64 = 10_000_000_000
 priv const WRITE_TIMEOUT_NS: u64 = 30_000_000_000
 priv const MAX_BODY: u64 = 65536
 priv const CHUNK_SIZE: u64 = 65536
+
+priv const REQUEST_WORKERS: u64 = 12
+priv const ART_WORKERS: u64 = 12
+priv const ART_QUEUE: u64 = 64
+
+priv struct Job {
+    peer: http.Socket
+    req: http.Request
+}
 
 priv fn send(mut peer: http.Socket, data: std.bytes.Bytes) -> bool
     needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
@@ -74,30 +84,45 @@ priv fn refusal(head: http.RequestHead, bytes: [u8]) -> Option<u16> {
     .None
 }
 
-priv fn exchange(mut peer: http.Socket, conversions: std.sync.Atomic<u64>, probes: previews.ProbeCache)
-    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+priv fn read_request(mut peer: http.Socket) -> Option<http.Request>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let deadline = std.sys.Clock.now().saturating_add(READ_TIMEOUT_NS)
     let rx = std.bytes.Bytes.new()
     let scan: u64 = 0
     let (head, end) = loop {
-        if (peer.read(mut rx, http.MAX_HEAD, deadline) ?? 0) == 0 { return }
+        if (peer.read(mut rx, http.MAX_HEAD, deadline) ?? 0) == 0 { return .None }
         match http.next_head(rx.view_of(), mut scan) {
             .More => continue
-            .Refused { status, .. } => return deliver(mut peer, .Reply(http.Response.status(status)), false)
+            .Refused { status, .. } => {
+                deliver(mut peer, .Reply(http.Response.status(status)), false)
+                return .None
+            }
             .Whole { head, end } => break (head, end)
         }
     }
-    let head_only = head.method is .Head
     if refusal(head, rx.view_of()) is .Some(code) {
-        return deliver(mut peer, .Reply(http.Response.status(code)), head_only)
+        deliver(mut peer, .Reply(http.Response.status(code)), head.method is .Head)
+        return .None
     }
     let total = end + head.content_length
     while rx.len() < total {
         let remaining = total - rx.len()
-        if (peer.read(mut rx, remaining, deadline) ?? 0) == 0 { return }
+        if (peer.read(mut rx, remaining, deadline) ?? 0) == 0 { return .None }
     }
     let span = std.bytes.Span { off: end.to_u32(), len: head.content_length.to_u32() }
-    let req = http.Request { head, body_span: span, rx }
+    .Some(http.Request { head, body_span: span, rx })
+}
+
+priv fn discard(move job: Job) needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    job.req.rx.zeroize()
+    job.peer.close()
+}
+
+priv fn respond(move job: Job, conversions: std.sync.Atomic<u64>, probes: previews.ProbeCache)
+    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    let Job { peer, req } = move job
+    defer peer.close()
+    let head_only = req.method() is .Head
     let reply = Routes.handle(req, probes)
     req.rx.zeroize()
     match move reply {
@@ -119,7 +144,15 @@ priv fn exchange(mut peer: http.Socket, conversions: std.sync.Atomic<u64>, probe
     }
 }
 
-priv fn worker(listener: std.os.Fd, conversions: std.sync.Atomic<u64>, probes: previews.ProbeCache)
+priv fn artwork(queue: std.sync.Channel<Job>, conversions: std.sync.Atomic<u64>, probes: previews.ProbeCache)
+    needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process } {
+    while !std.tasks.scope_cancelled() {
+        let job = queue.recv() ?? break
+        respond(move job, conversions, probes)
+    }
+}
+
+priv fn worker(listener: std.os.Fd, conversions: std.sync.Atomic<u64>, probes: previews.ProbeCache, queue: std.sync.Channel<Job>)
     needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks, std.sys.Process } {
     while !std.tasks.scope_cancelled() {
         let client = std.sys.Net.accept(listener) ?? {
@@ -127,8 +160,19 @@ priv fn worker(listener: std.os.Fd, conversions: std.sync.Atomic<u64>, probes: p
             continue
         }
         let peer = http.Socket.from_fd(move client) ?? continue
-        defer peer.close()
-        exchange(mut peer, conversions, probes)
+        let .Some(req) = read_request(mut peer) else {
+            peer.close()
+            continue
+        }
+        let job = Job { peer: move peer, req: move req }
+        if Routes.artwork(job.req) {
+            match move queue.try_send(move job) {
+                .Ok(_) => continue
+                .Err(.Full { item }) | .Err(.Closed { item }) => respond(move item, conversions, probes)
+            }
+        } else {
+            respond(move job, conversions, probes)
+        }
     }
 }
 
@@ -138,10 +182,16 @@ pub fn serve(listener: std.os.Fd)
     defer { let _ = std.sync.Atomic.into_inner(move conversions) }
     let probes = previews.ProbeCache.new()
     defer previews.ProbeCache.close(move probes)
+    let queue = std.sync.Channel.new<Job>(ART_QUEUE)
+    defer queue.close_drain({ move job => discard(move job) })
     scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-        for _ in 0..12 {
-            let job = fork { worker(listener, conversions, probes) }
+        for _ in 0..REQUEST_WORKERS {
+            let job = fork { worker(listener, conversions, probes, queue) }
+            jobs.push(move job)
+        }
+        for _ in 0..ART_WORKERS {
+            let job = fork { artwork(queue, conversions, probes) }
             jobs.push(move job)
         }
         for job in move jobs { std.tasks.Task.join_ok(move job) }

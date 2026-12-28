@@ -53,7 +53,7 @@ priv fn same_origin(req: http.Request) -> bool {
     true
 }
 
-priv fn route(req: http.Request, db: str, cache: str, dummy: str, state: Maintenance, probes: previews.ProbeCache) -> media.Transfer
+priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Maintenance, probes: previews.ProbeCache) -> media.Transfer
     needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { sql.Error } {
     let path = std.bytes.to_str(req.path()) ?? return status(400)
     let method = req.method()
@@ -145,8 +145,17 @@ priv fn route(req: http.Request, db: str, cache: str, dummy: str, state: Mainten
     accounts(req, path, digest, user, now)?
 }
 
-priv layer Server(db: str, cache: str, dummy: str, state: Maintenance): media.Routes
+priv layer Server(db: str, cache_root: str, dummy: str, state: Maintenance): media.Routes
     needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let cache: ArtCache = art_cache(cache_root)
+    defer close_art_cache(move cache)
+
+    fn artwork(req: http.Request) -> bool {
+        if !(req.method() is .Get | .Head) { return false }
+        let (_, kind) = resource(std.bytes.to_str(req.path()) ?? return false) ?? return false
+        kind is .Poster | .Backdrop | .Artwork
+    }
+
     fn handle(req: http.Request, probes: previews.ProbeCache) -> media.Transfer {
         route(req, db, cache, dummy, state, probes) ?? status(500)
     }
