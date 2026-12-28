@@ -2,11 +2,11 @@ namespace media
 
 pub enum Transfer {
     Static(http.StaticReply)
-    Convert { file: std.os.Fd, start_ms: u64, audio: u32, height: u32 }
+    Convert { file: std.os.Fd, identity: str, start_ms: u64, audio: u32, height: u32 }
 }
 
 pub service Routes {
-    fn handle(req: http.Request) -> Transfer
+    fn handle(req: http.Request, probes: previews.ProbeCache) -> Transfer
 }
 
 priv const READ_TIMEOUT_NS: u64 = 10_000_000_000
@@ -74,7 +74,7 @@ priv fn refusal(head: http.RequestHead, bytes: [u8]) -> Option<u16> {
     .None
 }
 
-priv fn exchange(mut peer: http.Socket, conversions: std.sync.Atomic<u64>)
+priv fn exchange(mut peer: http.Socket, conversions: std.sync.Atomic<u64>, probes: previews.ProbeCache)
     needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
     let deadline = std.sys.Clock.now().saturating_add(READ_TIMEOUT_NS)
     let rx = std.bytes.Bytes.new()
@@ -98,11 +98,11 @@ priv fn exchange(mut peer: http.Socket, conversions: std.sync.Atomic<u64>)
     }
     let span = std.bytes.Span { off: end.to_u32(), len: head.content_length.to_u32() }
     let req = http.Request { head, body_span: span, rx }
-    let reply = Routes.handle(req)
+    let reply = Routes.handle(req, probes)
     req.rx.zeroize()
     match move reply {
         .Static(value) => deliver(mut peer, move value, head_only)
-        .Convert { file, start_ms, audio, height } => {
+        .Convert { file, identity, start_ms, audio, height } => {
             defer std.sys.Fs.close_quiet(move file)
             if head_only {
                 let wire = std.bytes.Bytes.new()
@@ -114,12 +114,12 @@ priv fn exchange(mut peer: http.Socket, conversions: std.sync.Atomic<u64>)
             let active = conversions.fetch_add(1, .AcqRel)
             defer { let _ = conversions.fetch_sub(1, .Release) }
             if active >= 3 { return deliver(mut peer, .Reply(http.Response.status(503)), false) }
-            convert(mut peer, file, start_ms, audio, height)
+            convert(mut peer, file, probes, identity, start_ms, audio, height)
         }
     }
 }
 
-priv fn worker(listener: std.os.Fd, conversions: std.sync.Atomic<u64>)
+priv fn worker(listener: std.os.Fd, conversions: std.sync.Atomic<u64>, probes: previews.ProbeCache)
     needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks, std.sys.Process } {
     while !std.tasks.scope_cancelled() {
         let client = std.sys.Net.accept(listener) ?? {
@@ -128,7 +128,7 @@ priv fn worker(listener: std.os.Fd, conversions: std.sync.Atomic<u64>)
         }
         let peer = http.Socket.from_fd(move client) ?? continue
         defer peer.close()
-        exchange(mut peer, conversions)
+        exchange(mut peer, conversions, probes)
     }
 }
 
@@ -136,10 +136,12 @@ pub fn serve(listener: std.os.Fd)
     needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks, std.sys.Process } {
     let conversions = std.sync.Atomic.new(0u64)
     defer { let _ = std.sync.Atomic.into_inner(move conversions) }
+    let probes = previews.ProbeCache.new()
+    defer previews.ProbeCache.close(move probes)
     scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..12 {
-            let job = fork { worker(listener, conversions) }
+            let job = fork { worker(listener, conversions, probes) }
             jobs.push(move job)
         }
         for job in move jobs { std.tasks.Task.join_ok(move job) }

@@ -53,7 +53,7 @@ priv fn same_origin(req: http.Request) -> bool {
     true
 }
 
-priv fn route(req: http.Request, db: str, cache: str, dummy: str, state: Maintenance) -> media.Transfer
+priv fn route(req: http.Request, db: str, cache: str, dummy: str, state: Maintenance, probes: previews.ProbeCache) -> media.Transfer
     needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { sql.Error } {
     let path = std.bytes.to_str(req.path()) ?? return status(400)
     let method = req.method()
@@ -124,7 +124,7 @@ priv fn route(req: http.Request, db: str, cache: str, dummy: str, state: Mainten
     if read && resource(path) is .Some((id, kind)) {
         let item = storage.find(id)? ?? return status(404)
         if !item.online { return status(503) }
-        return serve_item(req, item.root, cache, item, kind)
+        return serve_item(req, item.root, cache, item, kind, probes)
     }
     if method is .Put && item_id(path, "/api/progress/") is .Some(id) {
         let data = req.json<protocol.Progress>() ?? return status(400)
@@ -147,7 +147,7 @@ priv fn route(req: http.Request, db: str, cache: str, dummy: str, state: Mainten
 
 priv layer Server(db: str, cache: str, dummy: str, state: Maintenance): media.Routes
     needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process } {
-    fn handle(req: http.Request) -> media.Transfer {
-        route(req, db, cache, dummy, state) ?? status(500)
+    fn handle(req: http.Request, probes: previews.ProbeCache) -> media.Transfer {
+        route(req, db, cache, dummy, state, probes) ?? status(500)
     }
 }

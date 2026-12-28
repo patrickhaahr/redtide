@@ -9,7 +9,9 @@ priv fn api(target: str, token: str = "", body: str = "", headers: str = "") -> 
         assert false
         return http.Response.status(500)
     }
-    let reply = media.Routes.handle(http.Request.from_wire(req, move rx))
+    let probes = previews.ProbeCache.new()
+    defer previews.ProbeCache.close(move probes)
+    let reply = media.Routes.handle(http.Request.from_wire(req, move rx), probes)
     match move reply {
         .Static(value) => value.into_response(65536)
         .Convert { file, .. } => {

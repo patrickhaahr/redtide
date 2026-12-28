@@ -55,10 +55,10 @@ priv fn captions(file: std.os.Fd, sid: u32, external: bool) -> media.Transfer ne
     response(http.Response.bytes(200, move bytes).with_content_type("text/vtt; charset=utf-8"))
 }
 
-priv fn subtitle(req: http.Request, file: std.os.Fd, root: str, path: str, sid: u32)
+priv fn subtitle(req: http.Request, file: std.os.Fd, root: str, path: str, sid: u32, probes: previews.ProbeCache, identity: str)
     -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
     if sid < FIRST_SIDECAR {
-        let data = previews.inspect(media.descriptor(file), false) ?? return status(422)
+        let data = probes.inspect(media.descriptor(file), identity, false) ?? return status(422)
         if sid == 0 || sid.to_u64() > data.subtitles.len() { return status(404) }
         if !data.subtitles[sid.to_u64() - 1].web { return status(422) }
         return captions(file, sid, false)

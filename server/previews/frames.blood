@@ -161,22 +161,62 @@ priv fn capture(program: str, move args: Vec<str>, timeout_ns: u64, limit: u64) 
     .Some(move result.stdout)
 }
 
-priv fn probe(path: str, mp4: bool, audio: u32) -> Option<(protocol.Info, Streams)> needs { std.sys.Process } {
-    let bytes = capture("ffprobe", [
+priv fn read_probe(path: str) -> Option<Vec<u8>> needs { std.sys.Process } {
+    capture("ffprobe", [
         "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska",
         "-show_entries", "stream=codec_type,codec_name,pix_fmt,width,height,channels,start_time,duration:stream_tags=DURATION,language,title,handler_name:stream_disposition=attached_pic,default,forced:format=start_time,duration,format_name",
         "-of", "json", "-threads", "1", "-i", path.clone()
-    ], 5_000_000_000, 65536) ?? return .None
-    movie_info(bytes.view_of(), mp4, audio)
+    ], 5_000_000_000, 65536)
+}
+
+priv const PROBE_LIMIT: u64 = 32
+
+pub struct ProbeCache {
+    priv entries: std.sync.Mutex<Map<str, Vec<u8>>>
+}
+
+pub fn ProbeCache.new() -> ProbeCache {
+    ProbeCache { entries: std.sync.Mutex.new(Map.with_capacity<str, Vec<u8>>(PROBE_LIMIT)) }
+}
+
+pub fn ProbeCache.close(move cache: ProbeCache) {
+    let ProbeCache { entries } = move cache
+    let _ = std.sync.Mutex.into_inner(move entries)
+}
+
+priv fn ProbeCache.probe(cache: ProbeCache, path: str, identity: str, mp4: bool, audio: u32)
+    -> Option<(protocol.Info, Streams)> needs { std.sys.Process } {
+    let key = "v1:$identity"
+    let hit = cache.entries.with { mut entries => entries.get_cloned(key) }
+    if move hit is .Some(bytes) { return movie_info(bytes.view_of(), mp4, audio) }
+    let bytes = read_probe(path) ?? return .None
+    let result = movie_info(bytes.view_of(), mp4, audio) ?? return .None
+    cache.entries.with { mut entries =>
+        if entries.contains(key) { return }
+        if entries.len() == PROBE_LIMIT {
+            let oldest = entries.keys_view()[0].clone()
+            let _ = entries.shift_remove(oldest)
+        }
+        entries.insert(key.clone(), bytes.clone())
+    }
+    .Some(move result)
 }
 
 pub fn inspect(path: str, mp4: bool) -> Option<protocol.Info> needs { std.sys.Process } {
-    let (info, _) = probe(path, mp4, 0) ?? return .None
+    let bytes = read_probe(path) ?? return .None
+    let (info, _) = movie_info(bytes.view_of(), mp4, 0) ?? return .None
     .Some(move info)
 }
 
-pub fn streams(path: str, audio: u32, start_ms: u64) -> Option<Streams> needs { std.sys.Process } {
-    let (info, selection) = probe(path, false, audio) ?? return .None
+pub fn ProbeCache.inspect(cache: ProbeCache, path: str, identity: str, mp4: bool)
+    -> Option<protocol.Info> needs { std.sys.Process } {
+    let (info, _) = cache.probe(path, identity, mp4, 0) ?? return .None
+    .Some(move info)
+}
+
+pub fn ProbeCache.streams(cache: ProbeCache, path: str, identity: str, audio: u32, start_ms: u64)
+    -> Option<Streams> needs { std.sys.Process } {
+    let (info, selection) = cache.probe(path, identity, false, audio) ?? return .None
     if start_ms >= info.stream_ms { return .None }
     .Some(selection)
 }

@@ -1,11 +1,11 @@
 namespace media
 
 priv layer Fixture: Routes needs { std.sys.Fs } {
-    fn handle(req: http.Request) -> Transfer {
+    fn handle(req: http.Request, probes: previews.ProbeCache) -> Transfer {
         let path = std.bytes.to_str(req.path()) ?? ""
         if path == "/converted" {
             let file = std.sys.Fs.open("/films/movie.mkv", .ReadNonBlockNoFollow) ?? return .Static(.Reply(http.Response.status(404)))
-            return .Convert { file: move file, start_ms: 0, audio: 0, height: 0 }
+            return .Convert { file: move file, identity: "fixture", start_ms: 0, audio: 0, height: 0 }
         }
         .Static(match path {
             "/echo" => .Reply(http.Response.ok(std.bytes.to_str(req.body_bytes()) ?? ""))
@@ -25,7 +25,9 @@ priv fn request(raw: str) -> str needs { Routes, std.sys.Clock, std.sys.Fs, std.
     let peer = http.Socket.from_fd(std.sys.Net.accept(listener)?)?
     let conversions = std.sync.Atomic.new(0u64)
     defer { let _ = std.sync.Atomic.into_inner(move conversions) }
-    exchange(mut peer, conversions)
+    let probes = previews.ProbeCache.new()
+    defer previews.ProbeCache.close(move probes)
+    exchange(mut peer, conversions, probes)
     peer.close()
     let response = std.bytes.Bytes.new()
     while std.sys.Net.recv(client, mut response)? > 0 {}

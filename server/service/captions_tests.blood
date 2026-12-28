@@ -30,7 +30,9 @@ test "sidecars stay beside the selected movie and skip links, lookalikes and ove
         let .Whole { req } = http.next_request(rx.view_of(), mut scan, 0) else { assert false; return }
         let movie = std.sys.Fs.open("$root/$path", .ReadNonBlockNoFollow)?
         defer std.sys.Fs.close_quiet(move movie)
-        let reply = subtitle(http.Request.from_wire(req, move rx), movie, root, path, 10001)
+        let probes = previews.ProbeCache.new()
+        defer previews.ProbeCache.close(move probes)
+        let reply = subtitle(http.Request.from_wire(req, move rx), movie, root, path, 10001, probes, "fixture")
         let res = match move reply {
             .Static(value) => value.into_response(65536)
             .Convert { file, .. } => {

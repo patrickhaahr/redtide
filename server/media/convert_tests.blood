@@ -17,7 +17,9 @@ priv fn render(input: str, output: str, start_ms: u64, audio: u32, height: u32) 
     let file = std.sys.Fs.open(input, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move file)
     let data = std.bytes.Bytes.new()
-    let result = start(file, start_ms, audio, height, mut data)?
+    let probes = previews.ProbeCache.new()
+    defer previews.ProbeCache.close(move probes)
+    let result = start(file, probes, "fixture", start_ms, audio, height, mut data)?
     let child = move result ?? return false
     defer child.abort()
     while child.read_stdout_within(mut data, 5_000_000_000)? != 0 {
@@ -66,16 +68,22 @@ test "alternate audio reports the selected remux runtime independently of the di
         let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5:d=4",
             "-f", "lavfi", "-i", "sine=d=11", "-f", "lavfi", "-i", "sine=d=2",
             "-map", "1", "-map", "2", "-map", "0", "-threads", "1", "-c:v", "libx264", "-c:a", "aac", source.clone()])?
-        let info = previews.inspect(source, true) ?? { assert false; return }
+        let probes = previews.ProbeCache.new()
+        defer previews.ProbeCache.close(move probes)
+        let info = probes.inspect(source, "mixed", true) ?? { assert false; return }
         assert info.direct && info.duration_ms == 11000
         assert render(source, output, 0, 2, 0)?
         let converted = previews.inspect(output, true) ?? { assert false; return }
         assert converted.duration_ms == 4000
         assert info.audio[1].duration_ms == converted.duration_ms
         assert info.stream_ms == 11000 && info.audio[0].duration_ms == info.stream_ms
-        assert previews.streams(source, 2, 3999).is_some()
-        assert previews.streams(source, 2, 4000).is_none()
-        assert previews.streams(source, 0, 4000).is_some()
+        std.sys.Fs.rename(source, "${temp.path()}/Moved.mp4")?
+        assert probes.streams(source, "mixed", 2, 3999) is .Some(selected) && selected.audio == 2
+        assert probes.streams(source, "mixed", 2, 4000).is_none()
+        assert probes.streams(source, "mixed", 0, 4000) is .Some(preferred) && preferred.audio == 1
+        assert probes.inspect(source, "alternate", true).is_none()
+        std.sys.Fs.rename(output, source)?
+        assert probes.inspect(source, "alternate", true) is .Some(other) && other.duration_ms == 4000
     }
 }
 
