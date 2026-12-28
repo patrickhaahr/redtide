@@ -167,6 +167,23 @@ test "burned ASS keeps its color and selected audio, seeks into a cue and delays
     }
 }
 
+test "a seek burns the first ASS frame at both limits of subtitle timing" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-timing")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let source = "${temp.path()}/Timing.mkv"
+        let output = "${temp.path()}/Playback.mp4"
+        let cues = "${temp.path()}/Timing.srt"
+        std.sys.write_text(cues, "1\n00:00:04,000 --> 00:00:06,000\nFirst\n\n2\n00:00:38,000 --> 00:00:40,000\nLast\n")?
+        let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=10:d=42", "-i", cues.clone(),
+            "-map", "0", "-map", "1", "-threads", "1", "-g", "10", "-c:v", "libx264", "-c:s", "ass", source.clone()])?
+        assert render(source, output, 8500, 0, 0, .Some(Burn { sid: 1, delay_ms: -30000, matroska: true }))?
+        assert peak_luma(output, 0)? > 100 && peak_luma(output, 2000)? < 30
+        assert render(source, output, 34500, 0, 0, .Some(Burn { sid: 1, delay_ms: 30000, matroska: true }))?
+        assert peak_luma(output, 0)? > 100 && peak_luma(output, 2000)? < 30
+    }
+}
+
 test "direct MP4 burns an open SRT or ASS sidecar and rejects a different demuxer" {
     provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("redtide-external")?

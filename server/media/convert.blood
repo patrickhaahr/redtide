@@ -94,7 +94,7 @@ priv fn burn_in(path: str, streams: previews.Streams, start_ms: u64, height: u32
         if !previews.valid_sidecar(sidecar) { return .None }
         cmd.args.push("--sub-file=$sidecar")
     } else if delay < 0.0 {
-        cmd.args.append_move(["--demuxer-cache-wait=yes", "--demuxer-readahead-secs=${1.0 - delay}"])
+        cmd.args.append_move(["--cache=no", "--demuxer-cache-wait=yes", "--demuxer-readahead-secs=${1.0 - delay}"])
     }
     cmd.args.push(path.clone())
     .Some(move cmd)

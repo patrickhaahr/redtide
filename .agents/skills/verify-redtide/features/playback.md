@@ -24,6 +24,8 @@ In the browser, Linux player and Android emulator, open **Subtitles**. With **Au
 
 Check the browser video source. A burned track uses `/api/play/{id}/{start_ms}/{audio}/{height}/{subtitle}/{delay_ms}` without a text track. In Client mode the browser fetches `/api/subtitle/{id}/{subtitle}`. The menu should hide image-based tracks that the browser cannot render locally. With a paused burned stream, press Later five times at 200 ms intervals. One replacement stream should open after the last tap at +500 ms. Repeat while playing and verify the clock advances through the burst.
 
+With a read-only network share, use a temporary database and seek into a long Matroska video with an embedded ASS or PGS track. Alternate seven paired seeks at zero and −100 ms. Time the first complete segment on each request. Earlier should not add a full second to warm seeks. Decode the first frame just inside a known cue and confirm moving it earlier by 30 seconds still shows the cue at its adjusted time. Keep private media and file names out of test reports.
+
 In the disposable library, add an `Orbit.en.forced.ass` file with only an ASS header and no cues. With English selected in Auto, open Orbit. Expect a warning and a moving picture without subtitles. Select the same broken track while paused. Check the picture stays paused at the same time and the next episode still uses the saved language. Remove the bad file afterward.
 
 ## Gotchas
