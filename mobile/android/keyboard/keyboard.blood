@@ -1,0 +1,135 @@
+namespace keyboard
+
+@derive(Copy, Eq)
+pub enum Page { Lower, Upper, Numbers, Symbols }
+
+@derive(Copy, Eq)
+pub enum Keyboard {
+    Hidden
+    Visible { page: Page, pressed: ui.Id }
+}
+
+priv fn rows(page: Page) -> [str; 4] {
+    match page {
+        .Lower => ["q w e r t y u i o p å", "a s d f g h j k l æ ø", "Shift z x c v b n m Del", "123 @ Space . Done"]
+        .Upper => ["Q W E R T Y U I O P Å", "A S D F G H J K L Æ Ø", "Shift Z X C V B N M Del", "123 @ Space . Done"]
+        .Numbers => ["1 2 3 4 5 6 7 8 9 0", "- / : ; ( ) $ & @ \"", "#+= . , ? ! ' + = Del", "ABC _ Space . Done"]
+        .Symbols => ["[ ] { } # % ^ * + =", "_ \\ | ~ < > ` & $ €", "123 . , ? ! ' : ; Del", "ABC @ Space . Done"]
+    }
+}
+
+priv fn keycap(mut v: ui.View<app.Msg>, label: str, active: bool) {
+    let accent = active || label == "Done"
+    let fill = if accent { ui.Color.srgb(255, 119, 104, 1.0) } else { ui.Color.srgb(43, 51, 68, 1.0) }
+    let ink = if accent { ui.Color.srgb(12, 16, 26, 1.0) } else { ui.Color.srgb(250, 247, 241, 1.0) }
+    let style = v.style(ui.Style { bg: .Some(fill), radius: 7.0 })
+    v.row("cap", ui.Box { h: .Fill, style, align: .Center }) { mut v =>
+        let size: f32 = if label.len() > 2 { 14.0 } else { 18.0 }
+        v.text_box("label", label, .Fill, .Hug, v.style(ui.Style {
+            font: ui.Font.aligned(size, ui.FACE_MEDIUM, .Center), color: .Some(ink)
+        }))
+        v.describe_click_label(if label == "Del" { "Backspace" } else { label })
+    }
+}
+
+pub fn draw(m: app.Model, mut v: ui.View<app.Msg>, keys: Keyboard) {
+    v.col("android", ui.Box { h: .Fill }) { mut v =>
+        let .Visible { page, pressed } = keys else { app.draw(m, mut v); return }
+        let height = v.height()
+        let keyboard = std.num.clamp(height - 196.0, 120.0, 216.0)
+        v.vh = std.num.max(0.0, height - keyboard)
+        app.draw(m, mut v)
+        v.vh = height
+        let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(19, 24, 36, 1.0)) })
+        let width = std.num.min(680.0, v.width())
+        v.col("keyboard", ui.Box { h: .Fixed(keyboard), style, align: .Center }) { mut v =>
+            let lines = rows(page)
+            for i in 0..4 {
+                let labels = lines[i].split(" ")
+                v.row_at("row", i, ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
+                    for label in labels {
+                        let w: ui.Sizing = if label == "Space" { .Fixed(width * 0.4) }
+                            else if i == 2 && label.len() > 2 { .Fixed(width / 6.0) } else { .Fill }
+                        v.col(label, ui.Box { w, h: .Fill, pad: ui.Insets.all(2.0) }) { mut v =>
+                            keycap(mut v, label, v.scope_id() == pressed || (label == "Shift" && page is .Upper))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn hit(w: ui.Scene<app.Msg>, page: Page, x: f32, y: f32) -> Option<(ui.Id, str)> {
+    let board = ui.Id.root().child("android").child("keyboard")
+    let lines = rows(page)
+    for i in 0..4 {
+        let row = board.child("row").index(i)
+        let .Some(bounds) = w.rect_of(row) else { continue }
+        if !bounds.contains(x, y) { continue }
+        for label in lines[i].split(" ") {
+            let id = row.child(label)
+            if w.rect_of(id) is .Some(rect) && rect.contains(x, y) { return .Some((id, label.clone())) }
+        }
+    }
+    .None
+}
+
+priv enum Route { Pass, Handled, Edit(ui.Input) }
+
+priv fn touch(mut keys: Keyboard, w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent) -> Route {
+    let .Visible { page, pressed } = keys else { return .Pass }
+    let .Some(input) = ev.input(0.0, 0.0) else { return .Pass }
+    match input {
+        .Key { key: .Escape, .. } => .Edit(.Focus { id: ui.Id.none() })
+        .Down { x, y } => {
+            let .Some((id, _)) = hit(w, page, x, y) else { return .Pass }
+            keys = .Visible { page, pressed: id }
+            .Handled
+        }
+        .Move { .. } if !pressed.is_none() => .Handled
+        .Up { x, y } if !pressed.is_none() => {
+            keys = .Visible { page, pressed: ui.Id.none() }
+            let .Some((id, label)) = hit(w, page, x, y) else { return .Handled }
+            if id != pressed { return .Handled }
+            let next: Page = match label {
+                "Shift" => if page is .Upper { .Lower } else { .Upper }
+                "123" => .Numbers
+                "#+=" => .Symbols
+                "ABC" => .Lower
+                "Done" => return .Edit(.Focus { id: ui.Id.none() })
+                "Del" => return .Edit(.Key { key: .Backspace })
+                _ => {
+                    if page is .Upper { keys = .Visible { page: .Lower, pressed: ui.Id.none() } }
+                    return .Edit(.Commit { text: if label == "Space" { " " } else { label.clone() } })
+                }
+            }
+            keys = .Visible { page: next, pressed: ui.Id.none() }
+            .Handled
+        }
+        .Cancel | .Resize { .. } => {
+            keys = .Visible { page, pressed: ui.Id.none() }
+            .Pass
+        }
+        _ => .Pass
+    }
+}
+
+pub fn route(mut keys: Keyboard, mut w: ui.Scene<app.Msg>, mut model: app.Model, ev: ui.engine.HostEvent) {
+    let before = keys
+    let focus = w.focused()
+    match move touch(mut keys, w, ev) {
+        .Pass => ui.android.route_with(mut w, mut model, ev, |m: app.Model, mut v: ui.View<app.Msg>| { draw(m, mut v, before) }, app.on)
+        .Edit(input) => {
+            w.input_with(mut model, input, |m: app.Model, mut v: ui.View<app.Msg>| { draw(m, mut v, before) }, app.on)
+            w.key_handled = true
+        }
+        .Handled => {}
+    }
+    if ui.engine.current_field(w, w.focused()).is_none() {
+        keys = .Hidden
+    } else if keys is .Hidden || w.focused() != focus {
+        keys = .Visible { page: .Lower, pressed: ui.Id.none() }
+    }
+    if keys != before { w.invalidate() }
+}

@@ -1,0 +1,12 @@
+Redtide uses the unmodified Android ARM64 libmpv shared library from
+https://github.com/jason-yau/mpv-prebuilt/releases/tag/20260906162952
+
+The library includes mpv 0.41.0 (LGPL 2.1 or later) and FFmpeg 9.0.1
+(LGPL 3 or later). See the included license texts and build manifest.
+
+Build recipe and source pins
+https://github.com/jason-yau/mpv-prebuilt/tree/20260906162952
+
+Source distributions
+https://github.com/mpv-player/mpv/tree/v0.41.0
+https://github.com/FFmpeg/FFmpeg/tree/n9.0.1

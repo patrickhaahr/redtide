@@ -87,6 +87,8 @@ in
     nodejs
     emscripten
     esbuild
+    jdk17_headless
+    zip
   ];
 
   env = {

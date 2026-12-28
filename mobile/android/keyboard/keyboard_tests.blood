@@ -1,0 +1,96 @@
+namespace keyboard
+
+priv struct Screen {
+    keys: Keyboard = .Hidden
+    model: app.Model
+    w: ui.Scene<app.Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn frame(mut s: Screen) {
+    let keys = s.keys
+    let _ = s.w.step_with(s.model, mut s.shell, ui.OutlineText {}, |m: app.Model, mut v: ui.View<app.Msg>| {
+        draw(m, mut v, keys)
+    })
+}
+
+priv fn tap(mut s: Screen, id: ui.Id) needs { std.r#test.Asserts } {
+    let .Some(box) = s.w.rect_of(id) else { assert false; return }
+    assert box.x >= 0.0 && box.y >= 0.0
+    assert box.x + box.w <= s.w.vp().w + 0.1 && box.y + box.h <= s.w.vp().h + 0.1
+    assert box.w >= 24.0 && box.h >= 24.0
+    let a = ((box.x + box.w * 0.5) * 16.0).to_i32()
+    let b = ((box.y + box.h * 0.5) * 16.0).to_i32()
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        route(mut s.keys, mut s.w, mut s.model, ui.engine.HostEvent { kind, mods: 0, a, b, t_ns: s.w.now_ns + 10000000 })
+        frame(mut s)
+    }
+}
+
+priv fn key(mut s: Screen, row: u64, label: str) needs { std.r#test.Asserts } {
+    tap(mut s, ui.key("android").child("keyboard").child("row").index(row).child(label))
+}
+
+priv fn value(w: ui.Scene<app.Msg>, field: ui.Id) -> str {
+    let .Some((start, len)) = ui.engine.current_span(w, field) else { return "" }
+    std.text.from_utf8_slice(w.slab.v.decl.bytes.view_of()[start.to_u64()..(start + len).to_u64()]) ?? ""
+}
+
+test "touch keys keep the field focused, mask password edits, dismiss and submit once" {
+    for size in [ui.Size { w: 320.0, h: 480.0 }, ui.Size { w: 390.0, h: 844.0 }, ui.Size { w: 844.0, h: 390.0 }, ui.Size { w: 900.0, h: 500.0 }] {
+        let s = Screen { model: app.start(), w: ui.Scene.open<app.Msg>(256, size.w, size.h) }
+        frame(mut s)
+        let form = ui.key("android").child("home").child("welcome").child("login")
+        let fields = form.child("fields")
+        tap(mut s, fields.child("user"))
+        assert s.keys is .Visible { .. }
+        assert s.w.rect_of(fields.child("user")).is_some()
+        key(mut s, 2, "Shift")
+        key(mut s, 1, "Æ")
+        key(mut s, 0, "q")
+        assert value(s.w, fields.child("user")) == "Æq"
+        tap(mut s, fields.child("password"))
+        key(mut s, 0, "å")
+        key(mut s, 1, "ø")
+        key(mut s, 2, "Del")
+        key(mut s, 3, "123")
+        key(mut s, 0, "5")
+        key(mut s, 2, "#+=")
+        key(mut s, 0, "%")
+        assert value(s.w, fields.child("password")) == "•••"
+        key(mut s, 3, "Done")
+        assert s.keys is .Hidden && s.w.focused().is_none()
+        tap(mut s, form.child("submit"))
+        assert s.model.outbox.len() == 1
+        let .Request { path, body, .. } = s.model.outbox[0] else { assert false; return }
+        assert path == "/api/login" && body == "{\"username\":\"Æq\",\"password\":\"å5%\"}"
+    }
+}
+
+test "physical key events and touch keys edit search and Back dismisses without clearing it" {
+    let s = Screen { model: app.start(), w: ui.Scene.open<app.Msg>(256, 360.0, 640.0) }
+    frame(mut s)
+    let home = ui.key("android").child("home")
+    let form = home.child("welcome").child("login")
+    let fields = form.child("fields")
+    tap(mut s, fields.child("user"))
+    key(mut s, 1, "a")
+    tap(mut s, fields.child("password"))
+    key(mut s, 2, "b")
+    key(mut s, 3, "Done")
+    tap(mut s, form.child("submit"))
+    app.response(mut s.model, 1, 204, "")
+    app.response(mut s.model, 2, 200, "{\"username\":\"a\",\"items\":[{\"id\":1,\"title\":\"A film\",\"position_ms\":0}]}")
+    s.w.invalidate()
+    frame(mut s)
+    let query = home.child("library").child("search").child("query")
+    tap(mut s, query)
+    route(mut s.keys, mut s.w, mut s.model, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: 65, t_ns: s.w.now_ns + 10000000 })
+    frame(mut s)
+    key(mut s, 3, "Space")
+    key(mut s, 1, "f")
+    route(mut s.keys, mut s.w, mut s.model, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: 27, b: 0, t_ns: s.w.now_ns + 10000000 })
+    assert s.w.key_handled && s.keys is .Hidden
+    frame(mut s)
+    assert value(s.w, query) == "A f"
+}
