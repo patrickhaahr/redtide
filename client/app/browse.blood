@@ -1,6 +1,6 @@
 namespace app
 
-priv const PAGE_SIZE: u64 = 20
+pub const PAGE_SIZE: u64 = 20
 
 @derive(Copy, Eq, Show)
 pub enum Filter { All, Movies, Shows, Continue }

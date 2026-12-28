@@ -74,3 +74,110 @@ test "concurrent artwork refills out of order, isolates accounts and cancels sta
         assert authorized
     }
 }
+
+test "phone prefetch fills one page, honours visible priority and recovers evicted pixels without another download" {
+    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, ui.WindowHost } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let cache = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}", .Android)
+        let model = app.start()
+        defer close(move cache, mut model, 0)
+        let items: Vec<str> = []
+        for id in 1..61u64 { items.push("{\"id\":$id,\"title\":\"Film $id\",\"position_ms\":0}") }
+        let films = std.text.join(items, ",")
+        app.response(mut model, 1, 200, "{\"username\":\"Ava\",\"items\":[$films]}")
+        let _ = app.on(mut model, .Filter(.Movies), .new())
+        let scene = ui.Scene.open<app.Msg>(256, 390.0, 844.0)
+        scene.prefer(.Instant)
+        let shell = ui.FakeShell {}
+        let pixels = image.jpeg_encode(image.Image { w: 12, h: 12, pixels: Vec.filled<u8>(12 * 12 * 4, 225) }, 90)?
+        let deadline = std.sys.Clock.now() + 5_000_000_000
+        for turn in 0..4u64 {
+            let page = turn % 3
+            let _ = app.on(mut model, .Page(page), .new())
+            scene.invalidate()
+            let _ = scene.step_with(model, mut shell, ui.OutlineText {}, app.draw)
+            let _ = update(mut cache, mut model, 1, scene, "first")
+            assert cache.visible.len() == 4
+            for id in cache.visible { assert cache.loaders.any({ loader => loader.load == .Fetching(id) }) }
+            let lines: Vec<str> = []
+            while pending(cache) && std.sys.Clock.now() < deadline {
+                let _ = update(mut cache, mut model, 1, scene, "first")
+                let hidden = 0u64
+                for loader in cache.loaders {
+                    if loader.load is .Fetching(id) && !cache.visible.contains(id) { hidden += 1 }
+                }
+                assert hidden <= 2
+                let peer = next_request(listener, std.sys.Clock.now() + 5_000_000) ?? continue
+                defer peer.close()
+                let line = peer.read_line_str(4096, deadline)? ?? ""
+                assert !lines.contains(line)
+                let found = for i in 9..21u64 {
+                    if line == "GET /api/poster/${page * 20 + i} HTTP/1.1" { break true }
+                } else { false }
+                lines.push(move line)
+                if found {
+                    peer.write_all("HTTP/1.1 200 OK\r\nContent-Length: ${pixels.len()}\r\n\r\n", deadline)?
+                    peer.write_all(pixels.view_of(), deadline)?
+                } else {
+                    peer.write_all("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", deadline)?
+                }
+            }
+            assert !pending(cache)
+            let requests = if turn == 3 { 8u64 } else { 20u64 }
+            assert lines.len() == requests
+            for i in 1..requests + 1 { assert lines.contains("GET /api/poster/${page * 20 + i} HTTP/1.1") }
+            for i in 9..21u64 {
+                let id = -(page * 20 + i).to_i64()
+                assert cache.posters.any({ poster => poster.id == id && poster.pixels.w == 12 })
+            }
+            if turn == 2 { assert cache.posters.all({ poster => poster.id < -20 }) }
+        }
+        scene.input_with(mut model, .Wheel { x: 150.0, y: 440.0, dy: 290.0 }, app.draw, app.on)
+        let _ = scene.step_with(model, mut shell, ui.OutlineText {}, app.draw)
+        let _ = update(mut cache, mut model, 1, scene, "first")
+        assert pending(cache)
+        let peer = next_request(listener, deadline)?
+        defer peer.close()
+        let retry = peer.read_line_str(4096, deadline)? ?? ""
+        assert cache.visible.any({ id => retry == "GET ${app.art_path(id)} HTTP/1.1" })
+    }
+}
+
+test "a saved edit invalidates just its late download while unrelated background bytes survive until logout" {
+    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, ui.WindowHost } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let cache = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}", .Android)
+        let model = app.start()
+        defer close(move cache, mut model, 0)
+        app.response(mut model, 1, 200, "{\"username\":\"Ava\",\"admin\":true,\"items\":[{\"id\":1,\"title\":\"Old\",\"position_ms\":0},{\"id\":2,\"title\":\"Other\",\"position_ms\":0}]}")
+        let scene = ui.Scene.new<app.Msg>(390.0, 844.0)
+        let _ = update(mut cache, mut model, 1, scene, "first")
+        schedule(mut cache, -1)
+        schedule(mut cache, -2)
+        let deadline = std.sys.Clock.now() + 2_000_000_000
+        let peers = Vec.new_linear<http.Socket>()
+        defer { for peer in move peers { peer.close() } }
+        for i in 0..2u64 {
+            peers.push(next_request(listener, deadline)?)
+            assert peers[i].read_line_str(4096, deadline)? is .Some(_)
+        }
+        let _ = app.on(mut model, .Posters(.Open(0)), .new())
+        app.response(mut model, 2, 200, "{}")
+        let _ = app.on(mut model, .Posters(.Reset), .new())
+        app.response(mut model, 3, 200, "{}")
+        let pixels = image.jpeg_encode(image.Image { w: 4, h: 4, pixels: Vec.filled<u8>(64, 230) }, 90)?
+        for peer in mut peers {
+            peer.write_all("HTTP/1.1 200 OK\r\nContent-Length: ${pixels.len()}\r\n\r\n", deadline)?
+            peer.write_all(pixels.view_of(), deadline)?
+        }
+        while pending(cache) && std.sys.Clock.now() < deadline {
+            let _ = update(mut cache, mut model, 1, scene, "first")
+        }
+        assert !pending(cache)
+        assert cache.recent.len() == 1 && cache.recent[0].id == -2 && cache.recent[0].bytes == pixels
+        let _ = update(mut cache, mut model, 1, scene, "")
+        assert cache.recent.is_empty()
+    }
+}

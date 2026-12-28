@@ -74,3 +74,39 @@ test "native texture budgets evict the oldest hidden art while protecting visibl
         }
     }
 }
+
+test "preparing full-size neighbours converges across all phone viewports under the Android texture limit" {
+    provide { ui.WindowHost } {
+        let bytes = 480u64 * 720 * 4
+        let capacity = 16u64 * 1024 * 1024 / bytes
+        for width in 1..capacity + 1 {
+            for start in 0..21 - width {
+                let cache = Cache { origin: "", platform: .Android, loaders: Vec.new_linear<Loader>() }
+                let model = app.start()
+                defer close(move cache, mut model, 0)
+                let neighbours: Vec<i64> = []
+                for i in 0..20u64 {
+                    let id = -i.to_i64() - 1
+                    cache.page.push(id)
+                    if i >= start && i < start + width {
+                        cache.visible.push(id)
+                        model.artwork.push(app.Artwork { item_id: id, image: ui.ImageId { raw: (i + 1).to_u32() }, bytes })
+                    } else if i + 2 >= start && i < start + width + 2 {
+                        neighbours.push(id)
+                    }
+                }
+                assert adjacent(cache) == neighbours
+                for pass in 0..2u64 {
+                    for id in adjacent(cache) {
+                        if model.artwork.any({ entry => entry.item_id == id }) { continue }
+                        if !make_room(cache, mut model, 0, bytes, neighbours) { continue }
+                        assert pass == 0
+                        model.artwork.push(app.Artwork { item_id: id, image: ui.ImageId { raw: (-id).to_u32() }, bytes })
+                    }
+                    assert model.artwork.len() == std.num.min(capacity, width + neighbours.len())
+                    for id in cache.visible { assert model.artwork.any({ entry => entry.item_id == id }) }
+                }
+            }
+        }
+    }
+}

@@ -30,6 +30,8 @@ struct State {
     generation: u32 = 0
     art: Vec<i64> = []
     recent_art: Vec<i64> = []
+    page_art: Vec<i64> = []
+    loading_art: Vec<i64> = []
     art_epoch: u32 = 0
     width: f64 = 0.0
     height: f64 = 0.0
@@ -213,10 +215,11 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         }
         INPUT => {
             let event = js.read_text(data, c"type")
-            if event == "load" {
+            if event == "load" || event == "error" {
                 let target = js.get(data, c"target")
-                js.set(target, c"hidden", browser.FALSE)
-                return
+                if js.read_text(target, c"tagName") == "IMG" {
+                    return image_result(mut s, mut js, target, event == "load")
+                }
             }
             leaving = input(mut s, mut js, event, data)
         }
@@ -229,7 +232,10 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         TICK => s.timer = 0.0
         _ => playback_error(mut s, mut js, kind, data)
     }
-    if leaving { app.exit(mut s.model) }
+    if leaving {
+        s.page_art.clear()
+        app.exit(mut s.model)
+    }
     let _ = step(mut s, ui.engine.EV_TICK, 0, 0, 0)
     perform(mut s, mut js, handle, leaving)
     if leaving { return }

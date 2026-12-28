@@ -30,7 +30,7 @@ test "native artwork decodes lossy WebP posters and JPEG over HTTP within the re
             if codec == "libwebp" { assert std.bytes.eq(bytes[8..16], b"WEBPVP8 ") }
             let req = request(cache.origin, "session", id)?
             assert req.max_response_bytes == (if id == 42 { 262144u64 } else { 2097152u64 })
-            assert cache.loaders[0].jobs.try_send(move req) is .Ok(_)
+            assert cache.loaders[0].jobs.try_send(.Download(move req)) is .Ok(_)
             let deadline = std.sys.Clock.now() + 2_000_000_000
             let peer = next_request(listener, deadline)?
             defer peer.close()
@@ -45,7 +45,11 @@ test "native artwork decodes lossy WebP posters and JPEG over HTTP within the re
             peer.write_all(bytes, deadline)?
             let reply = cache.loaders[0].replies.recv()?
             if !allowed { assert reply is .None; continue }
-            let .Some(img) = move reply else { assert false; return }
+            let .Some(Decoded { image: img, bytes: packed }) = move reply else { assert false; return }
+            assert std.bytes.eq(bytes, packed.view_of())
+            assert cache.loaders[0].jobs.try_send(.Decode(move packed)) is .Ok(_)
+            let .Some(reused) = cache.loaders[0].replies.recv()? else { assert false; return }
+            assert img.pixels == reused.image.pixels && reused.image.w == width && reused.image.h == height
             assert img.w == width && img.h == height && img.pixels.len() == (width * height).to_u64() * 4
             assert img.pixels[0] > 240 && img.pixels[1] < 15 && img.pixels[2] < 15 && img.pixels[3] == 255
         }
@@ -75,7 +79,7 @@ test "logout clears cached artwork and discards a late worker reply" {
         cache.loaders[0].load = .Fetching(2)
         assert update(mut cache, mut model, 0, scene, "")
         assert model.artwork.is_empty() && pending(cache)
-        assert cache.loaders[0].replies.try_send(.Some(image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] })) is .Ok(_)
+        assert cache.loaders[0].replies.try_send(.Some(Decoded { image: image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] } })) is .Ok(_)
         assert !update(mut cache, mut model, 0, scene, "next")
         assert model.artwork.is_empty() && !pending(cache)
         close(move cache, mut model, 0)

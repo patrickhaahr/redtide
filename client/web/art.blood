@@ -1,45 +1,85 @@
 namespace web
 
-priv const RECENT_IMAGES: u64 = 24
+priv const RECENT_IMAGES: u64 = 64
+priv const PREFETCH_LIMIT: u64 = 2
 
-priv fn hide_image(mut s: State, mut js: browser.Scope, id: i64) needs { browser.Host } {
-    let img = js.element("art-$id")
+priv fn remove_image(mut js: browser.Scope, img: browser.Value) needs { browser.Host } {
     js.set(img, c"onload", browser.NULL)
-    js.set(img, c"hidden", browser.TRUE)
+    js.set(img, c"onerror", browser.NULL)
+    let src = js.text("src")
+    let _ = js.call(img, c"removeAttribute", [src])
+    let _ = js.call(img, c"remove", [])
+}
+
+priv fn remember_image(mut s: State, mut js: browser.Scope, id: i64) needs { browser.Host } {
     s.recent_art.push(id)
     if s.recent_art.len() > RECENT_IMAGES {
-        let oldest = s.recent_art.remove(0) ?? return
+        let index = s.recent_art.find_index({ prior => !s.page_art.contains(prior) }) ?? 0
+        let oldest = s.recent_art.remove(index) ?? return
+        s.loading_art.retain { prior => prior != oldest }
         let stale = js.element("art-$oldest")
-        let _ = js.call(stale, c"remove", [])
+        remove_image(mut js, stale)
     }
 }
 
+priv fn load_image(mut s: State, mut js: browser.Scope, id: i64, visible: bool) -> browser.Value needs { browser.Host } {
+    let img = js.create("img")
+    js.set_text(img, c"id", "art-$id")
+    js.set_text(img, c"alt", "")
+    js.set_text(img, c"decoding", "async")
+    js.set_text(img, c"fetchPriority", if visible { "high" } else { "low" })
+    js.set(img, c"hidden", browser.TRUE)
+    js.set(img, c"onload", s.listener)
+    js.set(img, c"onerror", s.listener)
+    s.loading_art.push(id)
+    js.set_text(img, c"src", "${app.art_path(id)}?epoch=${s.art_epoch}")
+    let parent = js.element("art")
+    let _ = js.call(parent, c"appendChild", [img])
+    img
+}
+
+priv fn prefetch(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    for id in s.page_art {
+        if s.loading_art.len() >= PREFETCH_LIMIT { return }
+        if s.art.contains(id) || s.recent_art.contains(id) { continue }
+        let _ = load_image(mut s, mut js, id, false)
+        remember_image(mut s, mut js, id)
+    }
+}
+
+fn image_result(mut s: State, mut js: browser.Scope, img: browser.Value, loaded: bool) needs { browser.Host } {
+    let key = js.read_text(img, c"id")
+    if !js.same(img, js.element(key)) { return }
+    let id = std.num.parse_i64(key.strip_prefix("art-") ?? "") ?? return
+    s.loading_art.retain { prior => prior != id }
+    if loaded {
+        if s.art.contains(id) {
+            js.set(img, c"hidden", browser.FALSE)
+        } else {
+            let ready = js.call(img, c"decode", [])
+            let _ = js.call(ready, c"catch", [s.detached])
+        }
+    }
+    prefetch(mut s, mut js)
+}
+
 priv fn show_image(mut s: State, mut js: browser.Scope, id: i64, current: bool) -> browser.Value needs { browser.Host } {
-    let key = "art-$id"
-    let img = js.element(key)
+    let img = js.element("art-$id")
     if current { return img }
     if img != browser.NULL {
         s.recent_art.retain { prior => prior != id }
         if js.get(img, c"complete") != browser.TRUE {
-            js.set(img, c"onload", s.listener)
+            js.set_text(img, c"fetchPriority", "high")
             return img
         }
         if js.read(img, c"naturalWidth") > 0.0 {
             js.set(img, c"hidden", browser.FALSE)
             return img
         }
-        let _ = js.call(img, c"remove", [])
+        s.loading_art.retain { prior => prior != id }
+        remove_image(mut js, img)
     }
-    img = js.create("img")
-    js.set_text(img, c"id", key)
-    js.set_text(img, c"alt", "")
-    js.set_text(img, c"decoding", "async")
-    js.set(img, c"hidden", browser.TRUE)
-    js.set(img, c"onload", s.listener)
-    js.set_text(img, c"src", "${app.art_path(id)}?epoch=${s.art_epoch}")
-    let parent = js.element("art")
-    let _ = js.call(parent, c"appendChild", [img])
-    img
+    load_image(mut s, mut js, id, true)
 }
 
 priv fn refresh_images(mut ids: Vec<i64>, model: app.Model, epoch: u32, mut js: browser.Scope) needs { browser.Host } {
@@ -55,19 +95,20 @@ priv fn refresh_images(mut ids: Vec<i64>, model: app.Model, epoch: u32, mut js: 
             js.set_text(img, c"id", "art-$next")
             ids.push(next)
         } else {
-            js.set(img, c"onload", browser.NULL)
-            let _ = js.call(img, c"remove", [])
+            remove_image(mut js, img)
         }
     }
 }
 
 fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     if s.art_epoch != s.model.art_epoch {
+        s.loading_art.retain { id => app.retained_art(s.model, s.art_epoch, id) == id }
         refresh_images(mut s.recent_art, s.model, s.art_epoch, mut js)
         refresh_images(mut s.art, s.model, s.art_epoch, mut js)
         s.art_epoch = s.model.art_epoch
     }
     let previous = std.mem.take(mut s.art)
+    app.thumbnail_page(s.model, s.surface.win.surfaces(), mut s.page_art)
     for slot in s.surface.win.surfaces() {
         if !slot.visible { continue }
         let .Some(id) = app.art_id(s.model, slot.slot_id) else { continue }
@@ -90,6 +131,10 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
         }
     }
     for id in previous {
-        if !s.art.contains(id) { hide_image(mut s, mut js, id) }
+        if s.art.contains(id) { continue }
+        let img = js.element("art-$id")
+        js.set(img, c"hidden", browser.TRUE)
+        remember_image(mut s, mut js, id)
     }
+    prefetch(mut s, mut js)
 }

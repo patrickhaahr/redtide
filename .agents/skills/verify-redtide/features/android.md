@@ -32,6 +32,12 @@ Repeat with a final (480, 1460) sample and a 480 ms duration. The immediate rele
 
 Run these checks on the APK after a Blood upgrade. The scene tests supply the release event themselves. Blood 0.0.25's NativeActivity filters out finger-up after vertical drags, so the build removes that filter from the staging copy. Drop the build adjustment once the pinned host forwards drag releases. The host currently passes a constant false for reduced motion.
 
+## Thumbnail reuse
+
+Use the [cold library setup](library.md#mobile-web-scrolling) with full-size 480 × 720 posters. Count requests with a loopback proxy that logs only paths. Start on Home, open Movies and check that all 20 posters are ready without scrolling. On a fresh page, delay responses by two seconds, swipe several rows forward and immediately reverse direction. Let the page fill. Each successful cover should have one request.
+
+Visit page two, return to page one and record a full scroll down and back. Check the edges of the viewport frame by frame for brief placeholders, including the first six posters on the return trip. Visit six pages and return two pages. With small WebP files there should be no downloads on those two return visits. Android keeps up to 20 decoded thumbnails, 64 encoded thumbnails within 12 MiB and 16 MiB of renderer images. Older entries can be evicted. Verify that sign-out during a delayed load clears the gallery.
+
 ## Gotchas
 
 Builds share a private signing key and staging area. Do not remove an existing device mapping or another session. Skip and report hardware coverage if a compatible authorized device is unavailable. Signature verification alone does not demonstrate playback.

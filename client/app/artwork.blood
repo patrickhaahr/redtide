@@ -161,6 +161,32 @@ pub fn art_path(id: i64) -> str {
     "/api/art/$id"
 }
 
+pub fn prefetchable_art(id: i64) -> bool {
+    id != 0 && id > -BACKDROP && id < BACKDROP
+}
+
+priv fn shelf_poster(m: Model, shelf: Shelf, i: u64, mut page: Vec<i64>) {
+    if shelf.page != 0 || i >= shelf.tiles.len() || page.len() == PAGE_SIZE { return }
+    let id = art_id(m, art_slot(shelf.tiles[i].index, .Poster)) ?? return
+    if !page.contains(id) { page.push(id) }
+}
+
+pub fn thumbnail_page(m: Model, slots: [ui.engine.SurfacePlacement], mut page: Vec<i64>) {
+    page.clear()
+    if !can_browse(m) || !(m.posters.phase is .Closed) { return }
+    for slot in slots {
+        let id = art_id(m, slot.slot_id) ?? continue
+        if prefetchable_art(id) && !page.contains(id) { page.push(id) }
+        if page.len() == PAGE_SIZE { return }
+    }
+    if page.is_empty() || !home_screen(m.browse) { return }
+    for i in 0..PAGE_SIZE {
+        shelf_poster(m, m.browse.movies, i, mut page)
+        shelf_poster(m, m.browse.shows, i, mut page)
+        if page.len() == PAGE_SIZE { break }
+    }
+}
+
 priv fn backdrop_fade(mut v: ui.View<Msg>, width: f32, height: f32) {
     let clear = background().with_alpha(0.0)
     if split_feature(v.width(), v.height()) {

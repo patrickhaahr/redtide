@@ -1,8 +1,18 @@
 namespace art
 
+enum Job {
+    Download(http.ClientRequest)
+    Decode(Vec<u8>)
+}
+
+struct Decoded {
+    image: image.Image
+    bytes: Vec<u8> = []
+}
+
 priv linear struct Worker {
-    jobs: std.sync.Channel<http.ClientRequest>
-    replies: std.sync.Sink<Option<image.Image>>
+    jobs: std.sync.Channel<Job>
+    replies: std.sync.Sink<Option<Decoded>>
 }
 
 fn request(origin: str, token: str, id: i64) -> http.ClientRequest fails { http.InvalidHeader } {
@@ -14,19 +24,24 @@ fn request(origin: str, token: str, id: i64) -> http.ClientRequest fails { http.
     req
 }
 
-fn fetch(move req: http.ClientRequest) -> Option<image.Image> needs { http.Client } {
+fn fetch(move req: http.ClientRequest) -> Option<Decoded> needs { http.Client } {
     defer http.internal.zeroize_client_request(mut req)
     let frame = req.url.contains("/api/art/")
     let reply = http.Client.execute(req) ?? { return .None }
     defer http.internal.zeroize_client_response(mut reply)
     if reply.status != 200 { return .None }
+    decode(std.mem.take(mut reply.body), frame)
+}
+
+priv fn decode(move body: Vec<u8>, frame: bool) -> Option<Decoded> {
     let (width, height) = if frame { (512u32, 288u32) } else { (1280u32, 720u32) }
     let caps = image.Caps { max_pixels: (width * height).to_u64(), max_chunks: 256 }
-    let bytes = reply.bytes()
+    let bytes = body.view_of()
     let header = image.probe(bytes, caps) ?? return .None
     if header.format != .Jpeg && header.format != .Webp { return .None }
     if header.w > width || header.h > height { return .None }
-    (try image.decode(bytes, caps)).ok()
+    let img = image.decode(bytes, caps) ?? return .None
+    .Some(Decoded { image: move img, bytes: move body })
 }
 
 priv fn release(move worker: Worker) {
@@ -35,7 +50,7 @@ priv fn release(move worker: Worker) {
     std.sync.Sink.release(move replies)
 }
 
-priv layer ClosingPoll(jobs: std.sync.Channel<http.ClientRequest>): std.sys.Poll needs { std.sys.Poll } {
+priv layer ClosingPoll(jobs: std.sync.Channel<Job>): std.sys.Poll needs { std.sys.Poll } {
     fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
         if jobs.is_closed() { fail std.sys.io(.TimedOut, "") }
         std.sys.Poll.wait(mut p, mut out, .Some(std.num.min<u64>(timeout_ns ?? std.u64.MAX, 16000000)))?
@@ -48,12 +63,16 @@ priv fn serve(move worker: Worker)
     defer release(move worker)
     provide { ClosingPoll(worker.jobs) } { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         loop {
-            let req = worker.jobs.recv() ?? { break }
+            let job = worker.jobs.recv() ?? { break }
             if worker.jobs.is_closed() {
-                http.internal.zeroize_client_request(mut req)
+                if move job is .Download(req) { http.internal.zeroize_client_request(mut req) }
                 break
             }
-            if worker.replies.send(fetch(move req)) is .Err(_) { break }
+            let reply = match move job {
+                .Download(req) => fetch(move req)
+                .Decode(bytes) => decode(move bytes, false)
+            }
+            if worker.replies.send(move reply) is .Err(_) { break }
         }
     } }
 }
@@ -62,9 +81,9 @@ pub fn start(origin: str, platform: Platform = .Desktop) -> Cache
     needs { std.sys.Threads, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let loaders = Vec.new_linear<Loader>()
     for _ in 0..4u64 {
-        let jobs = std.sync.Channel.new<http.ClientRequest>(1)
+        let jobs = std.sync.Channel.new<Job>(1)
         let sink = jobs.sink()
-        let replies = std.sync.Channel.new<Option<image.Image>>(1)
+        let replies = std.sync.Channel.new<Option<Decoded>>(1)
         let worker = Worker { jobs: move jobs, replies: replies.sink() }
         match std.sys.Thread.spawn(move worker, std.sys.Thread.Options {}, serve) {
             .Ok(thread) => loaders.push(Loader { jobs: move sink, replies: move replies, thread: move thread })

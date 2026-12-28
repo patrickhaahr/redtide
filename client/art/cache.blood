@@ -7,10 +7,15 @@ enum Load { Idle, Fetching(i64), Discarding }
 pub enum Platform { Desktop, Android }
 
 linear struct Loader {
-    jobs: std.sync.Sink<http.ClientRequest>
-    replies: std.sync.Channel<Option<image.Image>>
+    jobs: std.sync.Sink<Job>
+    replies: std.sync.Channel<Option<Decoded>>
     thread: std.sys.Thread<()>
     load: Load = .Idle
+}
+
+priv struct Encoded {
+    id: i64
+    bytes: Vec<u8>
 }
 
 priv struct Poster {
@@ -26,18 +31,34 @@ pub linear struct Cache {
     priv loaders: Vec<Loader>
     priv visible: Vec<i64> = []
     priv previous: Vec<i64> = []
+    priv page: Vec<i64> = []
+    priv scratch: Vec<i64> = []
+    priv next: u64 = 0
     priv posters: Vec<Poster> = []
+    priv recent: Vec<Encoded> = []
 }
 
 pub fn pending(cache: Cache) -> bool { cache.loaders.any({ loader => loader.load != .Idle }) }
 
 priv fn remember(mut cache: Cache, id: i64, move img: image.Image) {
-    if id >= 0 || img.pixels.len() > 480 * 720 * 4 { return }
-    if cache.posters.len() >= 20 {
-        let index = cache.posters.find_index({ poster => !cache.visible.contains(poster.id) }) ?? return
+    if !app.prefetchable_art(id) || img.pixels.len() > 480 * 720 * 4 { return }
+    if cache.posters.len() >= app.PAGE_SIZE {
+        let index = cache.posters.find_index({ poster => !cache.page.contains(poster.id) && !cache.visible.contains(poster.id) }) ?? return
         let _ = cache.posters.remove(index) ?? return
     }
     cache.posters.push(Poster { id, pixels: move img })
+}
+
+priv fn store(mut cache: Cache, id: i64, move bytes: Vec<u8>) {
+    if !app.prefetchable_art(id) || bytes.is_empty() { return }
+    let size = bytes.len()
+    for entry in cache.recent { size += entry.bytes.len() }
+    while size > 12 * 1024 * 1024 || cache.recent.len() >= 64 {
+        let index = cache.recent.find_index({ entry => !cache.page.contains(entry.id) }) ?? 0
+        let old = cache.recent.remove(index) ?? return
+        size -= old.bytes.len()
+    }
+    cache.recent.push(Encoded { id, bytes: move bytes })
 }
 
 priv fn retain(mut model: app.Model, host: u64, visible: Vec<i64>, keep: bool = false) -> bool needs { ui.WindowHost } {
@@ -53,12 +74,14 @@ priv fn retain(mut model: app.Model, host: u64, visible: Vec<i64>, keep: bool = 
     model.artwork.len() != before
 }
 
-priv fn make_room(cache: Cache, mut model: app.Model, host: u64, bytes: u64) -> bool needs { ui.WindowHost } {
+priv fn make_room(cache: Cache, mut model: app.Model, host: u64, bytes: u64, neighbours: Vec<i64> = []) -> bool needs { ui.WindowHost } {
     let budget = if cache.platform is .Android { 16u64 * 1024 * 1024 } else { 48u64 * 1024 * 1024 }
     let used = bytes
     for entry in model.artwork { used += entry.bytes }
     while used > budget || model.artwork.len() >= 48 {
-        let index = model.artwork.find_index({ entry => !cache.visible.contains(entry.item_id) }) ?? return false
+        let index = model.artwork.find_index({ entry =>
+            !cache.visible.contains(entry.item_id) && !neighbours.contains(entry.item_id)
+        }) ?? return false
         let evicted = model.artwork.remove(index) ?? return false
         used -= evicted.bytes
         if host != 0 { let _ = ui.WindowHost.release_image(host, evicted.image.raw.to_u64()) }
@@ -66,10 +89,10 @@ priv fn make_room(cache: Cache, mut model: app.Model, host: u64, bytes: u64) -> 
     true
 }
 
-priv fn upload(cache: Cache, mut model: app.Model, host: u64, id: i64, img: image.Image)
+priv fn upload(cache: Cache, mut model: app.Model, host: u64, id: i64, img: image.Image, neighbours: Vec<i64> = [])
     -> bool needs { ui.WindowHost } {
     let bytes = img.pixels.len()
-    if !make_room(cache, mut model, host, bytes) { return false }
+    if !make_room(cache, mut model, host, bytes, neighbours) { return false }
     let raw = ui.WindowHost.image(host, 0, img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
     if raw == 0 { return false }
     model.artwork.push(app.Artwork { item_id: id, image: ui.ImageId { raw: raw.to_u32() }, epoch: model.art_epoch, bytes })
@@ -90,6 +113,12 @@ priv fn refresh_art(mut cache: Cache, mut model: app.Model, host: u64, token: st
             let _ = ui.WindowHost.release_image(host, entry.image.raw.to_u64())
         }
     }
+    let saved = std.mem.take(mut cache.recent)
+    for entry in move saved {
+        if !same_user { continue }
+        entry.id = app.retained_art(model, cache.art_epoch, entry.id)
+        if entry.id != 0 { cache.recent.push(move entry) }
+    }
     let posters = std.mem.take(mut cache.posters)
     for poster in move posters {
         if !same_user { continue }
@@ -101,12 +130,68 @@ priv fn refresh_art(mut cache: Cache, mut model: app.Model, host: u64, token: st
             cache.loaders[i].load = .Discarding
         }
     }
+    cache.page.clear()
+    cache.next = 0
     cache.previous.clear()
     cache.art_epoch = model.art_epoch
     if !same_user {
         std.text.zeroize(mut cache.token)
         cache.token = token.clone()
     }
+}
+
+priv fn schedule(mut cache: Cache, id: i64) {
+    if cache.loaders.any({ loader => loader.load == .Fetching(id) }) { return }
+    let index = cache.loaders.find_index({ loader => loader.load == .Idle }) ?? return
+    let job: Job = if cache.recent.find_index({ entry => entry.id == id }) is .Some(i) {
+        let saved = cache.recent.remove(i) ?? return
+        .Decode(move saved.bytes)
+    } else {
+        .Download(request(cache.origin, cache.token, id) ?? return)
+    }
+    match cache.loaders[index].jobs.try_send(move job) {
+        .Ok(_) => cache.loaders[index].load = .Fetching(id)
+        .Err(.Full { item }) | .Err(.Closed { item }) => {
+            if move item is .Download(req) { http.internal.zeroize_client_request(mut req) }
+        }
+    }
+}
+
+priv fn prefetch(mut cache: Cache, model: app.Model) {
+    let busy = 0u64
+    for loader in cache.loaders { if loader.load != .Idle { busy += 1 } }
+    while busy < std.num.min(2u64, cache.loaders.len()) && cache.next < cache.page.len() {
+        let id = cache.page[cache.next]
+        cache.next += 1
+        if cache.posters.any({ poster => poster.id == id }) { continue }
+        if cache.loaders.any({ loader => loader.load == .Fetching(id) }) { continue }
+        if model.artwork.any({ entry => entry.item_id == id }) {
+            if cache.platform is .Desktop || !cache.recent.any({ entry => entry.id == id }) { continue }
+        }
+        schedule(mut cache, id)
+        busy += 1
+    }
+}
+
+priv fn adjacent(cache: Cache) -> Vec<i64> {
+    let first = cache.page.find_index({ id => cache.visible.contains(id) }) ?? return []
+    let end = cache.page.len()
+    while end > first && !cache.visible.contains(cache.page[end - 1]) { end -= 1 }
+    let neighbours: Vec<i64> = []
+    for i in first.saturating_sub(2)..first { neighbours.push(cache.page[i]) }
+    for i in end..std.num.min(cache.page.len(), end + 2) { neighbours.push(cache.page[i]) }
+    move neighbours
+}
+
+priv fn prepare_rows(cache: Cache, mut model: app.Model, host: u64) -> bool needs { ui.WindowHost } {
+    let neighbours = adjacent(cache)
+    let changed = false
+    for id in neighbours {
+        if model.artwork.any({ entry => entry.item_id == id }) { continue }
+        let i = cache.posters.find_index({ poster => poster.id == id }) ?? continue
+        if upload(cache, mut model, host, id, cache.posters[i].pixels, neighbours) { changed = true }
+    }
+    changed
 }
 
 pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene<app.Msg>, token: str)
@@ -119,30 +204,45 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
         refresh_art(mut cache, mut model, host, token)
         changed = before != model.artwork.len()
     }
+    cache.scratch.clear()
     if host != 0 && !cache.token.is_empty() && !cache.origin.is_empty() && !cache.loaders.is_empty() {
+        app.thumbnail_page(model, scene.surfaces(), mut cache.scratch)
         for surface in scene.surfaces() {
             if !surface.visible { continue }
-            let .Some(id) = app.art_id(model, surface.slot_id) else { continue }
-            if id != 0 && !cache.visible.contains(id) { cache.visible.push(id) }
+            let id = app.art_id(model, surface.slot_id) ?? continue
+            if !cache.visible.contains(id) { cache.visible.push(id) }
             if cache.visible.len() == 24 { break }
         }
     }
-    let keep = host != 0 && app.keep_artwork(model)
-    if keep && cache.visible == cache.previous && !pending(cache) { return changed }
+    let keep = host != 0 && !cache.token.is_empty() && app.keep_artwork(model)
+    if cache.scratch != cache.page {
+        std.mem.swap(mut cache.page, mut cache.scratch)
+        cache.next = 0
+    } else if keep && cache.visible == cache.previous && !pending(cache) { return changed }
     if retain(mut model, host, cache.visible, keep) { changed = true }
-    if !keep { cache.posters.clear() }
+    if !keep {
+        cache.posters.clear()
+        cache.recent.clear()
+    }
     for i in 0..cache.loaders.len() {
         if cache.loaders[i].load is .Idle { continue }
         let .Ok(reply) = cache.loaders[i].replies.try_recv() else { continue }
-        if cache.loaders[i].load is .Fetching(id) && cache.visible.contains(id) {
-            changed = true
-            if move reply is .Some(img) && upload(cache, mut model, host, id, img) {
-                if cache.platform is .Android { remember(mut cache, id, move img) }
-            } else {
-                model.artwork.push(app.Artwork { item_id: id, image: ui.ImageId.none(), epoch: cache.art_epoch })
-            }
-        }
+        let load = cache.loaders[i].load
         cache.loaders[i].load = .Idle
+        let .Fetching(id) = load else { continue }
+        if !keep { continue }
+        let visible = cache.visible.contains(id)
+        if move reply is .Some(Decoded { image: img, bytes }) {
+            store(mut cache, id, move bytes)
+            if (visible || (cache.platform is .Desktop && cache.page.contains(id))) && !model.artwork.any({ entry => entry.item_id == id }) {
+                if upload(cache, mut model, host, id, img) { changed = true }
+            }
+            if cache.platform is .Android && cache.page.contains(id) { remember(mut cache, id, move img) }
+        }
+        if visible && !model.artwork.any({ entry => entry.item_id == id }) {
+            model.artwork.push(app.Artwork { item_id: id, image: ui.ImageId.none(), epoch: cache.art_epoch })
+            changed = true
+        }
     }
     for id in cache.visible {
         let current = model.artwork.find_index({ entry => entry.item_id == id })
@@ -156,15 +256,10 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
             cache.posters.push(move poster)
             continue
         }
-        if current.is_some() { continue }
-        if cache.loaders.any({ loader => loader.load == .Fetching(id) }) { continue }
-        let index = cache.loaders.find_index({ loader => loader.load == .Idle }) ?? continue
-        let req = request(cache.origin, cache.token, id) ?? { break }
-        match cache.loaders[index].jobs.try_send(move req) {
-            .Ok(_) => cache.loaders[index].load = .Fetching(id)
-            .Err(.Full { item }) | .Err(.Closed { item }) => http.internal.zeroize_client_request(mut item)
-        }
+        if current.is_none() { schedule(mut cache, id) }
     }
+    if cache.platform is .Android && prepare_rows(cache, mut model, host) { changed = true }
+    prefetch(mut cache, model)
     changed || before != model.artwork.len()
 }
 
