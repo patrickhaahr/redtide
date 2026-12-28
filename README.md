@@ -17,7 +17,7 @@ chmod 700 ~/.local/share/redtide
 devenv shell -- ./out/redtide-server serve ~/.local/share/redtide/library.sqlite out/library
 ```
 
-The password prompt hides input. The fixture is a 128-second test pattern with a quiet tone. To use your videos, skip the fixture command and replace `out/library` with a trusted folder such as `~/Videos`. Run the server inside the development environment so it can find FFmpeg and ffprobe.
+The password prompt hides input. The fixture is a 128-second test pattern with a quiet tone. To use your videos, skip the fixture command and replace `out/library` with a trusted folder such as `~/Videos`. Run the server inside the development environment so it can find FFmpeg, ffprobe, mpv and Wasmtime.
 
 Open [Redtide in the browser](http://127.0.0.1:8787/) or run the desktop client from another terminal in the same directory.
 
@@ -34,7 +34,7 @@ devenv shell -- ./out/redtide-server serve ~/.local/share/redtide/library.sqlite
 ## Watching
 
 - Choose **Play** on Home or open a title to see its details and mark it watched or unwatched. Episodes offer a next episode button and a countdown when **Settings → Account → Autoplay next episode** is enabled.
-- Open **Playback settings** to choose audio, playback speed and subtitles. The web client also has a quality limit. Use the subtitle controls to adjust timing. Redtide remembers language choices, web quality and autoplay per account.
+- Open **Playback settings** to choose audio, playback speed and subtitles. The web client also has a quality limit. Redtide remembers language choices, [subtitle rendering](#subtitles), web quality and autoplay per account.
 - Press Space or K to play or pause, J or Left to go back ten seconds, L or Right to go forward ten seconds, Up or Down to change volume, M to mute, C for subtitles and F for fullscreen where available. Escape closes the menu, exits fullscreen or returns to the library.
 - Progress saves about every five seconds, on pause and on exit. Finishing a video clears its resume point. Refresh an already open library on another device to see the latest progress. Android pauses playback when backgrounded.
 
@@ -67,6 +67,7 @@ shows/Coast/tvshow.nfo
 shows/Coast/Season 01/Coast S01E01.mkv
 shows/Coast/Season 01/Coast S01E01.nfo
 shows/Coast/Season 01/Coast S01E01.en.forced.srt
+shows/Coast/Season 01/Coast S01E01.ja.ass
 ```
 
 Redtide reads local NFO fields including title, plot, premiere or air date, season and episode. It also recognizes `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. With no artwork, it extracts frames on demand. No external metadata account is needed. Keep the SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
@@ -82,13 +83,25 @@ Place additional WASI modules in a private `plugins` folder next to the SQLite f
 | Client | Delivery |
 | --- | --- |
 | Browser | Compatible H.264 and AAC MP4 plays directly over HTTP ranges. Other supported files stream as fragmented MP4. Auto keeps source resolution where possible. Explicit limits are 480p, 720p and 1080p. |
-| Linux and Android | libmpv plays the original file over HTTP ranges. Redtide fits the video to a canvas capped at 2160p on Linux and 1080p on Android. |
+| Linux and Android | libmpv plays the original file over HTTP ranges unless the server is rendering subtitles. Redtide fits the video to a canvas capped at 2160p on Linux and 1080p on Android. |
 
 For a converted stream, FFmpeg copies compatible tracks when possible. A precise seek or lower resolution can require re-encoding. Video conversion tries VA-API and falls back to software H.264. The server allows three simultaneous converted streams. Media files are read-only.
 
-Browsers can use external SRT files and supported embedded text tracks including SubRip, ASS, SSA, WebVTT and MOV text. They receive WebVTT, so styling can differ from native playback. Image-based subtitles require native decoder support.
-
 [Blood Playback](client/PLAYBACK.md) contains the [HTML video](client/html_video/playback.blood) and [mpv](client/mpv/mpv.blood) backends. Redtide supplies URLs, cookies, watch state and UI. Run `devenv shell -- just playback` to check the standalone workspace and create `out/blood-playback.tar.gz`.
+
+## Subtitles
+
+Open **CC** or **Playback settings → Subtitles** on any client. Choose a language and a rendering mode. The choice follows your account across devices. **Off** hides the captions. **Earlier** and **Later** adjust the current video in 100 ms steps up to 30 seconds in either direction.
+
+| Mode | Behavior |
+| --- | --- |
+| **Auto** | The default. The server burns styled ASS/SSA and supported PGS, DVD and DVB bitmap subtitles into the video. The player renders simple text locally when possible. |
+| **Client** | Uses the device’s decoder. The browser receives WebVTT and may lose styling. Tracks the browser cannot render are unavailable in this mode. |
+| **Server** | Burns the selected supported track into the video, including plain text. This offloads subtitle rendering from the device. |
+
+Use embedded tracks or matching `.srt`, `.ass` or `.ssa` files up to 4 MiB beside the video. A forced track is eligible for automatic selection when you have no saved subtitle language.
+
+Burn-in uses mpv, libass and software H.264/AAC encoding on the server. It takes one of the three conversion slots and can use substantial CPU on high-resolution video. The packaged server includes DejaVu and Noto CJK fallback fonts. Redtide waits half a second after the last timing adjustment before replacing a burned stream. If that stream fails, the player tries once without captions and keeps the saved language. The original file stays unchanged.
 
 ## Native Nix package
 

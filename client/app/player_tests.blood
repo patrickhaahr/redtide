@@ -27,6 +27,39 @@ test "play and pause follow decoder feedback, replay restarts at zero" {
     assert m.outbox[6] is .Load { epoch: 2, start_ms: 0, .. }
 }
 
+test "failed burn-in retries once without captions and preserves every playback state and preference" {
+    for flags in 0..32u32 {
+        let m = signed_in()
+        m.web = flags & 1 != 0
+        let forced = flags & 2 != 0
+        let language = if forced { "" } else { "eng" }
+        let rendering = if flags & 4 == 0 { "auto" } else { "server" }
+        m.library.preferences.subtitle = language.clone()
+        m.library.preferences.rendering = rendering.clone()
+        let _ = on(mut m, .Select(0), ui.Cmds.new<Msg>())
+        assert m.outbox[0] is .Request { path: "/api/info/8", .. }
+        m.outbox.clear()
+        response(mut m, m.next_id, 200, std.json.encode(protocol.Info {
+            duration_ms: 90000, direct: true
+            subtitles: [protocol.Track { id: 10001, language: "en", codec: "ass", external: true, forced, burn: true }]
+        }))
+        assert m.outbox[0] is .Load { options: Options { burn: true, subtitle: 10001, .. }, .. }
+        let phase = flags >> 3
+        if phase >= 2 { feedback(mut m, m.epoch, if phase == 2 { .Playing } else { .Paused }, 55000, 90000) }
+        let position = m.position_ms
+        m.outbox.clear()
+        if phase == 1 { send(mut m, .Timeout(m.epoch)) }
+        else { feedback(mut m, m.epoch, .Failed, 0, 0) }
+        assert m.outbox[0] is .Load { start_ms, options: Options { burn: false, subtitle: 0, .. }, .. } && start_ms == position
+        if phase == 3 { assert m.outbox.len() == 2 && m.outbox[1] is .Pause { paused: true } }
+        else { assert m.outbox.len() == 1 }
+        assert !m.warning.is_empty() && m.library.preferences.subtitle == language && m.library.preferences.rendering == rendering
+        m.outbox.clear()
+        feedback(mut m, m.epoch, .Failed, 0, 0)
+        assert m.status is .Failed && !(m.outbox[0] is .Load { .. })
+    }
+}
+
 test "a browser blocking playback before metadata preserves the resume point" {
     let m = signed_in()
     send(mut m, .Select(0))

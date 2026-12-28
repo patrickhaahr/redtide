@@ -35,6 +35,7 @@ pub struct Track {
     pub external: bool = false
     pub forced: bool = false
     pub web: bool = true
+    pub burn: bool = false
 }
 
 @derive(std.Json)
@@ -54,6 +55,7 @@ pub struct Info {
 pub struct Preferences {
     pub audio: str = ""
     pub subtitle: str = ""
+    pub rendering: str = "auto"
     pub autoplay: bool = true
     pub height: u32 = 0
 }

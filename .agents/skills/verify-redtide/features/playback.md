@@ -18,6 +18,14 @@ On Linux resume Tidal pool at 31 seconds with the English track. Expect Into the
 
 Leave a paused movie untouched for ten seconds. Press **+10 s** and check for a new still frame and a changed SQLite checkpoint within the next five seconds. Try fullscreen, resume and pause again. For an episode with autoplay enabled verify the countdown starts at six when the episode actually finishes. Only the next episode may begin after it reaches zero.
 
+## Subtitle rendering
+
+In the browser, Linux player and Android emulator, open **Subtitles**. With **Auto**, English ASS must report **Server burn-in** and show **Into the water**. Danish SRT should report **Client** and show **I havet**. Force the opposite renderer for each. Restart the client and confirm the saved mode follows the account. Switch accounts to confirm isolation.
+
+Check the browser video source. A burned track uses `/api/play/{id}/{start_ms}/{audio}/{height}/{subtitle}/{delay_ms}` without a text track. In Client mode the browser fetches `/api/subtitle/{id}/{subtitle}`. The menu should hide image-based tracks that the browser cannot render locally. With a paused burned stream, press Later five times at 200 ms intervals. One replacement stream should open after the last tap at +500 ms. Repeat while playing and verify the clock advances through the burst.
+
+In the disposable library, add an `Orbit.en.forced.ass` file with only an ASS header and no cues. With English selected in Auto, open Orbit. Expect a warning and a moving picture without subtitles. Select the same broken track while paused. Check the picture stays paused at the same time and the next episode still uses the saved language. Remove the bad file afterward.
+
 ## Gotchas
 
 The two synthetic audio tracks carry the same quiet test tone. Verify the selected track ID and URL separately from sound output. Test the fallback path with VA-API disabled as well as a supported GPU when changing conversion. A complete viewing test needs the server and client to agree on the end time.

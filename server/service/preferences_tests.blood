@@ -16,6 +16,10 @@ priv fn save_on_two_devices() needs { media.Routes, std.sys.Fs, std.tasks.Tasks 
     assert api("PUT /api/preferences", phone, original).status == 204
     let first = library_preferences(phone)?
     let second = library_preferences(laptop)?
+    assert first.rendering == "auto" && second.rendering == "auto"
+    first.rendering = "server"
+    assert api("PUT /api/preferences/rendering", phone, std.json.encode(first)).status == 204
+    assert api("PUT /api/preferences/rendering", laptop, "{\"rendering\":\"other\"}").status == 400
     first.audio = "da"
     second.subtitle = "-"
     assert api("PUT /api/preferences/audio", phone, std.json.encode(first)).status == 204
@@ -32,6 +36,7 @@ priv fn save_on_two_devices() needs { media.Routes, std.sys.Fs, std.tasks.Tasks 
         assert autoplay == 204 && height == 204
     }
     let current = library_preferences(laptop)?
+    assert current.rendering == "server" && library_preferences(other)?.rendering == "auto"
     assert !current.autoplay && current.height == 720 && current.audio == "da" && current.subtitle == "-"
     assert library_preferences(other)?.audio.is_empty()
     let invalid = std.json.encode(protocol.Preferences { subtitle: "x".repeat(65) })

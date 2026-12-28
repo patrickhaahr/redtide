@@ -175,7 +175,7 @@ priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64) needs { brows
         .Now => 16.0
         .At { deadline_ns } => std.num.max(1.0, deadline_ns.to_f64() / 1000000.0 - browser.Host.now())
     }
-    if s.playback is .Seeking { due_ms, .. } {
+    if s.playback.deadline() is .Some(due_ms) {
         let wait = std.num.max(1.0, due_ms - browser.Host.now())
         delay = if delay == 0.0 { wait } else { std.num.min(delay, wait) }
     }

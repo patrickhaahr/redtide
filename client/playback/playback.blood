@@ -1,6 +1,9 @@
 namespace playback
 
 priv const FIRST_SIDECAR: u32 = 10001
+priv const REOPEN_DELAY_NS: u64 = 100_000_000
+priv const SUBTITLE_QUIET_NS: u64 = 500_000_000
+priv const STREAM_WRITE_TIMEOUT_NS: u64 = 30_000_000_000
 
 pub extern service TrustFile {
     priv fn create(name: std.ffi.CStr, flags: u32) -> i32 = "memfd_create"
@@ -8,12 +11,24 @@ pub extern service TrustFile {
     priv fn close(fd: i32) -> i32 = "close"
 }
 
+priv struct Media {
+    origin: str
+    id: i64
+}
+
+@derive(Copy)
+priv enum Phase { Opening(u64), Ready, Reopening { position_ms: u64, due_ns: u64 }, Ended }
+
 priv linear struct Active {
     decoder: mpv.Player
-    subtitle_base: str
+    media: Media
     roots: Option<i32>
     epoch: u32
-    opened_ns: u64
+    phase: Phase
+    options: app.Options
+    offset_ms: u64
+    paused_ns: Option<u64>
+    pending_delay: Option<(i32, u64)> = .None
     settle_ns: Option<u64> = .None
     pixels: std.bytes.Bytes = std.bytes.Bytes.new()
 }
@@ -31,10 +46,11 @@ pub fn start(platform: Platform, fonts: str = "") -> Player {
     Player { platform, fonts: fonts.clone() }
 }
 
-priv fn settings(o: app.Options, subtitle_base: str) -> mpv.Settings {
+priv fn settings(o: app.Options, media: Media) -> mpv.Settings {
+    if o.burn { return mpv.Settings { volume: o.volume, muted: o.muted, speed: o.speed } }
     let subtitle: mpv.Subtitle = if o.subtitle == 0 { .Off }
         else if o.subtitle < FIRST_SIDECAR { .Embedded(o.subtitle) }
-        else { .External("$subtitle_base${o.subtitle}") }
+        else { .External("${media.origin}/api/subtitle/${media.id}/${o.subtitle}") }
     mpv.Settings {
         volume: o.volume, muted: o.muted, speed: o.speed,
         audio: o.audio, subtitle: move subtitle, delay_ms: o.delay_ms
@@ -64,30 +80,46 @@ priv fn trust_file() -> i32 needs { TrustFile, std.sys.TlsRoots } fails { mpv.Er
     fd
 }
 
-priv fn subtitle_base(source: str) -> str fails { mpv.Error } {
+priv fn media_source(source: str) -> Media fails { mpv.Error } {
     let media = source.split_once("/api/media/") ?? { fail mpv.Error.InvalidSource }
     let id = std.num.parse_i64(media.after) ?? 0
     if id <= 0 || media.after != "$id" { fail mpv.Error.InvalidSource }
-    "${media.before}/api/subtitle/$id/"
+    Media { origin: media.before.clone(), id }
 }
 
-priv fn open(player: Player, source: str, token: str, epoch: u32, start_ms: u64, options: app.Options, matroska: bool)
+priv fn open(player: Player, move media: Media, token: str, epoch: u32, start_ms: u64, options: app.Options, model: app.Model, paused: bool)
     -> Active needs { mpv.Host, TrustFile, std.sys.TlsRoots } fails { mpv.Error } {
     if token.len != 64 || !std.enc.is_lower_hex(token) { fail mpv.Error.InvalidSource }
-    let base = subtitle_base(source)?
+    let duration = if options.burn { app.stream_duration(model.info, options.audio) } else { model.info.duration_ms }
+    if options.burn && duration == 0 { fail mpv.Error.InvalidSource }
+    let start = if duration == 0 || start_ms < duration { start_ms } else { 0 }
+    let path = if options.burn { app.stream_path(media.id, start, options) } else { "/api/media/${media.id}" }
+    let source = "${media.origin}$path"
     let roots: Option<i32> = if player.platform is .Android && source.starts_with("https://") { .Some(trust_file()?) } else { .None }
     errdefer { if roots is .Some(fd) { let _ = TrustFile.close(fd) } }
     let runtime: mpv.Runtime = if player.platform is .Desktop { .Desktop } else { .Android { roots, fonts: player.fonts.clone() } }
-    let video = mpv.Player.open(source, ["Cookie: redtide=$token"], start_ms, runtime, settings(options, base), matroska)?
-    Active { decoder: move video, subtitle_base: move base, roots, epoch, opened_ns: std.perf.now_ns() }
+    let offset_ms = if options.burn { start } else { 0 }
+    let expected = if options.burn { duration - offset_ms } else { 0 }
+    let video = mpv.Player.open(source, ["Cookie: redtide=$token"], start - offset_ms, runtime,
+        settings(options, media), !options.burn && model.info.matroska, expected)?
+    errdefer video.close()
+    if paused { video.pause(true)? }
+    let now = std.perf.now_ns()
+    Active {
+        decoder: move video, media: move media, roots, epoch, phase: .Opening(now), options, offset_ms,
+        paused_ns: if paused { .Some(now) } else { .None }
+    }
+}
+
+priv fn stop(move active: Active) -> Media needs { mpv.Host, TrustFile } {
+    let Active { decoder: video, roots, media, .. } = move active
+    video.close()
+    if roots is .Some(fd) { let _ = TrustFile.close(fd) }
+    move media
 }
 
 priv fn release(move current: Option<Active>) needs { mpv.Host, TrustFile } {
-    if move current is .Some(active) {
-        let Active { decoder: video, roots, .. } = move active
-        video.close()
-        if roots is .Some(fd) { let _ = TrustFile.close(fd) }
-    }
+    if move current is .Some(active) { let _ = stop(move active) }
 }
 
 pub fn destroy(move player: Player) needs { mpv.Host, TrustFile } {
@@ -109,6 +141,53 @@ pub fn pending(player: Player) -> bool {
     std.perf.now_ns() < deadline
 }
 
+priv fn restart(mut active: Active, position_ms: u64) needs { mpv.Host } fails { mpv.Error } {
+    if !(active.phase is .Reopening { .. }) && active.paused_ns.is_none() { active.decoder.pause(true)? }
+    active.pending_delay = .None
+    active.phase = .Reopening { position_ms, due_ns: std.perf.now_ns().saturating_add(REOPEN_DELAY_NS) }
+}
+
+priv fn control(mut active: Active, action: app.Action, mut model: app.Model) needs { mpv.Host } fails { mpv.Error } {
+    if active.phase is .Ended || active.epoch != model.epoch { return }
+    active.settle_ns = .None
+    match action {
+        .Pause { paused } => {
+            let now = std.perf.now_ns()
+            if !paused && active.options.burn && active.phase is .Ready && active.paused_ns is .Some(since)
+                && now.saturating_sub(since) >= STREAM_WRITE_TIMEOUT_NS {
+                restart(mut active, model.position_ms)?
+            }
+            if active.phase is .Reopening { .. } {
+                let status: app.Status = if paused { .Paused } else { .Playing }
+                app.feedback(mut model, active.epoch, status, model.position_ms, model.duration_ms)
+            } else { active.decoder.pause(paused)? }
+            if !paused { active.paused_ns = .None }
+            else if active.paused_ns.is_none() { active.paused_ns = .Some(now) }
+        }
+        .Seek { position_ms } => {
+            if model.duration_ms != 0 && position_ms >= model.duration_ms { active.phase = .Ended }
+            else if active.options.burn || !(active.phase is .Ready) { restart(mut active, position_ms)? }
+            else { active.decoder.seek(position_ms)? }
+        }
+        .Configure(options) => {
+            let retime = app.burn_delay_changed(active.options, options)
+            if !retime && (options.burn || active.options.burn) && app.stream_changed(active.options, options) {
+                let position = if active.phase is .Reopening { position_ms, .. } { position_ms } else { model.position_ms }
+                restart(mut active, position)?
+            } else if !(active.phase is .Reopening { .. }) {
+                active.decoder.configure(settings(options, active.media))?
+                if retime {
+                    let original = if active.pending_delay is .Some((ms, _)) { ms } else { active.options.delay_ms }
+                    active.pending_delay = if options.delay_ms == original { .None }
+                        else { .Some((original, std.perf.now_ns().saturating_add(SUBTITLE_QUIET_NS))) }
+                }
+            }
+            active.options = options
+        }
+        _ => {}
+    }
+}
+
 pub fn command(mut player: Player, action: app.Action, mut model: app.Model, handle: u64, source: str, token: str)
     needs { mpv.Host, TrustFile, std.sys.TlsRoots, ui.WindowHost } {
     match action {
@@ -116,7 +195,7 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
         .Load { epoch, start_ms, options, .. } => {
             if epoch != model.epoch { return }
             close(mut player, mut model, handle)
-            let active = open(player, source, token, epoch, start_ms, options, model.info.matroska) ?? {
+            let .Ok(active) = try { open(player, media_source(source)?, token, epoch, start_ms, options, model, false)? } else {
                 app.feedback(mut model, epoch, .Failed, 0, 0)
                 return
             }
@@ -124,14 +203,7 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
         }
         _ => {
             let .Some(active) = std.mem.replace(mut player.current, .None) else { return }
-            active.settle_ns = .None
-            let failed = match action {
-                .Pause { paused } => (try active.decoder.pause(paused)) is .Err(_)
-                .Seek { position_ms } => (try active.decoder.seek(position_ms)) is .Err(_)
-                .Configure(options) => (try active.decoder.configure(settings(options, active.subtitle_base))) is .Err(_)
-                _ => false
-            }
-            if failed { app.feedback(mut model, active.epoch, .Failed, 0, 0) }
+            control(mut active, action, mut model) ?? { app.feedback(mut model, active.epoch, .Failed, 0, 0) }
             release(std.mem.replace(mut player.current, .Some(move active)))
         }
     }
@@ -139,10 +211,11 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
 
 priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Platform, mut scene: ui.Scene<app.Msg>)
     -> bool needs { mpv.Host, ui.WindowHost } fails { mpv.Error } {
-    let elapsed = std.perf.now_ns() - active.opened_ns
     let status: app.Status = match active.decoder.poll() {
-        .Loading { .. } if elapsed >= 15_000_000_000 => .Failed
-        .Loading { .. } => .Loading
+        .Loading { .. } => {
+            if active.phase is .Opening(since) && std.perf.now_ns() - since >= 15_000_000_000 { fail mpv.Error.Init }
+            return false
+        }
         .Playing => .Playing
         .Paused => .Paused
         .Ended => {
@@ -151,16 +224,18 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
         }
         .Failed => .Failed
     }
-    let position = active.decoder.position_ms()
-    let duration = active.decoder.duration_ms()
-    if platform is .Android && model.status is .Loading && status is .Paused && position == 0 {
+    let position = active.offset_ms.saturating_add(active.decoder.position_ms())
+    let duration = active.offset_ms.saturating_add(active.decoder.duration_ms())
+    if platform is .Android && !active.options.burn && active.phase is .Opening(_) && status is .Paused && position == 0 {
         active.decoder.seek(0)?
     }
+    active.phase = .Ready
     let changed = status != model.status || position != model.position_ms || duration != model.duration_ms
     if platform is .Desktop && model.status is .Loading && status is .Playing | .Paused && active.decoder.silent_output() {
         app.silent_output(mut model, active.epoch)
     }
     if active.decoder.caption_failed() {
+        active.options.subtitle = 0
         app.caption_failed(mut model, active.epoch)
         changed = true
     }
@@ -184,9 +259,38 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
     changed
 }
 
-pub fn update(mut player: Player, mut model: app.Model, handle: u64, mut scene: ui.Scene<app.Msg>)
-    -> bool needs { mpv.Host, TrustFile, ui.WindowHost } {
-    let .Some(active) = std.mem.replace(mut player.current, .None) else { return false }
+pub fn update(mut player: Player, mut model: app.Model, handle: u64, mut scene: ui.Scene<app.Msg>, token: str)
+    -> bool needs { mpv.Host, TrustFile, std.sys.TlsRoots, ui.WindowHost } {
+    let .Some(current) = std.mem.replace(mut player.current, .None) else { return false }
+    let epoch = current.epoch
+    if epoch != model.epoch {
+        let _ = stop(move current)
+        return false
+    }
+    if current.phase is .Ready | .Opening(_) && current.pending_delay is .Some((_, due_ns)) && std.perf.now_ns() >= due_ns {
+        current.phase = .Reopening { position_ms: model.position_ms, due_ns }
+    }
+    let active = match current.phase {
+        .Ended => {
+            let _ = stop(move current)
+            app.playback_ended(mut model, mut scene, epoch)
+            return true
+        }
+        .Reopening { position_ms, due_ns } => {
+            if std.perf.now_ns() < due_ns {
+                release(std.mem.replace(mut player.current, .Some(move current)))
+                return false
+            }
+            let paused = current.paused_ns.is_some()
+            let options = current.options
+            let media = stop(move current)
+            open(player, move media, token, epoch, position_ms, options, model, paused) ?? {
+                app.feedback(mut model, epoch, .Failed, 0, 0)
+                return true
+            }
+        }
+        _ => move current
+    }
     let changed = match try poll(mut active, mut model, handle, player.platform, mut scene) {
         .Ok(value) => value
         .Err(_) => {
@@ -194,7 +298,7 @@ pub fn update(mut player: Player, mut model: app.Model, handle: u64, mut scene: 
             true
         }
     }
-    if changed || !active.decoder.settled() || model.image.is_none() || (player.platform is .Android && !app.paused_at_checkpoint(model)) {
+    if changed || active.pending_delay.is_some() || !active.decoder.settled() || model.image.is_none() || (player.platform is .Android && !app.paused_at_checkpoint(model)) {
         active.settle_ns = .None
     } else if active.settle_ns.is_none() {
         active.settle_ns = .Some(std.perf.now_ns().saturating_add(300_000_000))

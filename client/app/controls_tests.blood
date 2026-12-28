@@ -35,6 +35,42 @@ test "choosing audio and a sidecar also selects those languages on the next epis
     assert m.outbox[m.outbox.len() - 1] is .Load { options: Options { audio: 2, subtitle: 2, .. }, .. }
 }
 
+test "opening a movie respects subtitle preferences and renderer support for every capability combination" {
+    for flags in 0..16u32 {
+        let web = flags & 1 != 0
+        let playable = flags & 2 != 0
+        let burn = flags & 4 != 0
+        let forced = flags & 8 != 0
+        let m = episode_player()
+        m.web = web
+        m.library.preferences = protocol.Preferences { audio: "da", height: 720 }
+        let codecs = ["subrip", "webvtt", "ass", "ssa", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"]
+        for codec in move codecs {
+            let heavy = codec != "subrip" && codec != "webvtt"
+            m.info.subtitles = [protocol.Track { id: 8, language: "deu", codec: move codec, forced, web: playable, burn }]
+            let modes = ["auto", "client", "server"]
+            for mode in move modes {
+                let local = mode != "server" && (!web || playable)
+                let remote = mode != "client" && burn
+                m.library.preferences.rendering = move mode
+                let languages = ["", "-", "de"]
+                for subtitle in move languages {
+                    let wanted = subtitle == "de" || (subtitle.is_empty() && forced)
+                    m.library.preferences.subtitle = move subtitle
+                    m.outbox.clear()
+                    send(mut m, .Back)
+                    let _ = on(mut m, .Select(1), ui.Cmds.new<Msg>())
+                    response(mut m, m.next_id, 200, std.json.encode(m.info))
+                    let .Load { options, .. } = m.outbox[m.outbox.len() - 1] else { assert false; return }
+                    assert (options.subtitle == 8) == (wanted && (local || remote))
+                    assert options.burn == (wanted && remote && (heavy || !local))
+                    assert options.audio == 1 && options.height == if web { 720 } else { 0 }
+                }
+            }
+        }
+    }
+}
+
 test "player layout keeps controls inside the viewport and clear of video at every width" {
     let m = episode_player()
     let w = ui.Scene.open<Msg>(128, 320.0, 480.0)
@@ -72,6 +108,51 @@ priv fn press_player(mut w: ui.Scene<Msg>, mut m: Model, id: ui.Id) {
     w.input_with(mut m, .Activate { id }, draw, on)
     let sh = ui.FakeShell {}
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+}
+
+test "subtitle rendering follows playback, keeps timing and language, and excludes unsupported client tracks" {
+    let m = episode_player()
+    m.info.subtitles[0].burn = true
+    m.info.subtitles[1].burn = true
+    let w = ui.Scene.open<Msg>(128, 320.0, 640.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let captions = ui.key("player").child("panel").child("Subtitles")
+    let modes = captions.child("rendering")
+    let open = ui.Input.Key { key: .Char('c') }
+    w.input_with(mut m, open, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(modes.child("Auto").child("selected")).is_some()
+    press_player(mut w, mut m, modes.child("Server"))
+    assert m.options.subtitle == 0 && !m.options.burn && m.menu is .Subtitles
+    assert m.outbox.len() == 1
+    let .Request { method: "PUT", path: "/api/preferences/rendering", body, .. } = m.outbox[0] else { assert false; return }
+    assert body == std.json.encode(protocol.Preferences { rendering: "server" })
+    press_player(mut w, mut m, captions.child("track-10001"))
+    assert m.options.burn && m.options.subtitle == 10001
+    w.input_with(mut m, open, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    press_player(mut w, mut m, captions.child("timing").child("later"))
+    m.outbox.clear()
+    press_player(mut w, mut m, modes.child("Auto"))
+    assert m.library.preferences.subtitle == "deu" && m.library.preferences.rendering == "auto"
+    assert m.outbox.len() == 2
+    assert m.outbox[0] is .Request { method: "PUT", path: "/api/preferences/rendering", .. }
+    assert m.outbox[1] is .Configure(Options { subtitle: 10001, burn: false, delay_ms: 100, .. })
+    press_player(mut w, mut m, captions.child("track-1"))
+    assert m.options.burn && m.options.subtitle == 1
+    w.input_with(mut m, open, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    m.outbox.clear()
+    press_player(mut w, mut m, modes.child("Server"))
+    assert m.options.burn && m.outbox.len() == 1 && m.outbox[0] is .Request { path: "/api/preferences/rendering", .. }
+    press_player(mut w, mut m, modes.child("Client"))
+    assert w.rect_of(captions.child("track-1")).is_none() && !m.warning.is_empty()
+    assert !m.options.burn && m.options.subtitle == 0 && m.options.delay_ms == 100
+    assert m.library.preferences.subtitle == "en" && m.library.preferences.rendering == "client"
+    press_player(mut w, mut m, modes.child("Auto"))
+    assert m.options.subtitle == 0 && m.warning.is_empty() && w.rect_of(captions.child("track-1")).is_some()
 }
 
 test "player panel routes volume, tracks, timing, speed and quality without covering the surface" {

@@ -1,0 +1,36 @@
+namespace app
+
+@derive(Copy)
+enum SubtitleRenderer { Unavailable, Client, Server }
+
+priv fn heavy_subtitle(codec: str) -> bool {
+    match codec.ascii_lower_str() {
+        "ass" | "ssa" | "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle" | "xsub" |
+        "pgs" | "pgssub" | "dvdsub" | "dvbsub" | "vobsub" => true
+        _ => false
+    }
+}
+
+priv fn subtitle_renderer(m: Model, track: protocol.Track) -> SubtitleRenderer {
+    let mode = m.library.preferences.rendering
+    let client = mode != "server" && (!m.web || track.web)
+    if mode != "client" && track.burn && (!client || heavy_subtitle(track.codec)) { return .Server }
+    if client { .Client } else { .Unavailable }
+}
+
+priv fn set_subtitle(mut m: Model, id: u32) -> Option<str> {
+    if id == 0 {
+        m.options.subtitle = 0
+        m.options.burn = false
+        return .Some("-")
+    }
+    for track in m.info.subtitles {
+        if track.id != id { continue }
+        let renderer = subtitle_renderer(m, track)
+        if renderer is .Unavailable { return .None }
+        m.options.subtitle = id
+        m.options.burn = renderer is .Server
+        return .Some(track.language.clone())
+    }
+    .None
+}

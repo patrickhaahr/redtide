@@ -30,19 +30,21 @@ test "an absent media URL cannot leave playback loading" {
         assert model.status is .Failed
         assert !pending(player)
         let scene = ui.Scene.new<app.Msg>(320.0, 480.0)
-        assert !update(mut player, mut model, 0, mut scene)
+        assert !update(mut player, mut model, 0, mut scene, token)
     }
 }
 
 test "native selection preserves every embedded track and addresses each sidecar under its media ID" {
     for track in 0u32..10129 {
         let id = track + 1
-        let base = subtitle_base("https://media.test:8443/api/media/$id")?
-        let selected = settings(app.Options { audio: track % 3, subtitle: track }, base)
+        let media = media_source("https://media.test:8443/api/media/$id")?
+        let selected = settings(app.Options { audio: track % 3, subtitle: track }, media)
         assert selected.audio == track % 3
         if track == 0 { assert selected.subtitle is .Off }
         else if track <= 10000 { assert selected.subtitle == .Embedded(track) }
         else { assert selected.subtitle == .External("https://media.test:8443/api/subtitle/$id/$track") }
+        let burned = settings(app.Options { audio: track % 3, subtitle: track, burn: true, delay_ms: 500 }, media)
+        assert burned.audio == 0 && burned.subtitle is .Off && burned.delay_ms == 0
     }
 }
 

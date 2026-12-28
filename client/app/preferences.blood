@@ -1,11 +1,11 @@
 namespace app
 
-priv fn preferred(tracks: Vec<protocol.Track>, language: str, subtitle: bool, web: bool) -> u32 {
+priv fn preferred(m: Model, tracks: Vec<protocol.Track>, language: str, subtitle: bool) -> u32 {
     if language == "-" { return 0 }
     let target = language_name(language)
     let choice = 0u32
     for track in tracks {
-        if web && subtitle && !track.web { continue }
+        if subtitle && subtitle_renderer(m, track) is .Unavailable { continue }
         if language.is_empty() {
             if subtitle && track.forced { return track.id }
             continue
@@ -21,10 +21,15 @@ priv fn open_movie(mut m: Model, move info: protocol.Info) {
     let .Watching(index) = m.session else { return }
     if !(m.status is .Loading) { return }
     let prefs = m.library.preferences
-    m.options.audio = preferred(info.audio, prefs.audio, false, m.web)
-    m.options.subtitle = preferred(info.subtitles, prefs.subtitle, true, m.web)
+    m.options.audio = preferred(m, info.audio, prefs.audio, false)
+    let subtitle = preferred(m, info.subtitles, prefs.subtitle, true)
     m.options.height = if m.web { prefs.height } else { 0 }
     m.info = move info
+    let _ = set_subtitle(mut m, subtitle)
+    open_source(mut m, index)
+}
+
+priv fn open_source(mut m: Model, index: u64) {
     m.outbox.push(.Load { epoch: m.epoch, path: "/api/media/${m.library.items[index].id}", start_ms: m.position_ms, options: m.options })
 }
 
@@ -43,7 +48,7 @@ pub fn silent_output(mut m: Model, epoch: u32) {
 
 pub fn caption_failed(mut m: Model, epoch: u32) {
     if epoch != m.epoch || !(active(m.status) || m.status is .Loading) { return }
-    m.options.subtitle = 0
+    let _ = set_subtitle(mut m, 0)
     m.warning = "Could not load subtitles. Try another track."
 }
 
@@ -83,11 +88,19 @@ priv fn configure(mut m: Model, msg: Msg) {
             save_preferences(mut m, "audio")
         }
         .Subtitle(id) => {
-            let code = if id == 0 { "-" } else { language(m.info.subtitles, id) ?? return }
-            m.options.subtitle = id
+            let code = set_subtitle(mut m, id) ?? return
             m.menu = .Closed
             m.library.preferences.subtitle = move code
             save_preferences(mut m, "subtitle")
+        }
+        .Rendering(mode) if mode == "auto" || mode == "client" || mode == "server" => {
+            if m.library.preferences.rendering == mode { return }
+            m.library.preferences.rendering = mode.clone()
+            save_preferences(mut m, "rendering")
+            if set_subtitle(mut m, before.subtitle).is_none() {
+                let _ = set_subtitle(mut m, 0)
+                m.warning = "Subtitles off. Choose Auto to use this track."
+            }
         }
         .Quality(height) if m.web && (height == 0 || height == 480 || height == 720 || height == 1080) => {
             m.options.height = height

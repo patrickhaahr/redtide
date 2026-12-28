@@ -1,0 +1,23 @@
+namespace app
+
+pub fn stream_path(id: i64, start_ms: u64, options: Options) -> str {
+    let path = "/api/play/$id/$start_ms/${options.audio}/${options.height}"
+    if options.burn { "$path/${options.subtitle}/${options.delay_ms}" } else { move path }
+}
+
+pub fn stream_duration(info: protocol.Info, audio: u32) -> u64 {
+    for track in info.audio {
+        if track.id == audio && track.duration_ms > 0 { return track.duration_ms }
+    }
+    if info.stream_ms > 0 { info.stream_ms } else { info.duration_ms }
+}
+
+pub fn stream_changed(before: Options, after: Options) -> bool {
+    before.audio != after.audio || before.height != after.height || before.burn != after.burn ||
+        (after.burn && (before.subtitle != after.subtitle || before.delay_ms != after.delay_ms))
+}
+
+pub fn burn_delay_changed(before: Options, after: Options) -> bool {
+    before.burn && after.burn && before.delay_ms != after.delay_ms && before.subtitle == after.subtitle &&
+        before.audio == after.audio && before.height == after.height
+}

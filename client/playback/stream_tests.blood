@@ -1,0 +1,156 @@
+namespace playback
+
+priv const TOKEN: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+priv fn incoming(listener: std.os.Fd, timeout_ns: u64) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    std.sys.Poll.wait(mut poller, mut events, .Some(timeout_ns))? > 0
+}
+
+priv fn respond(listener: std.os.Fd, path: str, body: [u8], mut player: Player, mut model: app.Model, mut scene: ui.Scene<app.Msg>)
+    needs { std.sys.Net, std.sys.Poll, mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots, std.sys.Clock } fails { std.sys.IoError } {
+    assert incoming(listener, 5_000_000_000)?
+    let peer = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move peer)
+    let request = std.bytes.Bytes.new()
+    while !(std.bytes.to_str(request.view_of()) ?? "").ends_with("\r\n\r\n") {
+        assert std.sys.Net.recv(peer, mut request)? > 0
+    }
+    let text = std.bytes.Bytes.into_str_lossy(move request)
+    assert text.starts_with("GET $path HTTP/") && text.contains("Cookie: redtide=$TOKEN\r\n")
+    if body.len == 0 {
+        std.sys.Net.send(peer, "HTTP/1.1 422 Unprocessable Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?
+    } else if path.starts_with("/api/media/") {
+        std.sys.Net.send(peer, "HTTP/1.1 200 OK\r\nContent-Type: video/x-matroska\r\nAccept-Ranges: bytes\r\nContent-Length: ${body.len}\r\nConnection: close\r\n\r\n")?
+        std.sys.Net.send(peer, body)?
+    } else {
+        std.sys.Net.send(peer, "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccept-Ranges: none\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n${std.text.fmt_hex_u64(body.len, 0)}\r\n")?
+        std.sys.Net.send(peer, body[0..body.len / 2])?
+        wait_ready(mut player, mut model, mut scene)
+        std.sys.Net.send(peer, body[body.len / 2..])?
+        std.sys.Net.send(peer, "\r\n0\r\n\r\n")?
+        return
+    }
+    wait_ready(mut player, mut model, mut scene)
+}
+
+priv fn wait_ready(mut player: Player, mut model: app.Model, mut scene: ui.Scene<app.Msg>)
+    needs { mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots, std.sys.Clock } {
+    let deadline = std.perf.now_ns() + 5_000_000_000
+    loop {
+        let _ = update(mut player, mut model, 0, mut scene, TOKEN)
+        if model.status is .Failed | .Ended { return }
+        if player.current is .Some(active) && active.phase is .Ready { return }
+        assert std.perf.now_ns() < deadline
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+}
+
+priv fn reopen(mut player: Player, mut model: app.Model, mut scene: ui.Scene<app.Msg>)
+    needs { mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots, std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(110))
+    let _ = update(mut player, mut model, 0, mut scene, TOKEN)
+}
+
+priv fn later(listener: std.os.Fd, mut player: Player, mut model: app.Model, mut scene: ui.Scene<app.Msg>)
+    needs { std.sys.Poll, mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots } fails { std.sys.IoError } {
+    model.options.delay_ms += 100
+    command(mut player, .Configure(model.options), mut model, 0, "", TOKEN)
+    assert !incoming(listener, 170_000_000)?
+    let _ = update(mut player, mut model, 0, mut scene, TOKEN)
+    assert !incoming(listener, 30_000_000)?
+}
+
+test "authenticated burn-in coalesces seeks and timing changes and preserves the paused clock" {
+    provide { mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots.Empty, std.sys.SystemFs, std.sys.SystemEnv,
+        std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
+        let temp = std.r#test.TempDir.with_prefix("playback-stream")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let stream = "${temp.path()}/Segment.mp4"
+        let original = "${temp.path()}/Original.mkv"
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-v", "error", "-f", "lavfi", "-i", "color=s=320x180:r=24:d=8", "-f", "lavfi", "-i", "anullsrc=d=8",
+            "-threads", "1", "-c:v", "libx264", "-tune", "zerolatency", "-g", "24", "-c:a", "aac",
+            "-movflags", "delay_moov+default_base_moof+frag_keyframe", "-frag_duration", "750000", stream.clone(),
+            "-threads", "1", "-c:v", "libx264", "-g", "24", "-c:a", "aac", original.clone()]
+        cmd.timeout_ns = 10_000_000_000
+        let _ = std.sys.Process.run(cmd)?
+        let segment = std.sys.Fs.read(stream)?
+        let movie = std.sys.Fs.read(original)?
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/api/media/24"
+        let player = start(.Desktop)
+        defer destroy(move player)
+        let model = app.start(false)
+        let scene = ui.Scene.new<app.Msg>(320.0, 480.0)
+        model.status = .Loading
+        model.epoch = 5
+        model.info.matroska = true
+        model.info.duration_ms = 8000
+        model.info.stream_ms = 9500
+        model.options = app.Options { audio: 2, subtitle: 1, burn: true, delay_ms: -500 }
+        command(mut player, .Load { epoch: 5, path: "/api/media/24", start_ms: 1500, options: model.options }, mut model, 0, url, TOKEN)
+        command(mut player, .Pause { paused: true }, mut model, 0, "", TOKEN)
+        respond(listener, "/api/play/24/1500/2/0/1/-500", segment.view_of(), mut player, mut model, mut scene)?
+        assert model.status is .Paused && model.position_ms == 1500 && model.duration_ms == 9500
+        command(mut player, .Pause { paused: false }, mut model, 0, "", TOKEN)
+        let deadline = std.perf.now_ns() + 5_000_000_000
+        while model.position_ms <= 1500 {
+            later(listener, mut player, mut model, mut scene)?
+            assert model.status is .Playing && std.perf.now_ns() < deadline
+        }
+        command(mut player, .Pause { paused: true }, mut model, 0, "", TOKEN)
+        for jump in 2u64..6 {
+            app.seek(mut model, jump * 1000)
+            command(mut player, .Seek { position_ms: model.position_ms }, mut model, 0, "", TOKEN)
+            let _ = update(mut player, mut model, 0, mut scene, TOKEN)
+        }
+        model.options.audio = 1
+        command(mut player, .Configure(model.options), mut model, 0, "", TOKEN)
+        model.options.delay_ms = 100
+        command(mut player, .Configure(model.options), mut model, 0, "", TOKEN)
+        reopen(mut player, mut model, mut scene)
+        respond(listener, "/api/play/24/5000/1/0/1/100", segment.view_of(), mut player, mut model, mut scene)?
+        assert model.status is .Paused && model.position_ms == 5000 && model.duration_ms == 9500
+        for _ in 0..4 { later(listener, mut player, mut model, mut scene)? }
+        assert !incoming(listener, 200_000_000)?
+        let _ = update(mut player, mut model, 0, mut scene, TOKEN)
+        assert !incoming(listener, 130_000_000)?
+        let _ = update(mut player, mut model, 0, mut scene, TOKEN)
+        respond(listener, "/api/play/24/5000/1/0/1/500", segment.view_of(), mut player, mut model, mut scene)?
+        assert model.status is .Paused && model.position_ms == 5000
+        model.options = app.Options {}
+        command(mut player, .Configure(model.options), mut model, 0, "", TOKEN)
+        reopen(mut player, mut model, mut scene)
+        respond(listener, "/api/media/24", movie.view_of(), mut player, mut model, mut scene)?
+        assert model.status is .Paused && model.position_ms >= 4900 && model.position_ms <= 5100
+        assert model.duration_ms >= 8000 && model.duration_ms < 8100
+        model.options = app.Options { subtitle: 1, burn: true }
+        command(mut player, .Configure(model.options), mut model, 0, "", TOKEN)
+        reopen(mut player, mut model, mut scene)
+        let resume = model.position_ms
+        respond(listener, "/api/play/24/$resume/0/0/1/0", b"", mut player, mut model, mut scene)?
+        assert model.status is .Failed
+        model.status = .Loading
+        model.epoch += 1
+        command(mut player, .Load { epoch: 6, path: "/api/media/24", start_ms: resume, options: model.options }, mut model, 0, url, TOKEN)
+        respond(listener, "/api/play/24/$resume/0/0/1/0", segment.view_of(), mut player, mut model, mut scene)?
+        assert model.status is .Playing && model.position_ms >= resume
+        for delay in [100i32, 0] {
+            model.options.delay_ms = delay
+            command(mut player, .Configure(model.options), mut model, 0, "", TOKEN)
+        }
+        assert !incoming(listener, 530_000_000)?
+        let _ = update(mut player, mut model, 0, mut scene, TOKEN)
+        assert !incoming(listener, 30_000_000)?
+        assert model.status is .Playing && model.position_ms > resume
+        app.seek(mut model, model.duration_ms)
+        command(mut player, .Seek { position_ms: model.duration_ms }, mut model, 0, "", TOKEN)
+        assert update(mut player, mut model, 0, mut scene, TOKEN)
+        assert model.status is .Ended && !pending(player)
+    }
+}

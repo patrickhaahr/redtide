@@ -58,7 +58,7 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
             scene.invalidate()
         }
         if !running { break }
-        if playback.update(mut player, mut model, handle, mut scene) { scene.invalidate() }
+        if playback.update(mut player, mut model, handle, mut scene, client.token) { scene.invalidate() }
         let kind = scene.step_host_with(model, mut window, app.draw)
         let pending = playback.pending(player)
         let resting = model.status is .Paused && !pending

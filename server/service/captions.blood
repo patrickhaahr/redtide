@@ -9,8 +9,14 @@ priv struct Sidecar {
 
 priv fn sidecar_track(suffix: str, id: u32) -> Option<protocol.Track> {
     let parts = std.text.ascii_lower_str(suffix).split(".")
-    if parts.len() > 3 || parts[parts.len() - 1] != "srt" { return .None }
-    let track = protocol.Track { id, codec: "subrip", external: true }
+    if parts.len() > 3 { return .None }
+    let codec = match parts[parts.len() - 1] {
+        "srt" => "subrip"
+        "ass" => "ass"
+        "ssa" => "ssa"
+        _ => return .None
+    }
+    let track = protocol.Track { id, codec, external: true, burn: true }
     for i in 0..parts.len() - 1 {
         let part = parts[i]
         if part == "forced" && !track.forced {
@@ -55,6 +61,38 @@ priv fn captions(file: std.os.Fd, sid: u32, external: bool) -> media.Transfer ne
     response(http.Response.bytes(200, move bytes).with_content_type("text/vtt; charset=utf-8"))
 }
 
+priv fn open_sidecar(req: http.Request, root: str, path: str, sid: u32) -> Result<std.os.Fd, u16> needs { std.sys.Fs } {
+    let files = sidecars(root, path)
+    let index = (sid - FIRST_SIDECAR).to_u64()
+    if index >= files.len() { return .Err(404) }
+    match move media.open(req, root, files[index].path) {
+        .Reply(value) => .Err(value.status)
+        .File { file, .. } => {
+            let size = std.sys.Fs.size(file) ?? 0
+            if size > 0 && size <= previews.CAPTION_LIMIT { return .Ok(move file) }
+            std.sys.Fs.close_quiet(move file)
+            .Err(422)
+        }
+    }
+}
+
+priv fn burn_track(req: http.Request, file: std.os.Fd, root: str, path: str, sid: u32, delay_ms: i32, probes: previews.ProbeCache, identity: str)
+    -> Result<Option<media.Burn>, u16> needs { std.sys.Fs, std.sys.Process } {
+    if sid == 0 { return .Ok(.None) }
+    let data = probes.inspect(media.descriptor(file), identity, false) ?? return .Err(422)
+    if sid < FIRST_SIDECAR {
+        if sid.to_u64() > data.subtitles.len() { return .Err(404) }
+        if !data.subtitles[sid.to_u64() - 1].burn { return .Err(422) }
+        return .Ok(.Some(media.Burn { sid, delay_ms, matroska: data.matroska }))
+    }
+    match move open_sidecar(req, root, path, sid) {
+        .Err(code) => .Err(code)
+        .Ok(sidecar) => .Ok(.Some(media.Burn {
+            sid: data.subtitles.len().to_u32() + 1, delay_ms, matroska: data.matroska, sidecar: .Some(move sidecar)
+        }))
+    }
+}
+
 priv fn subtitle(req: http.Request, file: std.os.Fd, root: str, path: str, sid: u32, probes: previews.ProbeCache, identity: str)
     -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
     if sid < FIRST_SIDECAR {
@@ -63,15 +101,10 @@ priv fn subtitle(req: http.Request, file: std.os.Fd, root: str, path: str, sid: 
         if !data.subtitles[sid.to_u64() - 1].web { return status(422) }
         return captions(file, sid, false)
     }
-    let files = sidecars(root, path)
-    let index = (sid - FIRST_SIDECAR).to_u64()
-    if index >= files.len() { return status(404) }
-    match move media.open(req, root, files[index].path) {
-        .Reply(value) => .Static(.Reply(move value))
-        .File { file: sidecar, .. } => {
+    match move open_sidecar(req, root, path, sid) {
+        .Err(code) => status(code)
+        .Ok(sidecar) => {
             defer std.sys.Fs.close_quiet(move sidecar)
-            let size = std.sys.Fs.size(sidecar) ?? return status(422)
-            if size == 0 || size > previews.CAPTION_LIMIT { return status(422) }
             captions(sidecar, 1, true)
         }
     }

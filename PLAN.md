@@ -9,7 +9,8 @@ Use Blood for the application, including the browser bridge. Share the UI and pl
 | Area | Delivered |
 | --- | --- |
 | Accounts | Viewer registration, saved signup policy with deployment overrides, persistent sessions, account management and isolated history |
-| Player | Audio selection, external SRT and embedded captions, subtitle timing, volume, mute, speed, keyboard and fullscreen controls |
+| Player | Audio selection, embedded captions and SRT/ASS/SSA sidecars, subtitle timing, volume, mute, speed, keyboard and fullscreen controls |
+| Subtitles | Auto burns styled and supported bitmap tracks on the server. Client and Server overrides persist per viewer. A failed burn retries once without captions. |
 | Episodes | Season browsing, watched state, manual completion, next episode and optional autoplay |
 | Library | Film and series details, shelves, local NFO fields and JPEG artwork, frame extraction, search and optional [metadata plugins](plugins/README.md) |
 | Delivery | Direct byte ranges, compatible track copying, video size limits, VA-API with software fallback and accurate converted seeks |
@@ -24,6 +25,8 @@ Follow the [verification guide](.agents/skills/verify-redtide/SKILL.md) with gen
 - [x] Exercise account changes, lost connections, stale sessions, offline media, manual backup and restore. Verify a recovered database opens independently with no signed-in sessions.
 - [x] Play a 20-minute generated title to completion. Verify the watch state, decoder failures and dropped frame count.
 - [x] Reproduce rapid converted seeks while paused and playing. Confirm five fast skips produce one new stream, keep pause state and reach the requested offset.
+- [x] Verify burned subtitle pixels, direct playback after a caption failure, timing adjustments, client override, account isolation and autoplay. Exercise server rendering in Ardia, on Linux and in the Android emulator.
+- [x] Verify open and closed signup policies across restarts, administrative control of local metadata plugins and recovery after a failed module.
 - [x] Use a Pixel 7a for playback, caption selection, Home and return, landscape, episode progression and library access through private HTTPS. The playback run used a forwarded fixture. The private HTTPS check covered sign-in and the mounted library.
 - [ ] Verify playback through private HTTPS on the final phone build, audible output on physical speakers and interruptions from calls. The final testing scope uses the emulator and the Pixel checks already completed.
 

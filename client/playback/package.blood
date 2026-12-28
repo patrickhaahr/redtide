@@ -1,6 +1,7 @@
 Package {
     name: "playback"
     caps: [.Fs]
+    test_caps: [.Env, .Process, .Clock, .Net]
     deps: [
         Dep { name: "app" }
         Dep { name: "mpv", allow_ffi: true }

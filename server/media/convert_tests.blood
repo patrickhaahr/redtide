@@ -12,14 +12,15 @@ priv fn packets(path: str, stream: str) -> str needs { std.sys.Process } fails {
     ffmpeg(["-v", "error", "-i", path.clone(), "-map", stream.clone(), "-c", "copy", "-f", "crc", "pipe:1"])?
 }
 
-priv fn render(input: str, output: str, start_ms: u64, audio: u32, height: u32) -> bool
+priv fn render(input: str, output: str, start_ms: u64, audio: u32, height: u32, move burn: Option<Burn> = .None) -> bool
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    defer close_burn(move burn)
     let file = std.sys.Fs.open(input, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move file)
     let data = std.bytes.Bytes.new()
     let probes = previews.ProbeCache.new()
     defer previews.ProbeCache.close(move probes)
-    let result = start(file, probes, "fixture", start_ms, audio, height, mut data)?
+    let result = start(file, probes, "fixture", start_ms, audio, height, burn, mut data)?
     let child = move result ?? return false
     defer child.abort()
     while child.read_stdout_within(mut data, 5_000_000_000)? != 0 {
@@ -122,5 +123,106 @@ test "seeking into a rotated recording preserves the display matrix and coded re
         cmd.args = ["-v", "error", "-show_entries", "stream_side_data=rotation", "-of", "csv=p=0", output.clone()]
         cmd.timeout_ns = 5_000_000_000
         assert std.sys.Process.run(cmd)?.stdout.trim() == "90"
+    }
+}
+
+priv fn peak_luma(path: str, ms: u64) -> u32 needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let lines = ffmpeg(["-v", "error", "-ss", "${ms}ms", "-i", path.clone(), "-map", "0:V:0", "-frames:v", "1",
+        "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-", "-f", "null", "-"])?
+    let reading = lines.split_once("YMAX=") ?? { assert false; return 0 }
+    std.num.parse_u32(reading.after.split("\n")[0]) ?? { assert false; return 0 }
+}
+
+test "burned ASS keeps its color and selected audio, seeks into a cue and delays only the subtitle" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-ass")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let source = "${temp.path()}/Mixed.mkv"
+        let output = "${temp.path()}/Playback.mp4"
+        let red = "${temp.path()}/Red.srt"
+        let white = "${temp.path()}/White.srt"
+        std.sys.write_text(red, "1\n00:00:02,000 --> 00:00:04,000\n<font color=\"#ff0000\">Test</font>\n")?
+        std.sys.write_text(white, "1\n00:00:00,000 --> 00:00:06,000\nOther\n")?
+        let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "color=black:s=960x540:r=10:d=6",
+            "-f", "lavfi", "-i", "sine=r=32000:d=6", "-f", "lavfi", "-i", "sine=r=48000:d=6", "-i", white.clone(), "-i", red.clone(),
+            "-f", "lavfi", "-i", "color=white:s=160x90:r=10:d=6", "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-map", "4", "-map", "5",
+            "-disposition:v:0", "0", "-disposition:v:1", "default", "-threads", "1", "-g", "10",
+            "-c:v", "libx264", "-c:a", "aac", "-c:s:0", "srt", "-c:s:1", "ass", source.clone()])?
+        assert previews.inspect(source, false) is .Some(info) && info.subtitles[0].burn && info.subtitles[1].burn
+        assert render(source, output, 0, 2, 480, .Some(Burn { sid: 2, delay_ms: 500, matroska: true }))?
+        let data = previews.inspect(output, true) ?? { assert false; return }
+        assert data.direct && data.height == 480 && data.subtitles.is_empty() && data.audio.len() == 1
+        let cmd = std.sys.command("ffprobe")
+        cmd.args = ["-v", "error", "-show_entries", "stream=sample_rate", "-of", "csv=p=0", output.clone()]
+        cmd.timeout_ns = 5_000_000_000
+        assert std.sys.Process.run(cmd)?.stdout.trim() == "48000"
+        assert peak_luma(output, 2200)? < 30
+        let red_peak = peak_luma(output, 4200)?
+        assert red_peak > 50 && red_peak < 145
+        assert peak_luma(output, 4800)? < 30
+        assert render(source, output, 3000, 1, 0, .Some(Burn { sid: 2, delay_ms: -500, matroska: true }))?
+        assert peak_luma(output, 0)? > 50 && peak_luma(output, 800)? < 30
+        assert render(source, output, 0, 1, 0, .Some(Burn { sid: 2, delay_ms: -2500, matroska: true }))?
+        assert peak_luma(output, 0)? > 50 && peak_luma(output, 1800)? < 30
+    }
+}
+
+test "direct MP4 burns an open SRT or ASS sidecar and rejects a different demuxer" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-external")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let source = "${temp.path()}/Direct.mp4"
+        let output = "${temp.path()}/Playback.mp4"
+        let srt = "${temp.path()}/[A]: 'cue'.srt"
+        let ass = "${temp.path()}/Styled.ass"
+        std.sys.write_text(srt, "1\n00:00:01,000 --> 00:00:03,000\nTest\n")?
+        let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=10:d=4",
+            "-threads", "1", "-c:v", "libx264", source.clone()])?
+        let _ = ffmpeg(["-v", "error", "-i", srt.clone(), ass.clone()])?
+        for path in [srt.clone(), ass.clone(), source.clone()] {
+            let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+            let track = Burn { sid: 1, delay_ms: -500, matroska: false, sidecar: .Some(move file) }
+            let ok = render(source, output, 0, 0, 0, .Some(move track))?
+            assert ok == (path != source)
+            if ok {
+                assert peak_luma(output, 0)? < 30 && peak_luma(output, 800)? > 150 && peak_luma(output, 2800)? < 30
+            }
+        }
+    }
+}
+
+priv fn pgs_segment(mut bytes: std.bytes.Bytes, seconds: u32, kind: u8, data: [u8]) {
+    bytes.push_str("PG")
+    bytes.push_u32_be(seconds * 90000)
+    bytes.push_u32_be(0)
+    bytes.push_byte(kind)
+    bytes.push_u16_be(data.len.to_u16())
+    bytes.push_bytes(data)
+}
+
+test "a PGS bitmap is visible on the first frame after seeking and clears on its delayed timestamp" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-pgs")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let source = "${temp.path()}/Movie.mkv"
+        let output = "${temp.path()}/Playback.mp4"
+        let bitmap = "${temp.path()}/White.sup"
+        let pgs = std.bytes.Bytes.new()
+        pgs_segment(mut pgs, 1, 0x16, b"\x02\x80\x01\x68\x10\x00\x00\x80\x00\x00\x01\x00\x00\x00\x00\x01\x00\x01\x00")
+        pgs_segment(mut pgs, 1, 0x17, b"\x01\x00\x01\x00\x01\x00\x00\x80\x00\x08")
+        pgs_segment(mut pgs, 1, 0x14, b"\x00\x00\x00\x10\x80\x80\x00\x01\xeb\x80\x80\xff")
+        let object = std.bytes.Bytes.new()
+        object.push_bytes(b"\x00\x00\x00\xc0\x00\x00\x34\x00\x80\x00\x08")
+        for _ in 0..8 { object.push_bytes(b"\x00\xc0\x80\x01\x00\x00") }
+        pgs_segment(mut pgs, 1, 0x15, object.view_of())
+        pgs_segment(mut pgs, 1, 0x80, b"")
+        pgs_segment(mut pgs, 4, 0x16, b"\x02\x80\x01\x68\x10\x00\x01\x00\x00\x00\x00")
+        pgs_segment(mut pgs, 4, 0x80, b"")
+        std.sys.Fs.write_atomic(bitmap, pgs.view_of())?
+        let _ = ffmpeg(["-v", "error", "-copyts", "-f", "lavfi", "-i", "color=black:s=640x360:r=10:d=6", "-i", bitmap.clone(),
+            "-map", "0", "-map", "1", "-threads", "1", "-g", "10", "-c:v", "libx264", "-c:s", "copy", source.clone()])?
+        assert previews.inspect(source, false) is .Some(info) && info.subtitles[0].burn && !info.subtitles[0].web
+        assert render(source, output, 3000, 0, 0, .Some(Burn { sid: 1, delay_ms: 500, matroska: true }))?
+        assert peak_luma(output, 0)? > 180 && peak_luma(output, 1200)? > 180 && peak_luma(output, 1800)? < 30
     }
 }

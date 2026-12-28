@@ -138,7 +138,12 @@ priv fn movie_info(bytes: [u8], mp4: bool, audio: u32) -> Option<(protocol.Info,
                 _ => false
             }
             let id = info.subtitles.len().to_u32() + 1
-            info.subtitles.push(metadata(track, id, web))
+            let item = metadata(track, id, web)
+            item.burn = match track.codec_name {
+                "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle" => true
+                _ => web
+            }
+            info.subtitles.push(move item)
         }
     }
     if video_ms == 0 || (audio != 0 && streams.audio == 0) { return .None }

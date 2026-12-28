@@ -23,7 +23,8 @@ priv fn poster(req: http.Request, movie: std.os.Fd, cache: ArtCache) -> http.Res
     let reply = art_reply(req, movie, cache, "movie", .Poster, .Video) ?? return http.Response.status(404)
     match move reply {
         .Static(value) => value.into_response(65536)
-        .Convert { file, .. } => {
+        .Convert { file, burn, .. } => {
+            media.close_burn(move burn)
             std.sys.Fs.close_quiet(move file)
             http.Response.status(500)
         }

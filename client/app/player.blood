@@ -10,6 +10,7 @@ pub struct Options {
     pub speed: u32 = 100
     pub audio: u32 = 0
     pub subtitle: u32 = 0
+    pub burn: bool = false
     pub delay_ms: i32 = 0
     pub height: u32 = 0
 }
@@ -49,6 +50,7 @@ pub enum Msg {
     Speed(u32)
     Audio(u32)
     Subtitle(u32)
+    Rendering(str)
     Delay(i32)
     Quality(u32)
     Next
@@ -141,6 +143,18 @@ priv fn load(mut m: Model) {
     m.inspection = .Some(request(mut m, "GET", "/api/info/${m.library.items[index].id}", ""))
 }
 
+priv fn stream_failed(mut m: Model, timeout: bool) {
+    if m.options.burn && m.inspection.is_none() && m.session is .Watching(index) {
+        caption_failed(mut m, m.epoch)
+        if timeout { m.epoch += 1 }
+        open_source(mut m, index)
+        if m.status is .Paused { m.outbox.push(.Pause { paused: true }) }
+        return
+    }
+    if active(m.status) { persist(mut m, false, false) }
+    close(mut m, .Failed)
+}
+
 pub fn seek(mut m: Model, position_ms: u64) {
     if !active(m.status) || m.duration_ms == 0 { return }
     m.position_ms = std.num.min(position_ms, m.duration_ms)
@@ -189,7 +203,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.controls = .Visible
             m.menu = menu
         }
-        .Louder | .Quieter | .Volume(_) | .Mute | .Speed(_) | .Audio(_) | .Subtitle(_) | .Delay(_) | .Quality(_) => {
+        .Louder | .Quieter | .Volume(_) | .Mute | .Speed(_) | .Audio(_) | .Subtitle(_) | .Rendering(_) | .Delay(_) | .Quality(_) => {
             if active(m.status) { configure(mut m, msg) }
         }
         .Next => advance(mut m)
@@ -234,7 +248,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             }
         }
         .Timeout(epoch) => {
-            if m.status is .Loading && epoch == m.epoch { close(mut m, .Failed) }
+            if m.status is .Loading && epoch == m.epoch { stream_failed(mut m, true) }
         }
         .Seek(position_ms) => seek(mut m, position_ms)
         .Rewind => seek(mut m, m.position_ms.saturating_sub(10000))
@@ -256,10 +270,7 @@ priv fn transition(mut m: Model, msg: Msg) {
                     close(mut m, .Ended)
                     if m.library.preferences.autoplay && next_episode(m) is .Some(_) { m.countdown = 6 }
                 }
-                .Failed => {
-                    if active(m.status) { persist(mut m, false, false) }
-                    close(mut m, .Failed)
-                }
+                .Failed => stream_failed(mut m, false)
                 .Idle | .Loading => {}
             }
         }

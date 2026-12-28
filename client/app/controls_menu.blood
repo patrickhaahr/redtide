@@ -119,6 +119,21 @@ priv fn choice(mut v: ui.View<Msg>, width: f32, key: str, name: str, detail: str
     }
 }
 
+priv fn subtitle_rendering(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let title = if m.options.subtitle == 0 { "Subtitle rendering" }
+        else if m.options.burn { "Subtitle rendering · Server burn-in" }
+        else { "Subtitle rendering · Client" }
+    v.text_box("rendering-label", title, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+    v.describe_live_polite()
+    v.row("rendering", ui.Box { gap: 4.0 }) { mut v =>
+        for name in ["Auto", "Client", "Server"] {
+            let mode = name.ascii_lower_str()
+            let selected = mode == m.library.preferences.rendering
+            navigation_tab(mut v, selected, name, "$name subtitle rendering", (width - 8.0) / 3.0, .Rendering(move mode))
+        }
+    }
+}
+
 priv fn subtitle_timing(mut v: ui.View<Msg>, delay: i32) {
     v.text_box("timing-label", "Subtitle timing in 100 ms steps", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
     v.row("timing", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
@@ -136,6 +151,7 @@ priv fn subtitle_timing(mut v: ui.View<Msg>, delay: i32) {
 priv fn track_menu(m: Model, mut v: ui.View<Msg>, width: f32, tracks: Vec<protocol.Track>, captions: bool) {
     let id = if captions { m.options.subtitle } else { m.options.audio }
     if captions {
+        subtitle_rendering(m, mut v, width)
         if id != 0 { subtitle_timing(mut v, m.options.delay_ms) }
         choice(mut v, width, "off", "Off", "", id == 0, .Subtitle(0))
     } else {
@@ -143,7 +159,7 @@ priv fn track_menu(m: Model, mut v: ui.View<Msg>, width: f32, tracks: Vec<protoc
     }
     let count = 0u64
     for track in tracks {
-        if captions && m.web && !track.web { continue }
+        if captions && subtitle_renderer(m, track) is .Unavailable { continue }
         count += 1
         let name = track_name(track)
         let detail = "$count"
@@ -156,7 +172,9 @@ priv fn track_menu(m: Model, mut v: ui.View<Msg>, width: f32, tracks: Vec<protoc
         choice(mut v, width, "track-${track.id}", name, detail, track.id == id, msg)
     }
     if count == 0 {
-        let text = if captions { "No subtitles available" } else { "No audio tracks available" }
+        let text = if !captions { "No audio tracks available" }
+            else if !tracks.is_empty() && m.library.preferences.rendering != "auto" { "No tracks in this mode. Try Auto." }
+            else { "No subtitles available" }
         v.text_box("empty", text, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
     }
 }

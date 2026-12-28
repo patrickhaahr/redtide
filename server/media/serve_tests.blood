@@ -7,7 +7,7 @@ priv layer Fixture: Routes needs { std.sys.Fs } {
         let path = std.bytes.to_str(req.path()) ?? ""
         if path == "/converted" {
             let file = std.sys.Fs.open("/films/movie.mkv", .ReadNonBlockNoFollow) ?? return .Static(.Reply(http.Response.status(404)))
-            return .Convert { file: move file, identity: "fixture", start_ms: 0, audio: 0, height: 0 }
+            return .Convert { file: move file, identity: "fixture", start_ms: 0, audio: 0, height: 0, burn: .None }
         }
         .Static(match path {
             "/echo" => .Reply(http.Response.ok(std.bytes.to_str(req.body_bytes()) ?? ""))
@@ -185,7 +185,7 @@ priv layer Movies(path: str, started: std.sync.Atomic<u64>): Routes needs { std.
     fn handle(req: http.Request, probes: previews.ProbeCache) -> Transfer {
         let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .Static(.Reply(http.Response.status(404)))
         let _ = started.fetch_add(1, .AcqRel)
-        .Convert { file: move file, identity: "movie", start_ms: 0, audio: 0, height: 0 }
+        .Convert { file: move file, identity: "movie", start_ms: 0, audio: 0, height: 0, burn: .None }
     }
 }
 

@@ -2,7 +2,7 @@ namespace media
 
 pub enum Transfer {
     Static(http.StaticReply)
-    Convert { file: std.os.Fd, identity: str, start_ms: u64, audio: u32, height: u32 }
+    Convert { file: std.os.Fd, identity: str, start_ms: u64, audio: u32, height: u32, burn: Option<Burn> }
 }
 
 pub service Routes {
@@ -145,8 +145,9 @@ priv fn respond(move job: Job, conversions: Conversions, probes: previews.ProbeC
     req.rx.zeroize()
     match move reply {
         .Static(value) => deliver(mut peer, move value, head_only)
-        .Convert { file, identity, start_ms, audio, height } => {
+        .Convert { file, identity, start_ms, audio, height, burn } => {
             defer std.sys.Fs.close_quiet(move file)
+            defer close_burn(move burn)
             if head_only {
                 let wire = std.bytes.Bytes.new()
                 let head = conversion_head(mut wire)
@@ -156,7 +157,7 @@ priv fn respond(move job: Job, conversions: Conversions, probes: previews.ProbeC
             }
             if !reserve(conversions) { return deliver(mut peer, .Reply(http.Response.status(503)), false) }
             defer conversions.active.release(1)
-            convert(mut peer, file, probes, identity, start_ms, audio, height)
+            convert(mut peer, file, probes, identity, start_ms, audio, height, burn)
         }
     }
 }

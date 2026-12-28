@@ -12,6 +12,8 @@ test "sidecars stay beside the selected movie and skip links, lookalikes and ove
         std.sys.write_text("$base.srt", "1\n00:00:00,100 --> 00:00:00,900\nDefault\n")?
         std.sys.write_text("$base.en.Forced.SRT", "1\n00:00:01,100 --> 00:00:01,900\nForced\n")?
         std.sys.write_text("$base.pt-BR.srt", "1\n00:00:03,100 --> 00:00:03,900\nRegional\n")?
+        std.sys.write_text("$base.sv.ASS", "[Script Info]\n")?
+        std.sys.write_text("$base.zh.forced.ssa", "[Script Info]\n")?
         std.sys.write_text("$base.part.srt", "partial")?
         std.sys.write_text("$base 2.srt", "other")?
         std.sys.write_text("$root/private.srt", "private")?
@@ -20,10 +22,12 @@ test "sidecars stay beside the selected movie and skip links, lookalikes and ove
         defer std.sys.Fs.close_quiet(move huge)
         std.sys.Fs.truncate(huge, previews.CAPTION_LIMIT + 1)?
         let files = sidecars(root, path)
-        assert files.len() == 3
-        assert files[0].track.id == 10001 && files[0].track.language == "en" && files[0].track.forced
+        assert files.len() == 5
+        assert files[0].track.id == 10001 && files[0].track.language == "en" && files[0].track.forced && files[0].track.burn
         assert files[1].track.id == 10002 && files[1].track.language == "pt-br" && !files[1].track.forced
         assert files[2].track.id == 10003 && files[2].track.language.is_empty() && files[2].track.external
+        assert files[3].track.codec == "ass" && files[3].track.burn && files[3].track.language == "sv"
+        assert files[4].track.codec == "ssa" && files[4].track.burn && files[4].track.forced
         let rx = std.bytes.Bytes.new()
         rx.push_str("GET /api/subtitle/1/10001 HTTP/1.1\r\nHost: local\r\n\r\n")
         let scan: u64 = 0
@@ -35,7 +39,8 @@ test "sidecars stay beside the selected movie and skip links, lookalikes and ove
         let reply = subtitle(http.Request.from_wire(req, move rx), movie, root, path, 10001, probes, "fixture")
         let res = match move reply {
             .Static(value) => value.into_response(65536)
-            .Convert { file, .. } => {
+            .Convert { file, burn, .. } => {
+                media.close_burn(move burn)
                 std.sys.Fs.close_quiet(move file)
                 assert false
                 return
@@ -47,13 +52,28 @@ test "sidecars stay beside the selected movie and skip links, lookalikes and ove
     }
 }
 
+test "playback accepts only canonical signed subtitle delays in the supported interval" {
+    for step in 0..60003 {
+        let delay = step.to_i32() - 30001
+        let path = "/api/play/1/500/2/480/10001"
+        let value = resource("$path/$delay")
+        assert value.is_some() == (delay >= -30000 && delay <= 30000)
+        if value is .Some((id, kind)) {
+            assert id == 1 && kind is .Video { start_ms: 500, audio: 2, height: 480, sid: 10001, delay_ms: ms } && ms == delay
+        }
+        assert resource("$path/0$delay").is_none()
+        assert resource("$path/+$delay").is_none()
+        assert resource("/api/play/1/500/2/480/0/$delay").is_none()
+    }
+}
+
 test "only canonical playback heights are accepted across the SD to 4K range" {
     for height in 0..2161 {
         let allowed = height == 0 || height == 480 || height == 720 || height == 1080
         let parsed = resource("/api/play/1/500/2/$height")
         assert parsed.is_some() == allowed
         if parsed is .Some((id, kind)) {
-            assert id == 1 && kind is .Video { start_ms: 500, audio: 2, height: h } && h.to_u64() == height
+            assert id == 1 && kind is .Video { start_ms: 500, audio: 2, height: h, .. } && h.to_u64() == height
         }
         assert resource("/api/play/1/500/2/0$height").is_none()
     }
