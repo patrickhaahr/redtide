@@ -49,7 +49,8 @@ pub fn inspection_path(path: str) -> bool {
 }
 
 pub fn active_inspection(m: Model) -> Option<u32> {
-    if m.session is .Library && m.posters.phase is .Pending { id, job: .Search } { return .Some(id) }
+    if m.session is .Scanning(id) | .Fetching { id, .. } { return .Some(id) }
+    if m.session is .Library && m.posters.phase is .Pending { id, job } && (job is .Search | .Inspect { .. }) { return .Some(id) }
     m.inspection
 }
 
@@ -60,6 +61,7 @@ pub fn start(restore: bool = true) -> Model {
 }
 
 priv fn save(mut m: Model, index: u64, playing: bool = false) {
+    if m.session is .Scanning(_) | .Fetching { .. } { m.session = .Library }
     m.latest = m.latest.saturating_add(1)
     m.library.items[index].updated_at = m.latest
     let item = m.library.items[index]
@@ -119,7 +121,12 @@ priv fn login(mut m: Model) {
 }
 
 priv fn refresh(mut m: Model, retries: u32 = 0) {
+    m.library_stale = true
     m.session = .Fetching { id: request(mut m, "GET", "/api/library", ""), retries }
+}
+
+priv fn return_to_library(mut m: Model) {
+    if m.library_stale { refresh(mut m) } else { m.session = .Library }
 }
 
 priv fn clear_session(mut m: Model, notice: str) {
@@ -141,6 +148,7 @@ priv fn clear_session(mut m: Model, notice: str) {
     m.password.set("")
     m.browse = Browse {}
     m.library = protocol.Library { username: "", items: [] }
+    m.library_stale = false
     m.position_ms = 0
     m.duration_ms = 0
     m.notice = notice.clone()
@@ -181,6 +189,8 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
         } else {
             m.saves[i].state = .Failed
         }
+        if m.session is .Library && m.library_stale && m.posters.phase is .Closed
+            && !m.saves.any({ entry => entry.state is .Sending(_) }) { refresh(mut m) }
         return
     }
     match m.session {
@@ -221,6 +231,7 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
             let library = std.json.decode<protocol.Library>(body) catch { std.json.Bad { .. } => return }
             m.browse.location = refreshed_location(m.browse.location, m.library.items, library.items)
             m.library = move library
+            m.library_stale = false
             m.preferences_requests.retain { change => !(change is .Failed(_)) }
             m.latest = 0
             for item in m.library.items { m.latest = std.num.max(m.latest, item.updated_at) }

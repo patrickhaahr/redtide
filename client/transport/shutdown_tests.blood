@@ -55,6 +55,31 @@ priv fn submit_action(mut client: Client, mut model: app.Model, move msg: app.Ms
     submit(mut client, mut model, id, method, path, move body)
 }
 
+test "playback interrupts an outstanding scan or library refresh over HTTP" {
+    provide { Live } {
+        for admin in [false, true] {
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+            defer std.sys.Net.close_quiet(move listener)
+            let client = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")
+            defer close(move client)
+            let model = app.start()
+            app.response(mut model, 1, 200, "{\"username\":\"Ava\",\"admin\":$admin,\"items\":[{\"id\":12,\"title\":\"Flight\",\"position_ms\":0}]}")
+            model.outbox.clear()
+            submit_action(mut client, mut model, .Refresh)
+            let deadline = std.sys.Clock.now() + 2000000000
+            let stalled = next_request(listener, deadline)?
+            defer stalled.close()
+            let request_line = if admin { "POST /api/rescan HTTP/1.1" } else { "GET /api/library HTTP/1.1" }
+            let actual = stalled.read_line_str(4096, deadline)? ?? ""
+            assert actual == request_line
+            submit_action(mut client, mut model, .Select(0))
+            let opening = next_request(listener, deadline)?
+            defer opening.close()
+            assert opening.read_line_str(4096, deadline)? == .Some("GET /api/info/12 HTTP/1.1")
+        }
+    }
+}
+
 test "leaving a stalled poster search frees the worker for progress and playback" {
     provide { Live } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?

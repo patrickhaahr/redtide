@@ -114,7 +114,7 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
         let data = protocol.Library {
             username: user.username
             admin: user.admin
-            indexing: pending
+            indexing: pending || state.scanning.load(.Acquire)
             preferences: storage.preferences(user.id)?
             items: storage.list(user.id)?
             instance: credentials.token()[0..32].clone()

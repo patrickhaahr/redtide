@@ -42,7 +42,7 @@ priv fn position(token: str) -> u64 needs { media.Routes, std.sys.Fs } {
     data.items[0].position_ms
 }
 
-priv fn exercise(root: str, scanning: view Maintenance)
+priv fn exercise(root: str, scanning: Maintenance)
     needs { std.sys.Fs, std.sys.Clock, sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Process, std.tasks.Tasks } fails { sql.Error, credentials.Error, std.sys.IoError } {
     let hash = credentials.hash("pass")?
     assert storage.create_user("ria", hash)?
@@ -81,6 +81,10 @@ priv fn exercise(root: str, scanning: view Maintenance)
         assert complete.status == 200
         let .Text(ready) = complete.body else { fail sql.Error.Decode }
         assert !ready.contains("\"indexing\":true")
+        scanning.scanning.store(true, .Release)
+        let .Text(reloading) = api("GET /api/library", a).body else { fail sql.Error.Decode }
+        assert reloading.contains("\"indexing\":true")
+        scanning.scanning.store(false, .Release)
         let old_browser = sign_in("ria")
         let pending = credentials.digest(old_browser)?
         let marker = "redtide_logout=${pending[0..32]}"

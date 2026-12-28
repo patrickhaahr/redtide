@@ -45,7 +45,6 @@ struct SettingsState {
     current: ui.TextField = ui.TextField {}
     password: ui.TextField = ui.TextField {}
     notice: str = ""
-    stale: bool = false
 }
 
 priv fn load_settings(mut m: Model) {
@@ -142,9 +141,9 @@ priv fn manage(mut m: Model, msg: Manage) {
             m.settings.notice = ""
             return
         }
-        let stale = m.settings.stale || m.settings.phase is .Saving { change: .Folder(_) | .Plugin(_) | .Scan, .. }
+        if m.settings.phase is .Saving { change: .Folder(_) | .Plugin(_) | .Scan, .. } { m.library_stale = true }
         m.settings = SettingsState {}
-        if stale { refresh(mut m) } else { m.session = .Library }
+        return_to_library(mut m)
         return
     }
     if m.settings.phase is .Editing(change) {
@@ -226,14 +225,14 @@ priv fn settings_response(mut m: Model, id: u32, status: u16, body: str) -> bool
         if status == 204 {
             m.settings.notice = changed_notice(change)
             m.settings.username = ""
-            if change is .Folder(_) | .Plugin(_) | .Scan { m.settings.stale = true }
+            if change is .Folder(_) | .Plugin(_) | .Scan { m.library_stale = true }
             load_settings(mut m)
         } else {
             m.settings.phase = if change is .Password | .Add | .Reset(_) && (status == 400 || status == 403 || status == 409) {
                 .Editing(change)
             } else { .Ready }
             m.settings.notice = rejected_notice(change, status)
-            if change is .Scan | .Folder(_) | .Plugin(_) && (status == 0 || status >= 500) { m.settings.stale = true }
+            if change is .Scan | .Folder(_) | .Plugin(_) && (status == 0 || status >= 500) { m.library_stale = true }
             if change is .Signups(_) && status == 403 { load_settings(mut m) }
             if m.settings.tab is .Server && (status == 409 || status >= 500) { load_settings(mut m) }
         }

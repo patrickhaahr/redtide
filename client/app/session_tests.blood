@@ -307,6 +307,31 @@ test "the library can open the final film in a 2200-item catalog at phone width"
     assert announcement(m) == "Flight 2200"
 }
 
+test "opening another screen during an interrupted refresh reloads the catalog once on return" {
+    for scenario in 0..12u32 {
+        let m = signed_in()
+        send(mut m, .Refresh)
+        if scenario / 3 % 2 == 1 { response(mut m, m.next_id, 204, "") }
+        let pending = m.next_id
+        if scenario >= 6 { response(mut m, pending, 503, "") }
+        match scenario % 3 {
+            0 => send(mut m, .Settings)
+            1 => send(mut m, .Select(0))
+            _ => send(mut m, .Posters(.Open(0)))
+        }
+        response(mut m, pending, 200, library_json())
+        let last = m.next_id
+        send(mut m, .Back)
+        assert m.session is .Fetching { id, .. } && id == last + 1
+        assert m.outbox[m.outbox.len() - 1] is .Request { path: "/api/library", .. }
+        response(mut m, m.next_id, 200, library_json())
+        assert m.session is .Library
+        send(mut m, .Settings)
+        send(mut m, .Back)
+        assert m.session is .Library
+    }
+}
+
 test "refresh scans the folder before displaying newly added videos" {
     let m = signed_in()
     send(mut m, .Refresh)

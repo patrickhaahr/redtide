@@ -5,6 +5,7 @@ struct Request {
     method: str
     path: str
     body: str
+    interruptible: bool
 }
 
 @derive(Copy)
@@ -113,7 +114,7 @@ priv fn fetch(mut s: State, mut js: browser.Scope, req: Request, detached: bool,
     let maintenance = req.path == "/api/rescan" || req.path == "/api/backup" || req.path == "/api/folder"
     let deadline = js.number(if maintenance || req.path == "/api/library" || file != browser.UNDEFINED { 30000.0 } else { 12000.0 })
     let signal = js.call(controller, c"timeout", [deadline])
-    if app.inspection_path(req.path) {
+    if req.interruptible {
         let reflect = js.global(c"Reflect")
         let constructor = js.global(c"AbortController")
         let args = js.object()
@@ -146,7 +147,7 @@ fn send(mut s: State, mut js: browser.Scope, leaving: bool) needs { browser.Host
     }
     send_poster(mut s, mut js, leaving)
     if s.network is .Idle {
-        s.queue.retain { req => !app.inspection_path(req.path) || inspection == .Some(req.id) }
+        s.queue.retain { req => !req.interruptible || inspection == .Some(req.id) }
         let req = s.queue.remove(0) ?? return
         defer std.text.zeroize(mut req.body)
         fetch(mut s, mut js, req, false)

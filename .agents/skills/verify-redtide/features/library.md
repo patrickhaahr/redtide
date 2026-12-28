@@ -16,6 +16,8 @@ Start with a second folder supplied before the port. Hide and show that folder i
 
 Delay the rescan while scrolled down Movies. Keep the covers and scroll position in view and check that a second refresh cannot start. Fail the request and retry. Search and open a title during the retry. If its position in the response changes, the same movie should remain open. On a 401 the cached library must disappear.
 
+Hold a manual rescan for 20 seconds and play Orbit. Check that the movie advances past 15 seconds and that Back requests the latest library. Repeat the interruption with Settings, Edit poster, Mark watched and Sign out. None should wait for the scan. Use a disposable library for these checks.
+
 ## Poster checks
 
 On a private copy of the fixture, add a JPEG, PNG or WebP beside the movie and reference it by relative path from its NFO. Check that the signed-in poster URL returns `image/webp` and decodes to 480 × 720 on both a cold and warm cache. Check the same for a title with only a frame preview. Open **Edit poster** as ava, upload a different image in a browser and confirm the new cover survives a restart. Cancel the picker and try an invalid image. Both should leave the last saved cover intact. Restore the default and verify that the local image returns. Check that lou sees the shared artwork without any edit controls or access to the admin routes.

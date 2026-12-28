@@ -161,7 +161,9 @@ pub fn submit(mut client: Client, mut model: app.Model, id: u32, method: str, pa
     let built: Option<Request> = try request(client.origin, client.token, id, method, path, move body, .Some(model.device.clone()))
     if path == "/api/logout" { forget(mut client) }
     if move built is .Some(req) {
-        if req.operation is .Inspection(_) { select_inspection(client, app.active_inspection(model)) }
+        let wanted = app.active_inspection(model)
+        if wanted == .Some(id) { req.operation = .Inspection(id) }
+        select_inspection(client, wanted)
         if client.outstanding >= ORDINARY_LIMIT && !(final_save && path.starts_with("/api/progress/")) {
             http.internal.zeroize_client_request(mut req.http)
             app.response(mut model, id, 0, "")
