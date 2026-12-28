@@ -92,6 +92,11 @@ in
   ];
 
   env = {
+    REDTIDE_RUNTIME = pkgs.runCommand "redtide-runtime" { } ''
+      mkdir "$out"
+      ln -s ${lib.getBin pkgs.ffmpeg}/bin "$out/bin"
+      ln -s ${deps}/lib "$out/lib"
+    '';
     BLOOD_TOOLCHAIN = "local";
     BLOOD_SOURCE = "${source}";
     BLOOD_PKG_OFFICIAL_REPO = "${source}";

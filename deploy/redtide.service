@@ -1,0 +1,18 @@
+[Unit]
+Description=Redtide private media library
+
+[Service]
+Type=exec
+WorkingDirectory=%h/.local/share/redtide
+Environment=PATH=%h/.local/share/redtide/runtime/bin
+ExecStartPre=/run/current-system/sw/bin/test -f /mnt/media/.media-online
+ExecStart=%h/.local/share/redtide/out/redtide-server serve library.sqlite /mnt/media
+Restart=on-failure
+RestartSec=15s
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=default.target
