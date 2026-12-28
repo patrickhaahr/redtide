@@ -12,6 +12,17 @@ check: deps
 
 build: server desktop web
 
+playback:
+    mkdir -p out
+    rm -rf out/blood-playback
+    mkdir out/blood-playback
+    cp -R client/{mpv,html_video,browser} out/blood-playback/
+    cp client/PLAYBACK.md out/blood-playback/README.md
+    sed 's@members: .*@members: ["mpv", "html_video", "browser"]@; /grants:/,$d' workspace.blood > out/blood-playback/workspace.blood
+    echo '}' >> out/blood-playback/workspace.blood
+    cd out/blood-playback && blood pkg lock && blood check && blood lint && blood test
+    cd out && tar --sort=name --mtime=@0 --owner=0 --group=0 -czf blood-playback.tar.gz blood-playback/{workspace.blood,package.lock,README.md,browser,html_video,mpv}
+
 server: deps
     mkdir -p out
     blood build redtide.main -o out/redtide-server

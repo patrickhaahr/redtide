@@ -2,7 +2,7 @@
 
 [Run Redtide locally](README.md) on one server with SQLite on local disk and video files on local or read-only network storage. Two people can browse the same library and watch at different positions. Pause on one client and resume on another with the same account.
 
-Use Blood for the application, including the browser bridge. Share the UI and player state across web, Linux and Android. Stream originals to native players and compatible MP4 files to browsers. Convert other supported files on demand for the web. Keep metadata parsing separate from playback so future plugins can enrich a title without handling credentials. Keep the two playback libraries in this workspace until a second project needs their API. There is no custom codec. Blood controls the browser media element and libmpv, and the server invokes FFmpeg for conversion.
+Use Blood for the application, including the browser bridge. Share the UI and player state across web, Linux and Android. Stream originals to native players and compatible MP4 files to browsers. Convert other supported files on demand for the web. Keep metadata parsing separate from playback so plugins can enrich a title without handling credentials. [Blood Playback](client/PLAYBACK.md) packages the browser and libmpv backends together. The server invokes FFmpeg for conversion.
 
 ## Household features
 
@@ -33,7 +33,7 @@ Plugin loading, online metadata providers, iOS and TV packaging, downloads, watc
 
 | Phase | Implementation | Result |
 | --- | --- | --- |
-| P1 | `devenv.*`, `client/app`, `client/browser`, `client/decoder` | Shared controls and playback in a single window |
+| P1 | `devenv.*`, `client/app`, `client/browser`, `client/html_video`, `client/mpv` | Shared controls and playback in a single window |
 | P2 | `server/media` | Bounded streaming with HTTP byte ranges |
 | P3 | `server/service`, `server/catalog`, `server/storage`, `server/credentials`, `shared` | Protected media, local accounts, SQLite watch history |
 | P4 | `client/desktop`, `client/web` | Browser and Linux sign-in, library and resume |

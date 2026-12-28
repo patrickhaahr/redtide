@@ -79,7 +79,7 @@ For a converted stream, FFmpeg copies compatible tracks when possible. A precise
 
 Browsers can use external SRT files and supported embedded text tracks including SubRip, ASS, SSA, WebVTT and MOV text. They receive WebVTT, so styling can differ from native playback. Image-based subtitles require native decoder support.
 
-The reusable Blood [browser package](client/browser/playback.blood) wraps HTML video, timelines and captions. The [native decoder package](client/decoder/decoder.blood) wraps libmpv. The clients import these local packages. The shared UI owns account and watch state.
+[Blood Playback](client/PLAYBACK.md) contains the [HTML video](client/html_video/playback.blood) and [mpv](client/mpv/mpv.blood) backends. Redtide supplies URLs, cookies, watch state and UI. Run `devenv shell -- just playback` to check the standalone workspace and create `out/blood-playback.tar.gz`.
 
 ## Native Nix package
 
