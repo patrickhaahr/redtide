@@ -1,25 +1,31 @@
 namespace media
 
 priv layer Fixture: Routes needs { std.sys.Fs } {
-    fn handle(req: http.Request) -> http.StaticReply {
+    fn handle(req: http.Request) -> Transfer {
         let path = std.bytes.to_str(req.path()) ?? ""
-        match path {
+        if path == "/converted" {
+            let file = std.sys.Fs.open("/films/movie.mkv", .ReadNonBlockNoFollow) ?? return .Static(.Reply(http.Response.status(404)))
+            return .Convert { file: move file, start_ms: 0 }
+        }
+        .Static(match path {
             "/echo" => .Reply(http.Response.ok(std.bytes.to_str(req.body_bytes()) ?? ""))
             "/link" => open(req, "/films", "link.mp4")
             "/escape" => open(req, "/films", "../private.mp4")
             _ => open(req, "/films", "series/Café %20 #1.mp4")
-        }
+        })
     }
 }
 
-priv fn request(raw: str) -> str needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+priv fn request(raw: str) -> str needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { std.sys.IoError } {
     let listener = http.listen(0)?
     defer std.sys.Net.close(move listener) ?? ()
     let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?), .None)?
     defer std.sys.Net.close(move client) ?? ()
     std.sys.Net.send(client, raw)?
     let peer = http.Socket.from_fd(std.sys.Net.accept(listener)?)?
-    exchange(mut peer)
+    let conversions = std.sync.Atomic.new(0u64)
+    defer { let _ = std.sync.Atomic.into_inner(move conversions) }
+    exchange(mut peer, conversions)
     peer.close()
     let response = std.bytes.Bytes.new()
     while std.sys.Net.recv(client, mut response)? > 0 {}
@@ -27,7 +33,7 @@ priv fn request(raw: str) -> str needs { Routes, std.sys.Clock, std.sys.Fs, std.
 }
 
 test "stream a catalog path literally and honor byte ranges over loopback" {
-    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.MemFs(), Fixture } {
+    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), Fixture } {
         std.sys.Fs.make_dir_all("/films/series")?
         std.sys.Fs.write("/films/series/Café %20 #1.mp4", std.bytes.of_str("0123456789"))?
         let full = request("GET /film HTTP/1.1\r\nHost: local\r\n\r\n")?
@@ -51,8 +57,21 @@ test "stream a catalog path literally and honor byte ranges over loopback" {
     }
 }
 
+test "a converted stream HEAD advertises the same type without claiming an empty body" {
+    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), Fixture } {
+        std.sys.Fs.make_dir_all("/films")?
+        std.sys.write_text("/films/movie.mkv", "movie")?
+        let head = request("HEAD /converted HTTP/1.1\r\nHost: local\r\n\r\n")?
+        assert head.starts_with("HTTP/1.1 200 ")
+        assert head.contains("Content-Type: video/mp4\r\n")
+        assert head.contains("Accept-Ranges: none\r\n")
+        assert head.contains("Cache-Control: private, no-store\r\n")
+        assert !head.contains("Content-Length:") && head.ends_with("\r\n\r\n")
+    }
+}
+
 test "refuse symlinks, traversal and encoded or oversized request bodies" {
-    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.MemFs(), Fixture } {
+    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), Fixture } {
         std.sys.Fs.make_dir_all("/films")?
         std.sys.Fs.write("/private.mp4", std.bytes.of_str("secret"))?
         std.sys.Fs.symlink("/private.mp4", "/films/link.mp4")?

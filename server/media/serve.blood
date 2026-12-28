@@ -1,7 +1,12 @@
 namespace media
 
+pub enum Transfer {
+    Static(http.StaticReply)
+    Convert { file: std.os.Fd, start_ms: u64 }
+}
+
 pub service Routes {
-    fn handle(req: http.Request) -> http.StaticReply
+    fn handle(req: http.Request) -> Transfer
 }
 
 priv const READ_TIMEOUT_NS: u64 = 10_000_000_000
@@ -41,15 +46,23 @@ priv fn deliver(mut peer: http.Socket, move reply: http.StaticReply, head_only: 
     }
 }
 
-pub fn open(req: http.Request, root: str, path: str) -> http.StaticReply needs { std.sys.Fs } {
+pub fn open(req: http.Request, root: str, path: str, content_type: str = "") -> http.StaticReply needs { std.sys.Fs } {
     let raw = ""
     std.enc.push_percent(mut raw, path, .Path)
-    http.open_static_file(std.path.OsPath.from_str(root), raw, req, http.FileOptions {
+    let reply = http.open_static_file(std.path.OsPath.from_str(root), raw, req, http.FileOptions {
         index: .None
         redirect_trailing_slash: false
         symlinks: .Forbid
         cache_control: .Some("private, no-store")
     })
+    if content_type.is_empty() { return move reply }
+    match move reply {
+        .File { head, file, offset, len } => {
+            head.content_type = content_type.clone()
+            .File { head, file: move file, offset, len }
+        }
+        .Reply(value) => .Reply(move value)
+    }
 }
 
 priv fn refusal(head: http.RequestHead, bytes: [u8]) -> Option<u16> {
@@ -61,7 +74,8 @@ priv fn refusal(head: http.RequestHead, bytes: [u8]) -> Option<u16> {
     .None
 }
 
-priv fn exchange(mut peer: http.Socket) needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+priv fn exchange(mut peer: http.Socket, conversions: std.sync.Atomic<u64>)
+    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
     let deadline = std.sys.Clock.now().saturating_add(READ_TIMEOUT_NS)
     let rx = std.bytes.Bytes.new()
     let scan: u64 = 0
@@ -86,10 +100,27 @@ priv fn exchange(mut peer: http.Socket) needs { Routes, std.sys.Clock, std.sys.F
     let req = http.Request { head, body_span: span, rx }
     let reply = Routes.handle(req)
     req.rx.zeroize()
-    deliver(mut peer, move reply, head_only)
+    match move reply {
+        .Static(value) => deliver(mut peer, move value, head_only)
+        .Convert { file, start_ms } => {
+            defer std.sys.Fs.close_quiet(move file)
+            if head_only {
+                let wire = std.bytes.Bytes.new()
+                let head = conversion_head(mut wire)
+                head.finish_headers(mut wire)
+                let _ = send(mut peer, wire)
+                return
+            }
+            let active = conversions.fetch_add(1, .AcqRel)
+            defer { let _ = conversions.fetch_sub(1, .Release) }
+            if active >= 3 { return deliver(mut peer, .Reply(http.Response.status(503)), false) }
+            convert(mut peer, file, start_ms)
+        }
+    }
 }
 
-priv fn worker(listener: std.os.Fd) needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } {
+priv fn worker(listener: std.os.Fd, conversions: std.sync.Atomic<u64>)
+    needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks, std.sys.Process } {
     while !std.tasks.scope_cancelled() {
         let client = std.sys.Net.accept(listener) ?? {
             std.tasks.sleep(std.time.millis(50)) ?? break
@@ -97,15 +128,18 @@ priv fn worker(listener: std.os.Fd) needs { Routes, std.sys.Net, std.sys.Fs, std
         }
         let peer = http.Socket.from_fd(move client) ?? continue
         defer peer.close()
-        exchange(mut peer)
+        exchange(mut peer, conversions)
     }
 }
 
-pub fn serve(listener: std.os.Fd) needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } {
+pub fn serve(listener: std.os.Fd)
+    needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks, std.sys.Process } {
+    let conversions = std.sync.Atomic.new(0u64)
+    defer { let _ = std.sync.Atomic.into_inner(move conversions) }
     scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..12 {
-            let job = fork { worker(listener) }
+            let job = fork { worker(listener, conversions) }
             jobs.push(move job)
         }
         for job in move jobs { std.tasks.Task.join_ok(move job) }

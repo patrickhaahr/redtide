@@ -2,22 +2,22 @@ namespace redtide
 
 priv const SESSION_SECONDS: u64 = 604800
 
-priv fn response(move value: http.Response) -> http.StaticReply {
-    .Reply(value.with_header("Cache-Control", "private, no-store"))
+priv fn response(move value: http.Response) -> media.Transfer {
+    .Static(.Reply(value.with_header("Cache-Control", "private, no-store")))
 }
 
-priv fn status(code: u16) -> http.StaticReply {
+priv fn status(code: u16) -> media.Transfer {
     response(http.Response.status(code))
 }
 
-priv fn cookie(token: str, age: u64, binding: str) -> http.StaticReply {
+priv fn cookie(token: str, age: u64, binding: str) -> media.Transfer {
     let value = http.Cookie.format("redtide", token, http.CookieOptions {
         same_site: .Strict, max_age: .Some(age)
     }) ?? return status(500)
     response(http.Response.no_content().with_header("Set-Cookie", value).with_header("X-Redtide-Session", binding))
 }
 
-priv fn login(req: http.Request, now: i64, dummy: str) -> http.StaticReply
+priv fn login(req: http.Request, now: i64, dummy: str) -> media.Transfer
     needs { sql.Db, credentials.Sodium } fails { sql.Error } {
     let data = req.json<protocol.Login>() ?? return status(400)
     defer std.text.zeroize(mut data.password)
@@ -53,17 +53,21 @@ priv fn same_origin(req: http.Request) -> bool {
     true
 }
 
-priv fn route(req: http.Request, root: str, dummy: str, scanning: std.sync.Atomic<bool>) -> http.StaticReply
-    needs { sql.Db, credentials.Sodium, std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+priv fn route(req: http.Request, root: str, cache: str, dummy: str, scanning: std.sync.Atomic<bool>) -> media.Transfer
+    needs { sql.Db, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { sql.Error } {
     let path = std.bytes.to_str(req.path()) ?? return status(400)
     let method = req.method()
     let read = method is .Get || method is .Head
     if !path.starts_with("/api/") {
         if !read { return status(405) }
         match path {
-            "/" => return media.open(req, "out/web", "index.html")
+            "/" => return .Static(media.open(req, "out/web", "index.html"))
+            "/redtide.apk" => return .Static(media.open(req, "out", "redtide.apk", "application/vnd.android.package-archive"))
+            "/app.webmanifest" => return .Static(media.open(req, "out/web", "app.webmanifest", "application/manifest+json"))
+            "/icon.svg" => return .Static(media.open(req, "out/web", "icon.svg", "image/svg+xml"))
+            "/icon-192.png" | "/icon-512.png" => return .Static(media.open(req, "out/web", path[1..], "image/png"))
             "/redtide.js" | "/renderer.js" | "/ui.wgsl" | "/LICENSE.blood-ui" => {
-                return media.open(req, "out/web", path[1..].clone())
+                return .Static(media.open(req, "out/web", path[1..]))
             }
             _ => return status(404)
         }
@@ -92,14 +96,9 @@ priv fn route(req: http.Request, root: str, dummy: str, scanning: std.sync.Atomi
         catalog.scan(root) ?? return status(500)
         return response(http.Response.no_content())
     }
-    if read && item_id(path, "/api/media/") is .Some(id) {
+    if read && resource(path) is .Some((id, kind)) {
         let item = storage.find(id)? ?? return status(404)
-        let reply = media.open(req, root, item.path)
-        if reply is .File { file, .. } && (catalog.fingerprint(file, item.path) ?? "") != item.identity {
-            reply.close()
-            return status(404)
-        }
-        return move reply
+        return serve_item(req, root, cache, item, kind)
     }
     if method is .Put && item_id(path, "/api/progress/") is .Some(id) {
         let data = req.json<protocol.Progress>() ?? return status(400)
@@ -118,9 +117,9 @@ priv fn route(req: http.Request, root: str, dummy: str, scanning: std.sync.Atomi
     status(404)
 }
 
-priv layer Server(root: str, dummy: str, scanning: std.sync.Atomic<bool>): media.Routes
-    needs { sql.Db, credentials.Sodium, std.sys.Fs, std.sys.Clock } {
-    fn handle(req: http.Request) -> http.StaticReply {
-        route(req, root, dummy, scanning) ?? status(500)
+priv layer Server(root: str, cache: str, dummy: str, scanning: std.sync.Atomic<bool>): media.Routes
+    needs { sql.Db, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    fn handle(req: http.Request) -> media.Transfer {
+        route(req, root, cache, dummy, scanning) ?? status(500)
     }
 }

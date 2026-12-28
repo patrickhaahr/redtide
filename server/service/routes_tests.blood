@@ -10,7 +10,13 @@ priv fn api(target: str, token: str = "", body: str = "", headers: str = "") -> 
         return http.Response.status(500)
     }
     let reply = media.Routes.handle(http.Request.from_wire(req, move rx))
-    reply.into_response(65536)
+    match move reply {
+        .Static(value) => value.into_response(65536)
+        .Convert { file, .. } => {
+            std.sys.Fs.close_quiet(move file)
+            http.Response.status(200)
+        }
+    }
 }
 
 priv fn sign_in(name: str) -> str needs { media.Routes, std.sys.Fs } {
@@ -34,14 +40,17 @@ priv fn position(token: str) -> u64 needs { media.Routes, std.sys.Fs } {
 }
 
 priv fn exercise(root: str, scanning: view std.sync.Atomic<bool>)
-    needs { std.sys.Fs, std.sys.Clock, sql.Db, credentials.Sodium } fails { sql.Error, credentials.Error, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Clock, sql.Db, credentials.Sodium, std.sys.Process } fails { sql.Error, credentials.Error, std.sys.IoError } {
     let hash = credentials.hash("pass")?
     assert storage.create_user("ria", hash)?
     assert storage.create_user("max", hash)?
     std.sys.write_text("$root/Shore.mp4", "original")?
     catalog.scan(root)?
-    provide { Server(root, hash, scanning) } {
+    provide { Server(root, "$root/.art", hash, scanning) } {
         assert api("GET /api/media/1").status == 401
+        assert api("GET /api/info/1").status == 401
+        assert api("GET /api/art/1").status == 401
+        assert api("GET /api/play/1/0").status == 401
         assert api("HEAD /api/media/1").status == 401
         assert api("GET /fixture.mp4").status == 404
         assert api("POST /api/login", "", "{}").status == 400
@@ -68,18 +77,30 @@ priv fn exercise(root: str, scanning: view std.sync.Atomic<bool>)
         assert api("GET /api/media/../private", a).status == 404
         assert api("GET /api/media/%2e%2e", a).status == 404
         assert api("GET /api/media/1", a).status == 200
+        assert api("GET /api/art/1", a).status == 404
+        assert api("GET /api/info/1", a).status == 422
+        assert api("GET /api/play/1/-1", a).status == 404
+        assert api("GET /api/play/1/0/1", a).status == 404
+        assert api("GET /api/play/1/0x2", a).status == 404
+        assert api("GET /api/play/1/999999999999999999999", a).status == 404
         assert api("POST /api/logout", a).status == 204
         assert api("GET /api/media/1", a, "", "Range: bytes=8-\r\n").status == 401
+        assert api("GET /api/art/1", a).status == 401
+        assert api("GET /api/info/1", a).status == 401
+        assert api("GET /api/play/1/1000", a).status == 401
         assert api("GET /api/media/1", b, "", "Range: bytes=3-\r\n").status == 206
         assert position(sign_in("ria")) == 90000
         std.sys.Fs.rename("$root/Shore.mp4", "$root/Tide.mp4")?
         std.sys.write_text("$root/Shore.mp4", "replaced")?
         assert api("GET /api/media/1", b).status == 404
+        assert api("GET /api/info/1", b).status == 404
+        assert api("GET /api/art/1", b).status == 404
+        assert api("GET /api/play/1/1000", b).status == 404
     }
 }
 
 test "authenticated routes isolate progress, police media IDs and revoke stream access" {
-    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv, sql.sqlite.Memory, credentials.Sodium } {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv, sql.sqlite.Memory, credentials.Sodium, std.sys.SystemProcess } {
         credentials.init()?
         storage.migrate("library.db")?
         let scanning = std.sync.Atomic.new(false)

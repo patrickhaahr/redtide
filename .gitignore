@@ -4,10 +4,12 @@
 .blood/
 out/
 *.sqlite
+*.sqlite.art/
 *.sqlite-*
 *.sqlite.lock
 *.sqlite.v*.bak*
 *.db
+*.db.art/
 *.db-*
 *.db.lock
 *.db.v*.bak*

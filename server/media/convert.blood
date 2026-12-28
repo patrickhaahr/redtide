@@ -1,0 +1,60 @@
+namespace media
+
+pub fn descriptor(file: std.os.Fd) -> str needs { std.sys.Process } {
+    "/proc/${std.sys.Process.pid()}/fd/${file.borrow().raw_fd()}"
+}
+
+priv fn encode(file: std.os.Fd, start_ms: u64) -> std.sys.IoChild
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = [
+        "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska",
+        "-readrate", "1.25", "-readrate_initial_burst", "14", "-threads", "4", "-filter_threads", "2",
+        "-ss", "${start_ms}ms", "-i", descriptor(file), "-map", "0:V:0", "-map", "0:a:0?",
+        "-map_metadata", "-1", "-map_chapters", "-1",
+        "-vf", "scale=w='min(iw,1280)':h='min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
+        "-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-tune", "zerolatency",
+        "-pix_fmt", "yuv420p", "-crf", "21", "-maxrate", "5M", "-bufsize", "10M", "-g", "48",
+        "-c:a", "aac", "-b:a", "160k", "-ac", "2",
+        "-movflags", "empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "750000", "-f", "mp4", "pipe:1"
+    ]
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true
+    })?
+}
+
+fn conversion_head(mut wire: std.bytes.Bytes) -> http.ResponseWriter needs { std.sys.Clock } {
+    let writer = http.begin_response(mut wire, 200, http.date_header(std.sys.Clock.wall()))
+    let _ = writer.header(mut wire, "Cache-Control", "private, no-store")
+    let _ = writer.header(mut wire, "Content-Type", "video/mp4")
+    let _ = writer.header(mut wire, "Accept-Ranges", "none")
+    let _ = writer.header(mut wire, "Connection", "close")
+    move writer
+}
+
+fn convert(mut peer: http.Socket, file: std.os.Fd, start_ms: u64)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    let child = encode(file, start_ms) ?? {
+        return deliver(mut peer, .Reply(http.Response.status(503)), false)
+    }
+    defer child.abort()
+    let block = std.bytes.Bytes.with_capacity(CHUNK_SIZE)
+    if (child.read_stdout_within(mut block, 15_000_000_000) ?? 0) == 0 {
+        return deliver(mut peer, .Reply(http.Response.status(422)), false)
+    }
+    let wire = std.bytes.Bytes.with_capacity(CHUNK_SIZE + 512)
+    let writer = conversion_head(mut wire)
+    let chunks = writer.begin_chunks(mut wire)
+    let complete = loop {
+        http.write_chunk(mut wire, chunks, block.view_of())
+        if !send(mut peer, wire) { break false }
+        wire.clear()
+        block.clear()
+        let n = child.read_stdout_within(mut block, 15_000_000_000) ?? break false
+        if n == 0 { break true }
+    }
+    let _ = http.finish_chunks(mut wire, move chunks, "")
+    if complete && (child.wait_within(1_000_000_000) ?? .None) == .Some(.Code { code: 0 }) {
+        let _ = send(mut peer, wire)
+    }
+}

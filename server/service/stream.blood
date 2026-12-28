@@ -1,0 +1,63 @@
+namespace redtide
+
+@derive(Copy)
+priv enum Resource {
+    Original
+    Info
+    Artwork
+    Video(u64)
+}
+
+priv fn resource(path: str) -> Option<(i64, Resource)> {
+    if item_id(path, "/api/media/") is .Some(id) { return .Some((id, .Original)) }
+    if item_id(path, "/api/info/") is .Some(id) { return .Some((id, .Info)) }
+    if item_id(path, "/api/art/") is .Some(id) { return .Some((id, .Artwork)) }
+    let raw = path.strip_prefix("/api/play/") ?? return .None
+    let pair = raw.split_once("/") ?? return .None
+    let id = item_id(pair.before, "") ?? return .None
+    let offset = std.num.parse_u64(pair.after) ?? return .None
+    if pair.after != "$offset" || offset > std.i64.MAX.to_u64() / 1000 { return .None }
+    .Some((id, .Video(offset)))
+}
+
+priv fn artwork(req: http.Request, file: std.os.Fd, cache: str, item: storage.Stored)
+    -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
+    let name = "v2-${item.id}-${std.hash.xxh64(item.identity, 0)}.jpg"
+    let path = std.path.join(cache, name)
+    if std.sys.Fs.exists(path) ?? false {
+        return .Static(media.open(req, cache, name, "image/jpeg"))
+    }
+    let bytes = previews.thumbnail(media.descriptor(file), 0) ?? return status(404)
+    std.sys.Fs.make_dir_all(cache) ?? ()
+    std.sys.Fs.write_atomic(path, bytes.view_of()) ?? ()
+    response(http.Response.bytes(200, move bytes).with_content_type("image/jpeg"))
+}
+
+priv fn serve_item(req: http.Request, root: str, cache: str, item: storage.Stored, kind: Resource)
+    -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
+    let mp4 = std.text.eq_ignore_ascii_case(std.path.extension(item.path) ?? "", "mp4")
+    let content_type = if mp4 { "video/mp4" } else { "video/x-matroska" }
+    let reply = media.open(req, root, item.path, content_type)
+    match move reply {
+        .Reply(value) => .Static(.Reply(move value))
+        .File { head, file, offset, len } => {
+            if (catalog.fingerprint(file, item.path) ?? "") != item.identity {
+                std.sys.Fs.close_quiet(move file)
+                return status(404)
+            }
+            match kind {
+                .Original => .Static(.File { head, file: move file, offset, len })
+                .Video(start_ms) => .Convert { file: move file, start_ms }
+                .Info => {
+                    defer std.sys.Fs.close_quiet(move file)
+                    let data = previews.inspect(media.descriptor(file), mp4) ?? return status(422)
+                    response(http.Response.json(200, data))
+                }
+                .Artwork => {
+                    defer std.sys.Fs.close_quiet(move file)
+                    artwork(req, file, cache, item)
+                }
+            }
+        }
+    }
+}

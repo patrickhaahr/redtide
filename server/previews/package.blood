@@ -1,0 +1,6 @@
+Package {
+    name: "previews"
+    caps: [.Process]
+    test_caps: [.Env, .Fs]
+    deps: [Dep { name: "protocol" }]
+}

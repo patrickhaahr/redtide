@@ -18,6 +18,12 @@ pub struct Video {
     pub format: str = ""
 }
 
+@derive(std.Json, Copy)
+pub struct Info {
+    pub duration_ms: u64
+    pub direct: bool
+}
+
 @derive(std.Json)
 pub struct Library {
     pub username: str

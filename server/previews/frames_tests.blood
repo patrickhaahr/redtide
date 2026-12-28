@@ -1,0 +1,134 @@
+namespace previews
+
+priv fn fixture(move args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = move args
+    cmd.timeout_ns = 10_000_000_000
+    let _ = std.sys.Process.run(cmd)?
+}
+
+test "H264 AAC MP4 through an open descriptor yields duration and a 384x216 JPEG" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-mp4")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/Movie 1.mp4"
+        fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=10", "-f", "lavfi", "-i", "sine",
+            "-t", "1", "-threads", "1", "-c:v", "libx264", "-c:a", "aac", path.clone()])?
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let movie = "/proc/${std.sys.Process.pid()}/fd/${fd.borrow().raw_fd()}"
+        let info = inspect(movie, true) ?? { assert false; return }
+        assert info.direct && info.duration_ms == 1000
+        assert inspect(movie, false) is .Some(other) && !other.direct
+        let image = thumbnail(movie, info.duration_ms) ?? { assert false; return }
+        let jpeg = "${temp.path()}/frame.jpg"
+        std.sys.Fs.write(jpeg, image)?
+        let dimensions = capture("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height",
+            "-of", "csv=p=0", jpeg.clone()], 5_000_000_000, 1024) ?? { assert false; return }
+        assert std.bytes.to_str(dimensions.view_of())? == "mjpeg,384,216\n"
+    }
+}
+
+test "mapped stream end includes its offset and falls back on missing or invalid timestamps" {
+    let track = Stream { codec_type: "audio", disposition: Disposition { attached_pic: 0 }, start_time: "3.5" }
+    assert track_end(track, 2.0, 10.0) == 10.0
+    track.tags.duration = "00:60:09.0"
+    assert track_end(track, 2.0, 10.0) == 10.0
+    track.tags.duration = "00:00:09.125000000"
+    assert track_end(track, 2.0, 10.0) == 7.125
+    track.duration = "5.0"
+    assert track_end(track, 2.0, 10.0) == 6.5
+}
+
+test "a late subtitle cue does not extend converted video past clean EOF" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-subtitles")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/Movie.mkv"
+        let cues = "${temp.path()}/Late.srt"
+        std.sys.write_text(cues, "1\n00:00:00,000 --> 00:00:08,000\nEnd\n")?
+        fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5:d=2", "-i", cues.clone(),
+            "-threads", "1", "-c:v", "libx264", "-c:s", "srt", path.clone()])?
+        let info = inspect(path, false) ?? { assert false; return }
+        assert !info.direct && info.duration_ms == 2000
+    }
+}
+
+test "only conversion ignores the longer second audio track" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-audio-tracks")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/Movie.mp4"
+        fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5:d=2",
+            "-f", "lavfi", "-i", "sine=d=3", "-f", "lavfi", "-i", "sine=d=8",
+            "-map", "0", "-map", "1", "-map", "2", "-threads", "1", "-c:v", "libx264", "-c:a", "aac", path.clone()])?
+        assert inspect(path, true) is .Some(a) && a.direct && a.duration_ms == 8000
+        assert inspect(path, false) is .Some(b) && !b.direct && b.duration_ms == 3000
+    }
+}
+
+test "artwork seeks from the start on short clips and stops at six minutes on movies" {
+    assert artwork_seek(0) == 5000
+    assert artwork_seek(999) == 0
+    assert artwork_seek(1000) == 150
+    assert artwork_seek(1_200_000) == 180_000
+    assert artwork_seek(7_200_000) == 360_000
+}
+
+test "artwork samples fifteen percent into the supplied or probed video" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-artwork")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/Movie.mp4"
+        fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5:d=40",
+            "-threads", "1", "-c:v", "libx264", path.clone()])?
+        let probed = thumbnail(path, 0) ?? { assert false; return }
+        let supplied = thumbnail(path, 20000) ?? { assert false; return }
+        assert frame(path, 6000) == .Some(probed)
+        assert frame(path, 3000) == .Some(supplied)
+    }
+}
+
+test "a short HEVC MKV remains seekable when duration has not been probed" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-mkv")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/Short.mkv"
+        fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=10", "-frames:v", "1",
+            "-c:v", "libx265", "-x265-params", "pools=none:frame-threads=1:log-level=error", path.clone()])?
+        let info = inspect(path, false) ?? { assert false; return }
+        assert !info.direct && info.duration_ms == 100
+        assert thumbnail(path, 0) is .Some(bytes) && bytes.len() > 0
+    }
+}
+
+test "corrupt files and audio with cover art have no movie metadata or preview" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-audio")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/Cover.mp4"
+        fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5", "-f", "lavfi", "-i", "sine",
+            "-t", "1", "-threads", "1", "-c:a", "aac", "-c:v", "mjpeg", "-pix_fmt", "yuvj420p",
+            "-frames:v", "1", "-disposition:v", "attached_pic", path.clone()])?
+        assert inspect(path, true).is_none() && thumbnail(path, 0).is_none()
+        std.sys.write_text(path, "invalid")?
+        assert inspect(path, true).is_none() && thumbnail(path, 0).is_none()
+    }
+}
+
+test "silent H264 is direct only in MP4 and an AC3 track requires conversion" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-tracks")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let silent = "${temp.path()}/Silent.mp4"
+        let ac3 = "${temp.path()}/Surround.mp4"
+        let renamed = "${temp.path()}/Renamed.mp4"
+        fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5", "-f", "lavfi", "-i", "sine",
+            "-t", "1", "-threads", "1", "-c:v", "libx264", "-an", silent.clone(),
+            "-t", "1", "-threads", "1", "-c:v", "libx264", "-c:a", "ac3", ac3.clone(),
+            "-t", "1", "-threads", "1", "-c:v", "libx264", "-an", "-f", "matroska", renamed.clone()])?
+        assert inspect(silent, true) is .Some(a) && a.direct
+        assert inspect(ac3, true) is .Some(b) && !b.direct
+        assert inspect(renamed, true) is .Some(c) && !c.direct
+    }
+}

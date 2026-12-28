@@ -1,0 +1,125 @@
+namespace previews
+
+@derive(std.Json, Copy)
+priv struct Disposition {
+    attached_pic: u32
+}
+
+@derive(std.Json)
+priv struct Tags {
+    @std.Json(rename: "DURATION")
+    duration: str = ""
+}
+
+@derive(std.Json)
+priv struct Stream {
+    codec_type: str
+    codec_name: str = ""
+    pix_fmt: str = ""
+    duration: str = ""
+    start_time: str = ""
+    tags: Tags = Tags {}
+    disposition: Disposition
+}
+
+@derive(std.Json)
+priv struct Container {
+    format_name: str
+    start_time: str = ""
+    duration: str
+}
+
+@derive(std.Json)
+priv struct Probe {
+    streams: Vec<Stream>
+    format: Container
+}
+
+priv fn tagged_end(value: str) -> Option<f64> {
+    let fields = value.split(":")
+    if fields.len() != 3 { return .None }
+    let hours = std.num.parse_u32(fields[0]) ?? return .None
+    let minutes = std.num.parse_u32(fields[1]) ?? return .None
+    let seconds = std.num.parse_f64(fields[2]) ?? return .None
+    if minutes >= 60 || !(seconds >= 0.0 && seconds < 60.0) { return .None }
+    .Some(hours.to_f64() * 3600.0 + minutes.to_f64() * 60.0 + seconds)
+}
+
+priv fn track_end(track: Stream, start: f64, fallback: f64) -> f64 {
+    let duration = std.num.parse_f64(track.duration) ?? 0.0
+    let end = if duration > 0.0 {
+        (std.num.parse_f64(track.start_time) ?? start) + duration
+    } else {
+        tagged_end(track.tags.duration) ?? return fallback
+    }
+    let elapsed = end - start
+    if elapsed >= 0.001 && elapsed <= fallback { elapsed } else { fallback }
+}
+
+priv fn movie_info(bytes: [u8], mp4: bool) -> Option<protocol.Info> {
+    let probe = std.json.decode_bytes<Probe>(bytes) ?? return .None
+    let seconds = std.num.parse_f64(probe.format.duration) ?? return .None
+    if !(seconds >= 0.001 && seconds < 1.0e12) { return .None }
+    let direct = mp4 && probe.format.format_name.starts_with("mov,mp4,")
+    let start = std.num.parse_f64(probe.format.start_time) ?? 0.0
+    let video_end: f64 = 0.0
+    let audio_end: f64 = 0.0
+    for track in probe.streams {
+        if track.codec_type == "video" && track.disposition.attached_pic == 0 {
+            if track.codec_name.is_empty() || track.pix_fmt.is_empty() { return .None }
+            if video_end == 0.0 { video_end = track_end(track, start, seconds) }
+            direct = direct && track.codec_name == "h264" && track.pix_fmt == "yuv420p"
+        } else if track.codec_type == "audio" {
+            if audio_end == 0.0 { audio_end = track_end(track, start, seconds) }
+            direct = direct && track.codec_name == "aac"
+        }
+    }
+    if video_end == 0.0 { return .None }
+    if !direct { seconds = std.num.max(video_end, audio_end) }
+    .Some(protocol.Info { duration_ms: (seconds * 1000.0 + 0.5).to_u64(), direct })
+}
+
+priv fn capture(program: str, move args: Vec<str>, timeout_ns: u64, limit: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = move args
+    cmd.stderr = .Null
+    cmd.timeout_ns = timeout_ns
+    let result = std.sys.run_bytes(cmd, limit) ?? return .None
+    if result.truncated || result.timed_out || result.status != (.Code { code: 0 }) { return .None }
+    .Some(move result.stdout)
+}
+
+pub fn inspect(path: str, mp4: bool) -> Option<protocol.Info> needs { std.sys.Process } {
+    let bytes = capture("ffprobe", [
+        "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska",
+        "-show_entries", "stream=codec_type,codec_name,pix_fmt,start_time,duration:stream_tags=DURATION:stream_disposition=attached_pic:format=start_time,duration,format_name",
+        "-of", "json", "-threads", "1", "-i", path.clone()
+    ], 5_000_000_000, 65536) ?? return .None
+    movie_info(bytes.view_of(), mp4)
+}
+
+priv fn frame(path: str, seek_ms: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
+    capture("ffmpeg", [
+        "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska",
+        "-threads", "2", "-filter_threads", "1", "-ss", "${seek_ms}ms", "-i", path.clone(),
+        "-map", "0:V:0", "-frames:v", "1",
+        "-vf", "scale=384:216:force_original_aspect_ratio=increase:force_divisible_by=2:reset_sar=1,crop=384:216,thumbnail=8",
+        "-pix_fmt", "yuvj420p", "-q:v", "3", "-threads", "1", "-f", "mjpeg", "pipe:1"
+    ], 10_000_000_000, 262144)
+}
+
+priv fn artwork_seek(duration_ms: u64) -> u64 {
+    if duration_ms == 0 { return 5000 }
+    if duration_ms < 1000 { return 0 }
+    if duration_ms >= 2_400_000 { return 360_000 }
+    duration_ms * 15 / 100
+}
+
+pub fn thumbnail(path: str, duration_ms: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let duration = if duration_ms == 0 && inspect(path, false) is .Some(info) { info.duration_ms } else { duration_ms }
+    let seek = artwork_seek(duration)
+    let bytes = frame(path, seek) ?? return .None
+    if bytes.is_empty() && seek != 0 { bytes = frame(path, 0) ?? return .None }
+    if bytes.is_empty() { return .None }
+    .Some(move bytes)
+}

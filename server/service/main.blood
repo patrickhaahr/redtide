@@ -65,7 +65,7 @@ priv fn run(args: [str], scanning: view std.sync.Atomic<bool>) -> u8
         let root = args[2]
         catalog.scan(root)?
         let dummy = credentials.hash(credentials.token())?
-        provide { Server(root, dummy, scanning) } {
+        provide { Server(root, "${db}.art", dummy, scanning) } {
             std.sys.Stdio.eprintln("Redtide on http://127.0.0.1:$port")
             media.serve(listener)
         }
