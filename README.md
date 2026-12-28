@@ -6,7 +6,7 @@ The server, clients and browser bindings are written in [Blood](https://github.c
 
 ## Try it locally
 
-Use an x86-64 Linux machine with Nix. The desktop player needs Wayland and Vulkan. For audio, use PipeWire or PulseAudio. The browser needs WebGPU and support for H.264 and AAC. For a permanent installation, see the [NixOS service](#run-as-a-nixos-user-service). The development commands below use [devenv](https://devenv.sh/) and Nushell from the repository root.
+Use an x86-64 Linux machine with Nix. The desktop player needs Wayland and Vulkan. For audio, use PipeWire or PulseAudio. The browser needs H.264 and AAC support. It uses hardware WebGPU when available and Blood’s Canvas 2D renderer otherwise. For a permanent installation, see the [NixOS service](#run-as-a-nixos-user-service). The development commands below use [devenv](https://devenv.sh/) and Nushell from the repository root.
 
 ```nu
 devenv shell -- just build

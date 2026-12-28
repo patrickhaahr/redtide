@@ -4,6 +4,7 @@ priv extern service Events {
     fn duplicate(text: std.ffi.CStr) -> u32 = "strdup"
     @c_symbol("redtide_dispatch")
     fn dispatcher() -> std.ffi.CFn<fn(u32, f64, f64, f64, u32) -> f64>
+    fn send(target: u32, hi: f64, lo: f64, kind: f64, data: u32) -> f64 = "redtide_dispatch"
     fn register(name: std.ffi.CStr, argc: u32, @ptr args: [u32], signature: std.ffi.CStr,
         handler: std.ffi.CFn<fn(u32, f64, f64, f64, u32) -> f64>,
         target: u32, asynchronous: bool, nonnull: bool) = "_embind_register_function"
@@ -43,7 +44,9 @@ const BODY: u32 = 6
 priv const OFFLINE: u32 = 7
 const STALLED: u32 = 8
 const SUBTITLE: u32 = 9
-const PLAY_FAILED: u32 = 10
+priv const START: u32 = 10
+priv const ADAPTER: u32 = 11
+const PLAY_FAILED: u32 = 12
 
 fn callback(mut js: browser.Scope, handle: u64, kind: u32) -> browser.Value needs { browser.Host } {
     let dispatch = js.module(c"dispatch")
@@ -58,21 +61,39 @@ pub fn start(_argc: i32, _argv: i32) -> i32 {
     provide { browser.Host, Events } {
         let bindings = browser.init()
         Events.register(c"dispatch", 5, [2u32, 2u32, 2u32, 2u32, 1u32], c"didddi", Events.dispatcher(), 0, false, false)
-        let js = bindings.open()
-        defer js.close()
         let handle = std.hot.box_new<State>(State {
             bindings
             model: app.start()
             surface: ui.web.Surface.open<app.Msg>(960.0, 600.0, true)
         })
-        let api = js.global(c"BloodRenderer")
-        let back = js.element("back")
-        let ok = callback(mut js, handle, READY)
-        let fail_view = callback(mut js, handle, FAILED)
-        let promise = js.call(api, c"renderer", [back, fail_view])
-        let _ = js.call(promise, c"then", [ok, fail_view])
+        let _ = Events.send(0, (handle >> 32).to_f64(), (handle & 0xffffffff).to_f64(), START.to_f64(), 0)
         0
     }
+}
+
+priv fn graphics(mut js: browser.Scope, handle: u64) needs { browser.Host } {
+    let navigator = js.global(c"navigator")
+    let gpu = js.get(navigator, c"gpu")
+    if gpu == browser.UNDEFINED || gpu == browser.NULL { return renderer(mut js, handle, browser.NULL) }
+    let adapter = callback(mut js, handle, ADAPTER)
+    let promise = js.call(gpu, c"requestAdapter", [])
+    let _ = js.call(promise, c"then", [adapter, adapter])
+}
+
+priv fn renderer(mut js: browser.Scope, handle: u64, adapter: browser.Value) needs { browser.Host } {
+    let api = js.global(c"BloodRenderer")
+    let back = js.element("back")
+    if adapter != browser.NULL && adapter != browser.UNDEFINED {
+        let info = js.get(adapter, c"info")
+        if info != browser.UNDEFINED && info != browser.NULL && js.get(info, c"isFallbackAdapter") == browser.TRUE {
+            let kind = js.text("2d")
+            let _ = js.call(back, c"getContext", [kind])
+        }
+    }
+    let ok = callback(mut js, handle, READY)
+    let fail_view = callback(mut js, handle, FAILED)
+    let promise = js.call(api, c"renderer", [back, fail_view])
+    let _ = js.call(promise, c"then", [ok, fail_view])
 }
 
 @export("__getTypeName")
@@ -171,6 +192,8 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
     let idle = s.model.status is .Idle
     match kind {
         DETACHED => return
+        START => return graphics(mut js, handle)
+        ADAPTER => return renderer(mut js, handle, data)
         READY => open(mut s, mut js, handle, data)
         FAILED => {
             let status = js.element("status")

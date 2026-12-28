@@ -5,7 +5,7 @@ description: Verify Redtide changes with an isolated SQLite library, real Blood 
 
 # Verify Redtide
 
-Start at the repository root on x86-64 Linux. Use Nix, devenv and Nushell. Graphical checks need Vulkan for Linux and WebGPU for the browser. SQLite CLI and curl provide independent observations. Limit each QA session to 30 minutes. Pick flows from the [feature map](features/README.md) before starting.
+Start at the repository root on x86-64 Linux. Use Nix, devenv and Nushell. Graphical checks need Vulkan for Linux and a hardware WebGPU or Canvas 2D renderer for the browser. SQLite CLI and curl provide independent observations. Limit each QA session to 30 minutes. Pick flows from the [feature map](features/README.md) before starting.
 
 ## Launch
 

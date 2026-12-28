@@ -22,6 +22,8 @@ Only use synthetic users. A guest shares the media collection but cannot change 
 
 ## Registration
 
+On both hardware WebGPU and a software graphics adapter, inspect the sign-in screen before typing. The illustration, input borders and coral sign-in button must all appear. Enter the password first and try to submit with an empty username. Complete the username and submit again. Confirm the session opens without retyping the password.
+
 Start with a locally created administrator. At sign-in choose **Create account**. Try a taken name, then register a viewer and check automatic sign-in, library access, separate progress and the absence of admin controls. Sign in as the administrator and confirm **Settings → Users → Close signups**. Reopen the browser in a separate profile. Registration should be absent and direct POST requests rejected. Restart the server and confirm that signups remain closed.
 
 Restart with `REDTIDE_ALLOW_SIGNUPS=true`, then with `false`. Each value must lock the administrator control and affect registration. Remove the variable and restart. The saved choice must return. Confirm **Open signups** and check a new registration.
