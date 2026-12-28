@@ -1,7 +1,7 @@
 namespace catalog
 
 test "a reordered first start cannot expose downloads from a share missing its marker" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-original")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -50,7 +50,7 @@ test "a reordered first start cannot expose downloads from a share missing its m
 }
 
 test "one unreadable video does not take a folder offline and is retried on rescan" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-access")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -74,7 +74,7 @@ test "one unreadable video does not take a folder offline and is retried on resc
 }
 
 test "a missing mount does not block other folders or lose history on reconnect" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-folders")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -144,7 +144,7 @@ test "a missing mount does not block other folders or lose history on reconnect"
 }
 
 test "directory aliases cannot escape a root and moves across roots retain one identity" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-roots")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -186,6 +186,69 @@ test "directory aliases cannot escape a root and moves across roots retain one i
             scan_folders()?
             let replacement = storage.list(1)?
             assert replacement.len() == 1 && replacement[0].id != old[0].id && replacement[0].id != old[1].id
+        }
+    }
+}
+
+priv layer SlowFolder(root: str, release: std.sync.Latch): std.sys.Fs needs { std.sys.Fs } {
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if std.sys.Fs.resolve(path)? == root { assert release.wait_timeout(std.time.millis(5000)) }
+        std.sys.Fs.list(path)?
+    }
+    ..
+}
+
+priv fn scan_delayed(first: str, release: view std.sync.Latch)
+    needs { std.sys.Fs, sql.Db, std.tasks.Tasks } fails { sql.Error } {
+    provide { SlowFolder(first, release) } { scan_folders()? }
+}
+
+priv fn wait_online(index: u64) -> Vec<storage.Folder> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let deadline = std.sys.Clock.now().saturating_add(3_000_000_000)
+    loop {
+        let folders = storage.folders()?
+        if folders[index].online || std.sys.Clock.now() >= deadline { return move folders }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+}
+
+test "a stalled first folder permits later moves and reclaims its hard link unless cancelled" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-stall")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/library.db"
+        let first = "${temp.path()}/first"
+        let last = "${temp.path()}/last"
+        std.sys.Fs.create_dir(first)?
+        std.sys.Fs.create_dir(last)?
+        std.sys.write_text("$first/Original.mp4", "film")?
+        std.sys.write_text("$first/Vintage.mp4", "vintage")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$first/Original.mp4"), std.path.OsPath.from_str("$last/Alias.mp4"))?
+        provide { sql.sqlite.Open(db, readers: 2) } {
+            storage.migrate(db)?
+            scan(first)?
+            let id = storage.list(1)?[0].id
+            let moved = storage.list(1)?[1].id
+            std.sys.Fs.rename("$first/Vintage.mp4", "$last/Local.mp4")?
+            for cancel in [false, true] {
+                prepare_folders([first.clone(), "$first-a", "$first-b", "$first-c", last.clone()])?
+                let release = std.sync.Latch.new(1)
+                scope {
+                    let scanning = fork { scan_delayed(first, release)? }
+                    let partial = try wait_online(4)
+                    if cancel { std.tasks.scope_token().cancel() }
+                    release.count_down()
+                    scanning.join()?
+                    let folders = partial?
+                    assert !folders[0].online && folders[4].online && folders[4].files == 2
+                }
+                let folders = storage.folders()?
+                assert folders[0].online == !cancel && folders[4].online
+                assert (storage.find(moved)? ?? fail sql.Error.NotFound).root == last
+                let original = storage.find(id)? ?? fail sql.Error.NotFound
+                assert original.root == (if cancel { last } else { first })
+                assert storage.list(1)?.len() == 2
+            }
         }
     }
 }

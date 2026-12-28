@@ -22,7 +22,7 @@ priv fn wall_seconds() -> i64 needs { std.sys.Clock } {
     std.sys.Clock.wall().ns / 1_000_000_000
 }
 
-priv fn scan_library(state: Maintenance) -> bool needs { sql.Db, std.sys.Fs, std.sys.Clock } {
+priv fn scan_library(state: Maintenance) -> bool needs { sql.Db, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let ok = (try catalog.scan_folders()) is .Ok(_)
     let now = wall_seconds()
     state.last_scan.store(if ok { now } else { -now }, .Release)
