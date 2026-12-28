@@ -53,7 +53,7 @@ priv fn same_origin(req: http.Request) -> bool {
     true
 }
 
-priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Maintenance, probes: previews.ProbeCache) -> media.Transfer
+priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Maintenance, probes: previews.ProbeCache, web_root: str) -> media.Transfer
     needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { sql.Error } {
     let path = std.bytes.to_str(req.path()) ?? return status(400)
     let method = req.method()
@@ -61,13 +61,13 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
     if !path.starts_with("/api/") {
         if !read { return status(405) }
         match path {
-            "/" => return .Static(media.open(req, "out/web", "index.html"))
+            "/" => return .Static(media.open(req, web_root, "index.html"))
             "/redtide.apk" => return .Static(media.open(req, "out", "redtide.apk", "application/vnd.android.package-archive"))
-            "/app.webmanifest" => return .Static(media.open(req, "out/web", "app.webmanifest", "application/manifest+json"))
-            "/icon.svg" => return .Static(media.open(req, "out/web", "icon.svg", "image/svg+xml"))
-            "/icon-192.png" | "/icon-512.png" => return .Static(media.open(req, "out/web", path[1..], "image/png"))
+            "/app.webmanifest" => return .Static(media.open(req, web_root, "app.webmanifest", "application/manifest+json"))
+            "/icon.svg" => return .Static(media.open(req, web_root, "icon.svg", "image/svg+xml"))
+            "/icon-192.png" | "/icon-512.png" => return .Static(media.open(req, web_root, path[1..], "image/png"))
             "/redtide.js" | "/renderer.js" | "/ui.wgsl" | "/LICENSE.blood-ui" => {
-                return .Static(media.open(req, "out/web", path[1..]))
+                return .Static(media.open(req, web_root, path[1..]))
             }
             _ => return status(404)
         }
@@ -152,7 +152,7 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
     accounts(req, path, digest, user, now)?
 }
 
-priv layer Server(db: str, cache_root: str, dummy: str, state: Maintenance): media.Routes
+priv layer Server(db: str, cache_root: str, dummy: str, state: Maintenance, web_root: str): media.Routes
     needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     let cache: ArtCache = art_cache(cache_root)
     defer close_art_cache(move cache)
@@ -164,6 +164,6 @@ priv layer Server(db: str, cache_root: str, dummy: str, state: Maintenance): med
     }
 
     fn handle(req: http.Request, probes: previews.ProbeCache) -> media.Transfer {
-        route(req, db, cache, dummy, state, probes) ?? status(500)
+        route(req, db, cache, dummy, state, probes, web_root) ?? status(500)
     }
 }

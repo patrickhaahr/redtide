@@ -113,7 +113,8 @@ priv fn run(args: [str], state: view Maintenance) -> u8
             err => fail err
         }
         let dummy = credentials.hash(credentials.token())?
-        provide { Server(db, "${db}.art", dummy, state) } {
+        let web_root = std.sys.Env.var_non_empty("REDTIDE_WEB_ROOT") ?? "out/web"
+        provide { Server(db, "${db}.art", dummy, state, web_root) } {
             std.sys.Stdio.eprintln("Redtide on http://127.0.0.1:$port")
             scope {
                 let scan = fork { indexing(state) }

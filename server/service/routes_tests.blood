@@ -48,7 +48,13 @@ priv fn exercise(root: str, scanning: view Maintenance)
     assert storage.create_user("max", hash)?
     std.sys.write_text("$root/Shore.mp4", "original")?
     catalog.prepare_folders([root.clone()])?
-    provide { Server(root, "$root/.art", hash, scanning) } {
+    let web = "$root/assets"
+    std.sys.Fs.make_dir_all(web)?
+    std.sys.write_text("$web/index.html", "Redtide")?
+    provide { Server(root, "$root/.art", hash, scanning, web) } {
+        assert api("GET /").status == 200
+        assert api("GET /index.html").status == 404
+        assert api("GET /assets/index.html").status == 404
         assert api("GET /api/media/1").status == 401
         assert api("GET /api/info/1").status == 401
         assert api("GET /api/art/1").status == 401

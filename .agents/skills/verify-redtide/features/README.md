@@ -8,3 +8,4 @@ Use the [launch and doctor](../SKILL.md) before driving a journey. Each one can 
 - [Recovery](recovery.md) covers snapshots, restart and migration.
 - [Android](android.md) covers APK packaging, backgrounding and HTTPS.
 - [Performance](performance.md) measures competing streams, artwork, native playback and idle work.
+- [Native Nix](nix.md) covers the standalone package, desktop launcher and NixOS user service.

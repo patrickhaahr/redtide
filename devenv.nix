@@ -49,7 +49,7 @@ let
   };
   wrapper = pkgs.writeShellScript "blood-clang" ''
     case " $* " in
-      *" wasm32-"*|*" --target=wasm32-"*) exec ${pkgs.clang.cc}/bin/clang "$@" ;;
+      *" wasm32-"*|*" --target=wasm32-"*) exec ${pkgs.llvmPackages_22.clang.cc}/bin/clang "$@" ;;
     esac
     headers="$(dirname "$0")/../include"
     exec ${lib.getExe pkgs.clang} -Wno-unused-command-line-argument \

@@ -50,7 +50,7 @@ priv fn save_on_two_devices() needs { media.Routes, std.sys.Fs, std.tasks.Tasks 
 priv fn edit_preferences(hash: str, state: view Maintenance)
     needs { std.sys.Fs, std.sys.Clock, sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Process, std.tasks.Tasks }
     fails { sql.Error } {
-    provide { Server("library.db", ".art", hash, state) } {
+    provide { Server("library.db", ".art", hash, state, "out/web") } {
         save_on_two_devices()?
     }
 }

@@ -6,7 +6,7 @@ The server, clients and browser bindings are written in [Blood](https://github.c
 
 ## Try it locally
 
-Use an x86-64 Linux machine with Nix and [devenv](https://devenv.sh/). The desktop player needs Wayland and Vulkan. For audio, use PipeWire or PulseAudio. The browser needs WebGPU and support for H.264 and AAC. Run these Nushell commands from the repository root.
+Use an x86-64 Linux machine with Nix. The desktop player needs Wayland and Vulkan. For audio, use PipeWire or PulseAudio. The browser needs WebGPU and support for H.264 and AAC. For a permanent installation, see the [NixOS service](#run-as-a-nixos-user-service). The development commands below use [devenv](https://devenv.sh/) and Nushell from the repository root.
 
 ```nu
 devenv shell -- just build
@@ -81,18 +81,71 @@ Browsers can use external SRT files and supported embedded text tracks including
 
 The reusable Blood [browser package](client/browser/playback.blood) wraps HTML video, timelines and captions. The [native decoder package](client/decoder/decoder.blood) wraps libmpv. The clients import these local packages. The shared UI owns account and watch state.
 
-## Run as a NixOS user service
+## Native Nix package
 
-The [service](deploy/redtide.service) expects a mounted share at `/mnt/media` with a regular file named `.media-online` and two directories named `movies` and `shows`. On a marked share, Redtide indexes only those two directories. After a successful scan, removing the marker makes the folder offline. The service can start without the share and will retry automatically. A read-only mount is sufficient.
-
-For a first installation, create an account and database as above. For upgrades, read [Upgrading an existing library](#upgrading-an-existing-library) before deploying. Build the clients you want, stop any foreground server and run the following from the repository root.
+The [flake](flake.nix) builds the server, web player and Linux desktop player on x86-64 Linux. The package includes its web assets and locates FFmpeg and ffprobe automatically. No development shell is needed to run it. From the checkout, with Nix flakes enabled, run
 
 ```nu
-devenv shell -- just deploy
-systemctl --user status redtide
+let source = $"git+file://(pwd)"
+mkdir out
+nix build $source --out-link out/nix
+nix flake check $source
 ```
 
-Deployment copies the current binaries and web assets to `~/.local/share/redtide/out`, pins their runtime with a Nix GC root, enables the unit and restarts it. Repeat after rebuilding. The service runs with the systemd user manager. Check `loginctl show-user $env.USER -p Linger` for startup without an interactive login. Use `systemctl --user stop redtide` before offline database maintenance and `systemctl --user start redtide` afterwards. Configure private HTTPS separately.
+For a **new** library, run the following as the Linux user who will run Redtide. Use a trusted folder in place of `~/Videos`. The first Redtide username can differ from the Linux username.
+
+```nu
+mkdir ~/.local/share/redtide
+chmod 700 ~/.local/share/redtide
+./out/nix/bin/redtide-server user-add ~/.local/share/redtide/library.sqlite alex
+./out/nix/bin/redtide-server serve ~/.local/share/redtide/library.sqlite ~/Videos
+```
+
+Open [the web player](http://127.0.0.1:8787/) or run `./out/nix/bin/redtide`. Use `nix develop $"git+file://(pwd)"` for an interactive Blood development shell. The flake also exposes the server CLI through `nix run $"git+file://(pwd)#server"`.
+
+## Run as a NixOS user service
+
+Add the Redtide checkout to your NixOS flake inputs. Use an absolute path to a committed checkout on the machine that evaluates the configuration.
+
+```nix
+inputs.redtide.url = "git+file:///home/alex/dev/redtide";
+inputs.redtide.inputs.nixpkgs.follows = "nixpkgs";
+```
+
+Import the [module](nix/module.nix) in your host configuration. Here `inputs` refers to the flake inputs. Replace `alex` with the existing Linux account that owns the database.
+
+```nix
+{
+  imports = [ inputs.redtide.nixosModules.default ];
+  users.users.alex.linger = true;
+  services.redtide = {
+    enable = true;
+    user = "alex";
+    mediaDirectories = [ "/mnt/media" ];
+    port = 8787;
+  };
+}
+```
+
+The unit runs as that user, binds to loopback and reads `~/.local/share/redtide/library.sqlite`. It skips startup if that file is missing. To set up the first administrator, use the package instructions above and stop the foreground server before starting the service. Lingering lets the service start at boot without a desktop login. Keep the database on local disk. Configure private HTTPS separately.
+
+On a share marked by a regular `.media-online` file, Redtide indexes only the `movies` and `shows` directories. If the marker disappears, the library goes offline and scans retry automatically. A read-only mount is sufficient.
+
+For an [existing library](#upgrading-an-existing-library), keep its folder order and database. A manually installed `~/.config/systemd/user/redtide.service` takes precedence over the NixOS unit. Before switching, preserve that unit for rollback and move it and its enablement link out of the systemd search path. Once the host configuration is active, reload the user manager and check the running unit.
+
+```nu
+systemctl --user daemon-reload
+systemctl --user restart redtide
+systemctl --user show redtide -p FragmentPath -p ActiveState -p ExecStart
+```
+
+Expect an active service using the Nix store executable. Update the Redtide input and rebuild the host for each release. The older `just deploy` recipe is for manual installations only. It refuses to overwrite a managed unit.
+
+The signed Android download stays outside the Nix store. To offer an APK built for this server, copy it separately. The service reads the new file without a restart.
+
+```nu
+install -Dm600 out/redtide.apk ~/.local/share/redtide/out/redtide.apk
+```
 
 ## Build the Android APK
 

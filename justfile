@@ -23,7 +23,7 @@ desktop: deps
 web: deps
     mkdir -p out/web
     BLOOD_WASM_LD="$REDTIDE_WEB_LINKER" EM_CACHE="$PWD/.devenv/emcache" blood build web --cdylib --target wasm32-unknown-unknown -o out/web/redtide.js
-    esbuild "$BLOOD_SOURCE/pkg/ui/web/js/render.js" --bundle --format=iife --global-name=BloodRenderer --define:import.meta.url=location.href --outfile=out/web/renderer.js
+    cd "$BLOOD_SOURCE/pkg/ui/web/js" && esbuild render.js --bundle --format=iife --global-name=BloodRenderer --define:import.meta.url=location.href --outfile="$OLDPWD/out/web/renderer.js"
     install -m644 "$BLOOD_SOURCE/pkg/ui/linux/shaders.wgsl.inc" out/web/ui.wgsl
     install -m644 client/web/{index.html,LICENSE.blood-ui,app.webmanifest,icon.svg,icon-192.png,icon-512.png} out/web/
 
@@ -34,6 +34,7 @@ android-emulator: deps
     bash mobile/android/build.sh --emulator
 
 deploy:
+    @if test -e /etc/systemd/user/redtide.service || test -L "$HOME/.config/systemd/user/redtide.service"; then echo "Redtide has a managed user service. Update its Nix package instead." >&2; exit 1; fi
     test -f /mnt/media/.media-online
     test -f "$HOME/.local/share/redtide/library.sqlite"
     test -x out/redtide-server && test -f out/web/index.html && test -s out/web/redtide.js
