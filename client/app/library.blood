@@ -159,8 +159,14 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
         if browsing && inline { filters(m.browse, mut v, content) }
         v.space()
         if browsing && wide { search(m.browse.query, mut v, std.num.min(360.0, content - if inline { 816.0 } else { 380.0 })) }
-        if m.session is .Library {
-            navigation_icon(mut v, "refresh", "Refresh", .Refresh, .Refresh)
+        if can_browse(m) {
+            if m.session is .Scanning(_) | .Fetching { .. } {
+                v.row("refreshing", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center }) { mut v =>
+                    icon(mut v, .Refresh, coral())
+                }
+            } else {
+                navigation_icon(mut v, "refresh", if m.session is .Unavailable { "Retry" } else { "Refresh" }, .Refresh, .Refresh)
+            }
             if content >= (if inline { 1330.0 } else { 900.0 }) {
                 v.text("account", ui.tokens.fit(m.library.username, 10, .Right), label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
             }
@@ -172,7 +178,10 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
         if !wide { search(m.browse.query, mut v, content) }
         if !inline { filters(m.browse, mut v, content) }
     }
-    if available && m.library.indexing {
+    if available && m.session is .Unavailable {
+        v.text_box("offline", "Refresh failed · Showing your last library", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, coral()))
+        v.describe_live_polite()
+    } else if available && m.library.indexing {
         v.text_box("indexing", "Scanning folders · Refresh for updates", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
         v.describe_live_polite()
     }
@@ -208,7 +217,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
         poster_view(m, mut v, std.num.min(836.0, content))
         return
     }
-    let available = m.session is .Library && !m.library.items.is_empty()
+    let available = can_browse(m) && !m.library.items.is_empty()
     let compact = v.height() < 460.0
     let roomy = width >= 760.0
     let inset: f32 = if compact { 4.0 } else if roomy { 16.0 } else { 8.0 }

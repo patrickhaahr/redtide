@@ -195,7 +195,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             match m.session {
                 .SignIn => sign_in(m, mut v, width, pad)
                 .Settings => settings_view(m, mut v, width, height)
-                .Library | .Unavailable => catalog(m, mut v, width, pad)
+                _ if can_browse(m) || m.session is .Unavailable => catalog(m, mut v, width, pad)
                 _ => notice(m, mut v)
             }
         }

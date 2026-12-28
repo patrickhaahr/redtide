@@ -14,6 +14,8 @@ At desktop and phone widths, fill Search library one letter at a time with Orbit
 
 Start with a second folder supplied before the port. Hide and show that folder in Settings. Rename only that scratch folder, rescan, and check offline entries cannot play. Put it back and confirm that refresh recovers the original progress.
 
+Delay the rescan while scrolled down Movies. Keep the covers and scroll position in view and check that a second refresh cannot start. Fail the request and retry. Search and open a title during the retry. If its position in the response changes, the same movie should remain open. On a 401 the cached library must disappear.
+
 ## Poster checks
 
 On a private copy of the fixture, add a JPEG, PNG or WebP beside the movie and reference it by relative path from its NFO. Check that the signed-in poster URL returns `image/webp` and decodes to 480 × 720 on both a cold and warm cache. Check the same for a title with only a frame preview. Open **Edit poster** as ava, upload a different image in a browser and confirm the new cover survives a restart. Cancel the picker and try an invalid image. Both should leave the last saved cover intact. Restore the default and verify that the local image returns. Check that lou sees the shared artwork without any edit controls or access to the admin routes.
@@ -21,6 +23,8 @@ On a private copy of the fixture, add a JPEG, PNG or WebP beside the movie and r
 For an upgrade, use the version 11 server to save a poster and a manual override on a synthetic title. Stop it and start the new server with automatic lookup off. Check that the adjacent `.v11.bak` still has the JPEGs. Both layers must become WebP in `posters.bytes` with the same metadata. Check that a second start leaves their bytes unchanged and restoring the default exposes the converted automatic match.
 
 For online verification use only public sample titles in a separate disposable library. Give the fixture movie the title Inception and year 2010 and use Sherlock and 2010 in the show NFO. Start with `REDTIDE_AUTO_POSTERS=true`. Expect one match per title and a single series cover shared by both episodes. On a phone layout and desktop, search by title and by `tt1475582`, select a different series poster and confirm both episodes change. Verify **Restore default** and the same session after restart. Disable automatic lookup for other fixtures.
+
+Hold the initial poster details request, enter a different title and submit Search. Release the request and confirm the search uses the typed query. Hold a selection request and verify the preview takes the place of the old cover immediately. Return a 409 and check that the original cover and choices are restored. Retry the choice and confirm it persists.
 
 ## Mobile web scrolling
 

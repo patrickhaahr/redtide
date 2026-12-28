@@ -33,11 +33,41 @@ priv fn open_source(mut m: Model, index: u64) {
     m.outbox.push(.Load { epoch: m.epoch, path: "/api/media/${m.library.items[index].id}", start_ms: m.position_ms, options: m.options })
 }
 
+enum PreferenceSave {
+    Sending { id: u32, field: str }
+    Superseded(u32)
+    Failed(str)
+}
+
+priv const PREFERENCE_ERROR: str = "Could not save your preferences."
+
 priv fn save_preferences(mut m: Model, field: str) {
-    m.warning = ""
+    m.preferences_requests.retain { change => !(change is .Failed(key) && key == field) }
+    for i in 0..m.preferences_requests.len() {
+        if m.preferences_requests[i] is .Sending { id, field: key } && key == field {
+            m.preferences_requests[i] = .Superseded(id)
+        }
+    }
+    m.warning = if m.preferences_requests.any({ change => change is .Failed(_) }) { PREFERENCE_ERROR } else { "" }
     let body = std.json.encode(m.library.preferences)
     let id = request(mut m, "PUT", "/api/preferences/$field", move body)
-    m.preferences_requests.push(id)
+    m.preferences_requests.push(.Sending { id, field: field.clone() })
+}
+
+priv fn preference_response(mut m: Model, id: u32, status: u16) -> bool {
+    let index = m.preferences_requests.find_index({ change => match change {
+        .Sending { id: pending, .. } => pending == id
+        .Superseded(pending) => pending == id
+        .Failed(_) => false
+    } }) ?? return false
+    let change = m.preferences_requests.remove(index) ?? return false
+    if status == 401 {
+        clear_session(mut m, "Session expired. Sign in again.")
+    } else if status != 204 && move change is .Sending { field, .. } {
+        m.preferences_requests.push(.Failed(move field))
+        m.warning = PREFERENCE_ERROR
+    }
+    true
 }
 
 pub fn silent_output(mut m: Model, epoch: u32) {
@@ -136,7 +166,7 @@ priv fn advance(mut m: Model) {
 }
 
 priv fn mark(mut m: Model, index: u64) {
-    if !(m.session is .Library) || index >= m.library.items.len() || !m.library.items[index].available { return }
+    if !can_browse(m) || index >= m.library.items.len() || !m.library.items[index].available { return }
     m.library.items[index].watched = !m.library.items[index].watched
     m.library.items[index].position_ms = 0
     save(mut m, index, false)

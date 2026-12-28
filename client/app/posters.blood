@@ -10,7 +10,7 @@ pub enum PosterAction {
 }
 
 @derive(Copy)
-enum PosterJob { Inspect, Search, Upload, Choose, Reset }
+enum PosterJob { Inspect { search: bool }, Search, Upload, Choose(u64), Reset }
 
 @derive(Copy)
 enum PosterPhase {
@@ -31,7 +31,7 @@ struct PosterEditor {
 
 priv fn replace_editor(mut current: PosterEditor, move next: PosterEditor) {
     next.background_saves = std.mem.take(mut current.background_saves)
-    if current.phase is .Pending { id, job } && job is .Upload | .Choose | .Reset {
+    if current.phase is .Pending { id, job } && job is .Upload | .Choose(_) | .Reset {
         next.background_saves.push(id)
     }
     current = move next
@@ -43,14 +43,23 @@ pub fn pending_upload(m: Model, id: u32) -> bool {
 }
 
 priv fn poster_action(mut m: Model, action: PosterAction) {
-    if !(m.session is .Library) || !m.library.admin { return }
+    if !can_browse(m) || !m.library.admin { return }
     if action is .Open(index) {
         if index >= m.library.items.len() || !m.library.items[index].available { return }
+        m.session = .Library
         let item = m.library.items[index]
         let query = if item.series.is_empty() { protocol.poster_title(item.title) } else { item.series.clone() }
         let id = request(mut m, "GET", "/api/posters/${item.id}", "")
-        replace_editor(mut m.posters, PosterEditor { index, query, phase: .Pending { id, job: .Inspect } })
+        replace_editor(mut m.posters, PosterEditor { index, query, phase: .Pending { id, job: .Inspect { search: false } } })
         return
+    }
+    if m.posters.phase is .Pending { id, job: .Inspect { .. } } {
+        if action is .Query(value) { m.posters.query = value.clone() }
+        m.posters.phase = .Pending { id, job: .Inspect { search: action is .Search } }
+        return
+    }
+    if action is .Query(_) && m.posters.phase is .Pending { job: .Search, .. } {
+        m.posters.phase = .Ready
     }
     if !(m.posters.phase is .Ready) { return }
     let media = m.library.items[m.posters.index].id
@@ -69,7 +78,7 @@ priv fn poster_action(mut m: Model, action: PosterAction) {
             }
             (PosterJob.Search, "search", std.json.encode(protocol.PosterQuery { query: query.clone() }))
         }
-        .Choose(i) if i < m.posters.matches.len() => (PosterJob.Choose, "choose", std.json.encode(m.posters.matches[i]))
+        .Choose(i) if i < m.posters.matches.len() => (PosterJob.Choose(i), "choose", std.json.encode(m.posters.matches[i]))
         .Upload if m.web => (PosterJob.Upload, "upload", "")
         .Reset => (PosterJob.Reset, "reset", "")
         _ => return
@@ -101,7 +110,9 @@ priv fn poster_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
             m.posters.notice = "Refresh to check the current poster."
             return true
         }
-        if !(job is .Inspect) {
+        if job is .Inspect { search } {
+            if search { poster_action(mut m, .Search) }
+        } else {
             m.art_epoch += 1
             m.posters.matches.clear()
             m.posters.notice = if job is .Reset { "Default poster restored." } else { "Poster saved for everyone." }

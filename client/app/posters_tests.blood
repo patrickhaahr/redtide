@@ -1,5 +1,52 @@
 namespace app
 
+test "poster typing survives every point at which the initial inspection can finish" {
+    let text = "New poster title"
+    for split in 0..text.len + 1 {
+        let m = signed_in()
+        send(mut m, .Posters(.Open(0)))
+        let inspect = m.next_id
+        for end in 0..text.len + 1 {
+            if end == split { response(mut m, inspect, 200, "{\"source\":\"upload\"}") }
+            send(mut m, .Posters(.Query(text[0..end].clone())))
+            assert m.posters.query == text[0..end]
+        }
+        assert m.posters.info.source == "upload" && m.posters.phase is .Ready
+    }
+}
+
+test "search queued during inspection and a rejected poster selection keep the original and the choices" {
+    for status in 400..600u16 {
+        let m = signed_in()
+        send(mut m, .Posters(.Open(0)))
+        let inspect = m.next_id
+        send(mut m, .Posters(.Query("Flight 2024")))
+        send(mut m, .Posters(.Search))
+        assert m.next_id == inspect
+        if status == 401 {
+            response(mut m, inspect, status, "")
+            assert m.session is .SignIn
+            continue
+        }
+        if status % 2 == 0 {
+            response(mut m, inspect, status, "")
+            assert m.posters.phase is .Ready && m.posters.query == "Flight 2024"
+            assert m.next_id == inspect
+            continue
+        }
+        response(mut m, inspect, 200, "{\"source\":\"upload\"}")
+        assert m.posters.phase is .Pending { job: .Search, .. }
+        assert m.outbox[m.outbox.len() - 1] is .Request { path: "/api/posters/search/8", body: "{\"query\":\"Flight 2024\"}", .. }
+        response(mut m, m.next_id, 200, "{\"matches\":[{\"imdb\":\"tt0000001\",\"title\":\"Flight\"}]}")
+        let prior = m.art_epoch
+        send(mut m, .Posters(.Choose(0)))
+        assert m.posters.phase is .Pending { job: .Choose(0), .. }
+        response(mut m, m.next_id, status, "")
+        assert m.art_epoch == prior && m.posters.phase is .Ready && m.posters.info.source == "upload"
+        assert m.posters.matches.len() == 1
+    }
+}
+
 test "late poster saves refresh artwork exactly once without changing the new screen or session" {
     for scenario in 0..96u32 {
         let m = signed_in()

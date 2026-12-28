@@ -74,6 +74,26 @@ priv fn home_screen(b: Browse) -> bool {
     b.location is .Library && b.filter is .All && b.query.trim().is_empty()
 }
 
+priv fn can_browse(m: Model) -> bool {
+    m.session is .Library || (!m.library.items.is_empty() && (m.session is .Scanning(_) | .Fetching { .. } | .Unavailable))
+}
+
+priv fn refreshed_location(location: Location, before: Vec<protocol.Video>, items: Vec<protocol.Video>) -> Location {
+    let old = match location {
+        .Library => return .Library
+        .Detail { index, .. } | .Series { index, .. } => before[index].id
+    }
+    let index = items.find_index({ item => item.id == old }) ?? return .Library
+    match location {
+        .Detail { return_page, .. } => .Detail { index, return_page }
+        .Series { season, return_page, .. } if !items[index].series.is_empty() => {
+            let present = items.any({ item => item.series == items[index].series && item.season == season })
+            .Series { index, season: if present { season } else { items[index].season }, return_page }
+        }
+        _ => .Library
+    }
+}
+
 priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
     b.tiles.clear()
     b.seasons.clear()

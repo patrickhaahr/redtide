@@ -97,12 +97,12 @@ priv fn art_slot(index: u64, kind: ArtworkKind) -> u32 {
 }
 
 pub fn keep_artwork(m: Model) -> bool {
-    m.session is .Library | .Settings
+    can_browse(m) || m.session is .Settings
 }
 
 pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
     let offset = slot_id % ART_BAND
-    if offset < 2 || !(m.session is .Library) { return .None }
+    if offset < 2 || !can_browse(m) { return .None }
     let index = offset.to_u64() - 2
     if slot_id / ART_BAND == 3 {
         if index >= m.posters.matches.len() { return .None }

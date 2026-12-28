@@ -106,7 +106,7 @@ pub struct Model {
     reported_playing: bool = false
     probe: Option<u32> = .None
     pub inspection: Option<u32> = .None
-    preferences_requests: Vec<u32> = []
+    preferences_requests: Vec<PreferenceSave> = []
     library: protocol.Library = protocol.Library { username: "", items: [] }
     next_id: u32 = 0
     latest: i64 = 0
@@ -187,7 +187,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.notice = ""
         }
         .Login => login(mut m)
-        .Logout => if m.session is .Library | .Unavailable | .Settings {
+        .Logout => if can_browse(m) || m.session is .Unavailable | .Settings {
             m.art_epoch += 1
             m.settings = SettingsState {}
             m.posters = PosterEditor {}
@@ -200,10 +200,10 @@ priv fn transition(mut m: Model, msg: Msg) {
             .Unavailable => refresh(mut m)
             _ => {}
         }
-        .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Detail(_) | .Shelf { .. } => if m.session is .Library {
+        .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Detail(_) | .Shelf { .. } => if can_browse(m) {
             navigate(mut m.browse, m.library.items, msg)
         }
-        .Settings => if m.session is .Library { open_settings(mut m) }
+        .Settings => if can_browse(m) { open_settings(mut m) }
         .Manage(change) => if m.session is .Settings { manage(mut m, change) }
         .Posters(action) => poster_action(mut m, action)
         .Mark(index) => mark(mut m, index)
@@ -249,7 +249,7 @@ priv fn transition(mut m: Model, msg: Msg) {
         }
         .Escape | .Back if m.session is .SignIn && m.signup is .Creating => transition(mut m, .SwitchAuth)
         .Back if m.session is .Settings => manage(mut m, .Back)
-        .Back if m.session is .Library => navigate(mut m.browse, m.library.items, msg)
+        .Back if can_browse(m) => navigate(mut m.browse, m.library.items, msg)
         .Escape if !(m.menu is .Closed) => m.menu = .Closed
         .Escape if m.fullscreen => m.outbox.push(.Fullscreen)
         .Escape | .Back => {

@@ -27,6 +27,7 @@ struct Checkpoint {
     media: i64
     position_ms: u64
     watched: bool
+    updated_at: i64
     state: Save
 }
 
@@ -68,7 +69,7 @@ priv fn save(mut m: Model, index: u64, playing: bool = false) {
     let body = std.json.encode(protocol.Progress { position_ms, watched, playing, instance: m.library.instance.clone() })
     let id = request(mut m, "PUT", "/api/progress/$media", move body)
     m.saves.retain { prior => prior.media != media }
-    m.saves.push(Checkpoint { media, position_ms, watched, state: .Sending(id) })
+    m.saves.push(Checkpoint { media, position_ms, watched, updated_at: item.updated_at, state: .Sending(id) })
 }
 
 pub fn paused_at_checkpoint(m: Model) -> bool {
@@ -163,12 +164,7 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
         } else { close(mut m, .Failed) }
         return
     }
-    if m.preferences_requests.contains(id) {
-        m.preferences_requests.retain { pending => pending != id }
-        if status == 401 { clear_session(mut m, expired) }
-        else if status != 204 { m.warning = "Could not save your preferences." }
-        return
-    }
+    if preference_response(mut m, id, status) { return }
     if poster_response(mut m, id, status, body) { return }
     if settings_response(mut m, id, status, body) { return }
     if m.probe == .Some(id) {
@@ -222,7 +218,10 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
             if status == 202 && retries < 60 { return refresh(mut m, retries + 1) }
             m.session = .Unavailable
             if status != 200 { return }
-            m.library = std.json.decode<protocol.Library>(body) catch { std.json.Bad { .. } => return }
+            let library = std.json.decode<protocol.Library>(body) catch { std.json.Bad { .. } => return }
+            m.browse.location = refreshed_location(m.browse.location, m.library.items, library.items)
+            m.library = move library
+            m.preferences_requests.retain { change => !(change is .Failed(_)) }
             m.latest = 0
             for item in m.library.items { m.latest = std.num.max(m.latest, item.updated_at) }
             let prior = std.mem.take(mut m.saves)
@@ -231,6 +230,8 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
                     if m.library.items[i].id != entry.media { continue }
                     m.library.items[i].position_ms = entry.position_ms
                     m.library.items[i].watched = entry.watched
+                    m.library.items[i].updated_at = std.num.max(m.library.items[i].updated_at, entry.updated_at)
+                    m.latest = std.num.max(m.latest, entry.updated_at)
                     m.saves.push(move entry)
                     break
                 }
@@ -238,7 +239,6 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
             m.session = .Library
             m.posters = PosterEditor {}
             m.art_epoch += 1
-            m.browse.location = .Library
             update_tiles(mut m.browse, m.library.items)
         }
         .SigningOut(pending) if id == pending => {
@@ -249,7 +249,7 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
 }
 
 priv fn select_video(mut m: Model, index: u64) {
-    if !(m.session is .Library) || index >= m.library.items.len() || !m.library.items[index].available { return }
+    if !can_browse(m) || index >= m.library.items.len() || !m.library.items[index].available { return }
     m.session = .Watching(index)
     m.reported_playing = false
     m.position_ms = m.library.items[index].position_ms

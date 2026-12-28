@@ -3,10 +3,10 @@ namespace app
 priv fn poster_announcement(p: PosterEditor) -> str {
     if p.phase is .Pending { job, .. } {
         return match job {
-            .Inspect => "Loading poster…"
-            .Search => "Searching Cinemeta…"
+            .Inspect { search: false } => "Loading poster…"
+            .Inspect { search: true } | .Search => "Searching Cinemeta…"
             .Upload => "Waiting for your image…"
-            .Choose => "Saving poster…"
+            .Choose(_) => "Saving poster…"
             .Reset => "Restoring default poster…"
         }
     }
@@ -42,12 +42,18 @@ priv fn current_poster(m: Model, mut v: ui.View<Msg>, width: f32) {
     let size: f32 = if small { 20.0 } else { 29.0 }
     let reset = p.info.source == "chosen" || p.info.source == "upload"
     v.row("current", ui.Box { align: .Center, gap }) { mut v =>
-        cover(m, mut v, p.index, .Poster, art, art * 1.5)
+        if p.phase is .Pending { job: .Choose(index), .. } {
+            cover(m, mut v, index, .Candidate, art, art * 1.5)
+        } else {
+            cover(m, mut v, p.index, .Poster, art, art * 1.5)
+        }
         v.col("summary", ui.Box { gap: if small { 8.0 } else { 12.0 } }) { mut v =>
             v.text_box("scope", if series { "ENTIRE SERIES" } else { "MOVIE" }, .Fill, .Hug, label(mut v, 12.0, ui.FACE_BOLD, coral()))
             let columns = (cols / (size * 0.61)).to_u64()
             wrapped_text(mut v, "name", ui.tokens.fit(title, columns * 3, .Right), columns, label(mut v, size, ui.FACE_BOLD, paper()))
-            let source = source_description(p.info)
+            let source = if p.phase is .Pending { job: .Choose(index), .. } {
+                p.matches[index].title.clone()
+            } else { source_description(p.info) }
             if !source.is_empty() {
                 wrapped_text(mut v, "source", source, (cols / 8.4).to_u64(), label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
             }
@@ -118,7 +124,7 @@ priv fn poster_view(m: Model, mut v: ui.View<Msg>, width: f32) {
                 wrapped_text(mut v, "notice", poster_announcement(p), (width / 8.8).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, coral()))
                 v.describe_live_polite()
             }
-            if !p.matches.is_empty() { poster_grid(m, mut v, width) }
+            if !p.matches.is_empty() && !(p.phase is .Pending { job: .Choose(_), .. }) { poster_grid(m, mut v, width) }
         }
     }
 }

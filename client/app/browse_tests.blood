@@ -178,6 +178,32 @@ test "each viewer starts at the top after another viewer scrolls through a page"
     }
 }
 
+test "browsing during refresh keeps the selected film by identity until it leaves the catalog" {
+    for next in 0..12u64 {
+        let m = signed_in()
+        send(mut m, .Filter(.Movies))
+        send(mut m, .Refresh)
+        assert art_id(m, art_slot(0, .Poster)) == .Some(-8)
+        send(mut m, .Search("flight"))
+        assert m.browse.query == "flight"
+        response(mut m, m.next_id, 204, "")
+        send(mut m, .Detail(0))
+        assert m.browse.location is .Detail { index: 0, .. }
+        let library = protocol.Library { username: "Ava", items: [] }
+        for i in 0..11u64 {
+            let id = if i == next { 8 } else { i.to_i64() + 100 }
+            library.items.push(protocol.Video { id, title: "Flight $i", position_ms: 0 })
+        }
+        response(mut m, m.next_id, 200, std.json.encode(library))
+        if next < 11 {
+            assert m.browse.location is .Detail { index, .. } && index == next
+            assert announcement(m) == "Flight $next"
+        } else {
+            assert m.browse.location is .Library
+        }
+    }
+}
+
 test "a show opens on its first regular season unless a special has progress" {
     let m = mixed_library()
     m.library.items[0] = protocol.Video { id: 100, title: "Preview", series: "Vågen", position_ms: 0 }
