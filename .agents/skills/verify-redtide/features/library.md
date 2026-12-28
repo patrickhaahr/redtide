@@ -20,6 +20,8 @@ Use a private library with at least 24 movies. Enable touch before loading the p
 
 Keep the header and search field fixed while the cards move. Compare a fully visible card’s change in position with the change in `#scroller.scrollTop`. Check the first and last rows, rotate the viewport and repeat in Settings. At 180 px of remaining height above a landscape keyboard, swipe to reach Sign in. Drag the playback position in landscape and verify that the video seeks without scrolling. On a touch laptop, one mouse wheel step should move the list just once.
 
+On an idle Movies page with poster images, record scroll events, image loads and batches of `aria-label` mutations under `#controls` while scrolling through new rows. Each scroll position should update the controls once. Loaded posters should appear without another update to the controls. Repeat with CPU throttling to check frame pacing.
+
 ## Gotchas
 
 Duplicate copies with identical identities collapse into one entry. Use different media for distinct films. A marked root needs the marker plus movies and shows subdirectories. Never simulate a disconnect on the household share.

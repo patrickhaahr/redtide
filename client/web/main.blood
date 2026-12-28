@@ -204,6 +204,11 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         }
         INPUT => {
             let event = js.read_text(data, c"type")
+            if event == "load" {
+                let target = js.get(data, c"target")
+                js.set(target, c"hidden", browser.FALSE)
+                return
+            }
             leaving = input(mut s, mut js, event, data)
         }
         SCROLLED => {

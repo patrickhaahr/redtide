@@ -272,10 +272,6 @@ priv fn report(mut s: State, mut js: browser.Scope, event: browser.Value) needs 
 fn input(mut s: State, mut js: browser.Scope, kind: str, event: browser.Value) -> bool needs { browser.Host } {
     match kind {
         "resize" | "scroll" => resize(mut s, mut js)
-        "load" => {
-            let target = js.get(event, c"target")
-            js.set(target, c"hidden", browser.FALSE)
-        }
         "fullscreenchange" => {
             let doc = js.global(c"document")
             s.model.fullscreen = js.get(doc, c"fullscreenElement") != browser.NULL
