@@ -2,6 +2,8 @@ namespace keyboard
 
 priv struct Screen {
     keys: Keyboard = .Hidden
+    scroll: Scroll = .Idle
+    clock: u64 = 0
     model: app.Model
     w: ui.Scene<app.Msg>
     shell: ui.FakeShell = ui.FakeShell {}
@@ -14,6 +16,141 @@ priv fn frame(mut s: Screen) {
     })
 }
 
+priv fn movies() -> Screen needs { std.r#test.Asserts } {
+    let s = Screen { model: app.start(), w: ui.Scene.open<app.Msg>(256, 390.0, 844.0) }
+    let items = ""
+    for i in 1..21 {
+        if i > 1 { items.push(",") }
+        items.push("{\"id\":$i,\"title\":\"Film $i\",\"position_ms\":0}")
+    }
+    app.response(mut s.model, 1, 200, "{\"username\":\"ava\",\"items\":[$items]}")
+    frame(mut s)
+    tap(mut s, ui.key("android").child("home").child("library").child("filters").child("Movies"))
+    move s
+}
+
+priv fn input(mut s: Screen, kind: u32, ms: u64, x: i32 = 0, y: i32 = 0, reduced: bool = false) {
+    s.clock = std.num.max(s.clock, s.w.now_ns) + ms * 1000000
+    let ev = ui.engine.HostEvent { kind, mods: 0, a: x * 16, b: y * 16, t_ns: s.clock }
+    route(mut s.keys, mut s.scroll, mut s.w, mut s.model, ev, reduced)
+    frame(mut s)
+}
+
+priv fn drag(mut s: Screen, dy: i32) {
+    input(mut s, ui.engine.EV_DOWN, 10, 112, 550)
+    input(mut s, ui.engine.EV_BLUR, 16, 112, 550)
+    for i in 0..8 {
+        input(mut s, ui.engine.EV_SCROLL, if i == 0 { 0 } else { 16 }, 0, dy)
+    }
+}
+
+test "a movie swipe tracks the finger then glides to the same position at different frame rates" {
+    let end = 0.0f32
+    for ms in 7..24u64 {
+        let s = movies()
+        let .Some(range) = s.w.scroll_range(112.0, 550.0) else { assert false; return }
+        let id = ui.Id { bits: range.key }
+        drag(mut s, -16)
+        assert s.w.scroll_of(id) == 128.0
+        input(mut s, ui.engine.EV_UP, 1, 112, 422)
+        let step = 100.0f32
+        for _ in 0..(1000 / ms) {
+            let before = s.w.scroll_of(id)
+            input(mut s, ui.engine.EV_TICK, ms)
+            let delta = s.w.scroll_of(id) - before
+            assert delta >= 0.0 && delta <= step + 0.15
+            step = delta
+        }
+        let stopped = s.w.scroll_of(id)
+        assert stopped > 200.0 && stopped < 470.0
+        assert end == 0.0 || (stopped - end).abs() < 0.25
+        end = stopped
+        input(mut s, ui.engine.EV_TICK, 500)
+        assert s.w.scroll_of(id) == end && s.scroll is .Idle
+    }
+}
+
+test "a held or cancelled movie drag stays put and reduced motion skips the glide" {
+    let s = movies()
+    let .Some(range) = s.w.scroll_range(112.0, 550.0) else { assert false; return }
+    let id = ui.Id { bits: range.key }
+    for speed in 1..33i32 {
+        drag(mut s, -speed)
+        let held = s.w.scroll_of(id)
+        input(mut s, ui.engine.EV_TICK, 200)
+        input(mut s, ui.engine.EV_UP, 1, 112, 550 - 8 * speed)
+        input(mut s, ui.engine.EV_TICK, 200)
+        assert s.w.scroll_of(id) == held && s.scroll is .Idle
+        drag(mut s, speed)
+        if speed % 2 == 0 { input(mut s, ui.engine.EV_BLUR, 1, 112, 550) }
+        else { input(mut s, ui.engine.EV_UP, 1, 112, 550 + 8 * speed, true) }
+        input(mut s, ui.engine.EV_TICK, 100)
+        assert s.w.scroll_of(id) == 0.0 && s.scroll is .Idle
+    }
+}
+
+test "faster releases carry further and returning to the top ends the glide" {
+    let s = movies()
+    let .Some(range) = s.w.scroll_range(112.0, 550.0) else { assert false; return }
+    let id = ui.Id { bits: range.key }
+    let prior = 0.0f32
+    for speed in 1..33i32 {
+        drag(mut s, -speed)
+        let held = s.w.scroll_of(id)
+        input(mut s, ui.engine.EV_UP, 1, 112, 550 - 8 * speed)
+        input(mut s, ui.engine.EV_TICK, 1000)
+        let extra = s.w.scroll_of(id) - held
+        assert if speed == 1 { extra == 0.0 } else { extra > prior }
+        prior = extra
+        drag(mut s, 40)
+        input(mut s, ui.engine.EV_UP, 1, 112, 870)
+        input(mut s, ui.engine.EV_TICK, 650)
+        assert s.w.scroll_of(id) == 0.0 && s.scroll is .Idle
+    }
+}
+
+test "tiny lift movements keep the swipe direction and a deliberate reversal changes it" {
+    for subpixels in 1..17i32 {
+        let s = movies()
+        let .Some(range) = s.w.scroll_range(112.0, 550.0) else { assert false; return }
+        let id = ui.Id { bits: range.key }
+        drag(mut s, -16)
+        route(mut s.keys, mut s.scroll, mut s.w, mut s.model, ui.engine.HostEvent {
+            kind: ui.engine.EV_SCROLL, mods: 0, a: 0, b: subpixels, t_ns: s.w.now_ns + 8000000
+        })
+        input(mut s, ui.engine.EV_UP, 1, 112, 422)
+        input(mut s, ui.engine.EV_TICK, 900)
+        assert s.w.scroll_of(id) > 180.0
+        drag(mut s, -16)
+        for _ in 0..4 { input(mut s, ui.engine.EV_SCROLL, 16, 0, 16) }
+        let turn = s.w.scroll_of(id)
+        input(mut s, ui.engine.EV_UP, 1, 112, 486)
+        input(mut s, ui.engine.EV_TICK, 900)
+        assert s.w.scroll_of(id) < turn - 60.0
+    }
+}
+
+test "touching a gliding movie catches the list and only the next tap opens it" {
+    for ms in 1..41u64 {
+        let s = movies()
+        drag(mut s, -16)
+        input(mut s, ui.engine.EV_UP, 1, 112, 422)
+        input(mut s, ui.engine.EV_TICK, ms)
+        let .Some(cover) = s.w.surface(4) else { assert false; return }
+        let y = (cover.rect.y + 35.0).to_i32()
+        let .Some(range) = s.w.scroll_range(112.0, y.to_f32()) else { assert false; return }
+        let id = ui.Id { bits: range.key }
+        let caught = s.w.scroll_of(id)
+        input(mut s, ui.engine.EV_DOWN, 1, 112, y)
+        input(mut s, ui.engine.EV_UP, 16, 112, y)
+        input(mut s, ui.engine.EV_TICK, 500)
+        assert app.announcement(s.model) == "Library" && s.w.scroll_of(id) == caught
+        input(mut s, ui.engine.EV_DOWN, 100, 112, y)
+        input(mut s, ui.engine.EV_UP, 16, 112, y)
+        assert app.announcement(s.model) == "Film 3"
+    }
+}
+
 priv fn tap(mut s: Screen, id: ui.Id) needs { std.r#test.Asserts } {
     let .Some(box) = s.w.rect_of(id) else { assert false; return }
     assert box.x >= 0.0 && box.y >= 0.0
@@ -22,7 +159,7 @@ priv fn tap(mut s: Screen, id: ui.Id) needs { std.r#test.Asserts } {
     let a = ((box.x + box.w * 0.5) * 16.0).to_i32()
     let b = ((box.y + box.h * 0.5) * 16.0).to_i32()
     for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
-        route(mut s.keys, mut s.w, mut s.model, ui.engine.HostEvent { kind, mods: 0, a, b, t_ns: s.w.now_ns + 10000000 })
+        route(mut s.keys, mut s.scroll, mut s.w, mut s.model, ui.engine.HostEvent { kind, mods: 0, a, b, t_ns: s.w.now_ns + 10000000 })
         frame(mut s)
     }
 }
@@ -86,11 +223,11 @@ test "physical key events and touch keys edit search and Back dismisses without 
     frame(mut s)
     let query = home.child("library").child("search").child("query")
     tap(mut s, query)
-    route(mut s.keys, mut s.w, mut s.model, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: 65, t_ns: s.w.now_ns + 10000000 })
+    route(mut s.keys, mut s.scroll, mut s.w, mut s.model, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: 65, t_ns: s.w.now_ns + 10000000 })
     frame(mut s)
     key(mut s, 3, "Space")
     key(mut s, 1, "f")
-    route(mut s.keys, mut s.w, mut s.model, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: 27, b: 0, t_ns: s.w.now_ns + 10000000 })
+    route(mut s.keys, mut s.scroll, mut s.w, mut s.model, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: 27, b: 0, t_ns: s.w.now_ns + 10000000 })
     assert s.w.key_handled && s.keys is .Hidden
     frame(mut s)
     assert value(s.w, query) == "A f"

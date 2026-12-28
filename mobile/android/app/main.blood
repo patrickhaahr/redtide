@@ -5,6 +5,7 @@ priv layer Native = { mpv.Host, playback.TrustFile, ui.WindowHost, std.os.Libc, 
 priv linear struct State {
     model: app.Model
     keys: keyboard.Keyboard = .Hidden
+    scroll: keyboard.Scroll = .Idle
     surface: ui.android.Surface<app.Msg>
     client: network.Client
     player: playback.Player
@@ -80,11 +81,11 @@ pub fn close(handle: u64) -> bool {
 pub fn snapshot(_handle: u64, mut _out: [u8]) -> u64 { 0 }
 
 @export("blood_android_event")
-pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, _reduce_motion: bool, _text: [u8]) -> u32 {
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, _text: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer std.hot.box_put<State>(handle, move s)
     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
-    keyboard.route(mut s.keys, mut s.surface.inner.window, mut s.model, ev)
+    keyboard.route(mut s.keys, mut s.scroll, mut s.surface.inner.window, mut s.model, ev, reduce_motion)
     let needs_frame = true
     provide { std.sys.SystemFs } { provide { Native } {
         if network.poll(mut s.client, mut s.model) { s.surface.inner.window.invalidate() }
@@ -102,7 +103,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, _re
         }
     } }
     let flags = s.surface.requests(0, false)
-    if network.pending(s.client) || playback.pending(s.player) || art.pending(s.cache) || !s.model.outbox.is_empty() {
+    if s.scroll is .Gliding { .. } || network.pending(s.client) || playback.pending(s.player) || art.pending(s.cache) || !s.model.outbox.is_empty() {
         flags | ui.android.REQ_WANTS_FRAME
     } else if s.model.status is .Paused && !needs_frame && !s.surface.inner.window.wants_frame_now()
         && s.keys is .Hidden && s.surface.inner.window.pressed().is_none() && !s.surface.inner.window.is_dragging() {

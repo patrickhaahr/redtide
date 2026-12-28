@@ -125,7 +125,9 @@ priv fn touch(mut keys: Keyboard, w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent)
     }
 }
 
-pub fn route(mut keys: Keyboard, mut w: ui.Scene<app.Msg>, mut model: app.Model, ev: ui.engine.HostEvent) {
+pub fn route(mut keys: Keyboard, mut scroll: Scroll, mut w: ui.Scene<app.Msg>, mut model: app.Model,
+    event: ui.engine.HostEvent, reduced: bool = false) {
+    let ev = scroll_event(mut scroll, w, event, reduced) ?? return
     let before = keys
     let focus = w.focused()
     match move touch(mut keys, w, ev) {

@@ -24,6 +24,12 @@ cp mobile/android/app/*.blood "$build/android/"
 printf 'namespace android\nconst ORIGIN: str = "%s"\n' "$origin" > "$build/android/origin.blood"
 cp -r client/{app,transport,art,mpv,playback} mobile/android/{res,keyboard} shared "$build/"
 cp -r --no-preserve=mode "$ui"/android/{AndroidApp.h,host} "$build/android/android/"
+activity="$build/android/android/host/native_activity.c"
+if [[ $(grep -Fc 'if (!was_dragging) {' "$activity") != 1 ]]; then
+    echo "Check NativeActivity drag release handling before building Redtide." >&2
+    exit 1
+fi
+sed -i '/bool was_dragging = host->dragging;/d; s/if (!was_dragging) //' "$activity"
 cp "$ui"/{ui_host_abi.h,ui_host_abi_gen.h,ui_clips.h,ui_icons.h} "$build/android/"
 cp "$ui"/mac/ui_types.h "$build/android/mac/"
 cp client/web/LICENSE.blood-ui "$build/assets/"

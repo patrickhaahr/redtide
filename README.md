@@ -128,7 +128,9 @@ with-env {
 }
 ```
 
-The build checks and tests the Blood keyboard, packages the upstream `pkg/ui/android` NativeActivity host with [libmpv](mobile/android/NOTICE), and signs and verifies `out/redtide.apk`. It targets ARM64 devices with Android 11 or later and Vulkan 1.1. The on-screen keyboard includes English and Danish letters. The phone and emulator builds use the same staged workspace and signing key. Build them one at a time.
+The build tests the Blood keyboard and touch scrolling, packages the `pkg/ui/android` NativeActivity host with [libmpv](mobile/android/NOTICE), and signs and verifies `out/redtide.apk`. It targets ARM64 devices with Android 11 or later and Vulkan 1.1. The phone and emulator builds use the same staged workspace and signing key. Build them one at a time.
+
+Flick the library to keep scrolling after you lift your finger. Touch the list to stop it without opening a title, or hold still briefly before lifting for precise placement. The on-screen keyboard includes English and Danish letters.
 
 The APK includes the origin, with no login credentials. Preserve `out/android/debug.keystore` privately to sign updates with the same key. This is a personal debug build. When the APK is present in the server's `out` directory, anyone with access to the private endpoint can download `/redtide.apk` before signing in. The media library still requires authentication.
 
