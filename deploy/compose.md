@@ -48,6 +48,7 @@ ls -d $media
     $"REDTIDE_MEDIA='($media)'"
     "REDTIDE_PORT=8787"
     "REDTIDE_ALLOW_SIGNUPS="
+    "REDTIDE_AUTO_POSTERS=false"
     "REDTIDE_IMAGE=redtide:local"
 ] | str join (char nl) | save .env
 chmod 600 .env
@@ -55,6 +56,8 @@ docker compose config
 ```
 
 Check the resolved image, non-root UID and GID, absolute paths and port. [Shell variables can override the file](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/). Clear conflicting `REDTIDE_*` values before continuing. `REDTIDE_ALLOW_SIGNUPS=` leaves signup under administrator control. Set it to `false` or `true` for an enforced choice.
+
+Set `REDTIDE_AUTO_POSTERS=true` for [automatic poster lookup](../INSTALL.md#online-posters). After editing the file, use `docker compose up -d` to recreate the service with its new environment.
 
 | Host | Container | Access |
 | --- | --- | --- |

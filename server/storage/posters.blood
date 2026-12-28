@@ -1,0 +1,204 @@
+namespace storage
+
+priv fn poster_migration() -> sql.Migration {
+    sql.Migration {
+        version: 11
+        name: "posters"
+        up: """
+            CREATE TABLE posters (
+                subject TEXT NOT NULL,
+                manual INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                year INTEGER NOT NULL,
+                requested_imdb TEXT NOT NULL,
+                source TEXT NOT NULL,
+                label TEXT NOT NULL,
+                imdb TEXT NOT NULL,
+                checked INTEGER NOT NULL,
+                jpeg BLOB NOT NULL,
+                PRIMARY KEY (subject, manual),
+                CHECK ((manual = 1 AND source IN ('upload', 'chosen')) OR (manual = 0 AND source = 'auto')),
+                CHECK (typeof(jpeg) = 'blob' AND (NOT manual OR length(jpeg) > 0))
+            );
+        """
+    }
+}
+
+@derive(Eq)
+pub struct PosterSubject {
+    pub id: i64
+    pub key: str
+    pub title: str
+    pub series: bool
+    pub year: u32
+    pub imdb: str
+    pub local: bool
+    year_from: i64
+    imdb_from: i64
+}
+
+@derive(sql.Row)
+pub struct Poster {
+    pub source: str
+    pub label: str = ""
+    pub imdb: str = ""
+    pub jpeg: Vec<u8> = []
+}
+
+priv fn folder_year(path: str, series: str) -> u32 {
+    let parts = path.split("/")
+    for i in 0..(parts.len() - 1) {
+        let (name, year) = headline(words(parts[i]).view_of())
+        if year > 0 && ((i == 1 && parts[0] == "shows") || name.eq_ignore_ascii_case(series)) { return year }
+    }
+    0
+}
+
+priv fn subject_for(row: Video) -> PosterSubject {
+    let details = read_details(row.details)
+    let year = details.series_year
+    let imdb = details.imdb.clone()
+    let local = !details.poster.is_empty()
+    let video = describe(row, move details)
+    let series = !video.series.is_empty()
+    let title = if series { move video.series } else { protocol.poster_title(video.title) }
+    let key = if series { "series:$title" } else { "movie:${row.id}" }
+    if !series { year = video.year }
+    else if year == 0 { year = folder_year(row.path, title) }
+    PosterSubject {
+        id: row.id, key: move key, title: move title, series, year, imdb: move imdb, local
+        year_from: row.id, imdb_from: row.id
+    }
+}
+
+priv fn merge_series(mut target: PosterSubject, item: PosterSubject) -> bool {
+    if target.key != item.key || !target.series { return false }
+    if target.year != 0 && item.year != 0 && target.year != item.year { return false }
+    if !target.imdb.is_empty() && !item.imdb.is_empty() && target.imdb != item.imdb { return false }
+    if target.year == 0 && item.year != 0 {
+        target.year = item.year
+        target.year_from = item.id
+    }
+    if target.imdb.is_empty() && !item.imdb.is_empty() {
+        target.imdb = item.imdb.clone()
+        target.imdb_from = item.id
+    }
+    if target.local && !item.local {
+        target.id = item.id
+        target.local = false
+    }
+    true
+}
+
+priv fn available_videos() -> sql.Query {
+    sql"""
+        SELECT id, title, relative_path AS path, 0 AS position_ms, 0 AS watched, 0 AS updated_at,
+               online AS available, details FROM library WHERE online
+    """
+}
+
+priv fn available_video(id: i64) -> sql.Query {
+    sql"${available_videos()} AND id = $id"
+}
+
+pub fn poster_subject(id: i64) -> Option<PosterSubject> needs { sql.Db } fails { sql.Error } {
+    let row = available_video(id).query_opt<Video>()? ?? return .None
+    .Some(subject_for(row))
+}
+
+@derive(sql.Row)
+priv struct PosterMatch {
+    subject: str
+    manual: bool
+    title: str
+    year: u32
+    requested_imdb: str
+}
+
+pub fn missing_posters(now: i64) -> Vec<PosterSubject> needs { sql.Db } fails { sql.Error } {
+    let subjects: Vec<PosterSubject> = []
+    let groups = Map.new<str, u64>()
+    let conflicts = Set.new<str>()
+    let items = sql"${available_videos()} ORDER BY id".query_as<Video>()?
+    for row in items {
+        let item = subject_for(row)
+        if groups.get_cloned(item.key) is .Some(i) {
+            if !merge_series(mut subjects[i], item) { let _ = conflicts.insert_str_view(item.key) }
+            continue
+        }
+        groups.insert_str_view(item.key, subjects.len())
+        subjects.push(move item)
+    }
+    let cached = sql"""
+        SELECT subject, manual, title, year, requested_imdb FROM posters
+        WHERE length(jpeg) > 0 OR checked > $now - 604800
+    """.query_as<PosterMatch>()?
+    for entry in cached {
+        let i = groups.get_cloned(entry.subject) ?? continue
+        let target = subjects[i]
+        if entry.manual || (entry.title == target.title && entry.year == target.year && entry.requested_imdb == target.imdb) {
+            let _ = groups.remove(entry.subject)
+        }
+    }
+    subjects.retain { item => !item.local && !conflicts.contains(item.key) && groups.contains(item.key) }
+    move subjects
+}
+
+pub fn poster(subject: PosterSubject) -> Option<Poster> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT source, label, imdb, jpeg FROM posters WHERE subject = ${subject.key} AND length(jpeg) > 0
+        AND (manual OR (NOT ${subject.local} AND title = ${subject.title}
+            AND (year = ${subject.year} OR ${subject.series && subject.year == 0})
+            AND (requested_imdb = ${subject.imdb} OR ${subject.series && subject.imdb.is_empty()})))
+        ORDER BY manual DESC LIMIT 1
+    """.query_opt<Poster>()?
+}
+
+priv fn store_poster(tx: sql.Tx, subject: PosterSubject, value: Poster, manual: bool, now: i64)
+    needs { sql.Db } fails { sql.Error } {
+    let _ = tx.exec(sql"""
+        INSERT OR REPLACE INTO posters(subject, manual, title, year, requested_imdb, source, label, imdb, checked, jpeg)
+        VALUES (${subject.key}, $manual, ${subject.title}, ${subject.year}, ${subject.imdb},
+                ${value.source}, ${value.label}, ${value.imdb}, $now, ${value.jpeg})
+    """)?
+}
+
+pub fn edit_poster(digest: str, subject: PosterSubject, value: Option<Poster>) -> bool
+    needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.tx_write() { mut tx =>
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        let user = tx.query_opt<User>(identity(digest, now))? ?? return false
+        if !user.admin { return false }
+        let row = tx.query_opt<Video>(available_video(subject.id))? ?? return false
+        if subject_for(row) != subject { return false }
+        if value is .Some(image) {
+            if image.jpeg.is_empty() || (image.source != "upload" && image.source != "chosen") { return false }
+            store_poster(tx, subject, image, true, now)?
+        } else {
+            let _ = tx.exec(sql"DELETE FROM posters WHERE subject = ${subject.key} AND manual")?
+        }
+        true
+    }?
+}
+
+pub fn auto_poster(subject: PosterSubject, value: Option<Poster>, now: i64) needs { sql.Db } fails { sql.Error } {
+    if subject.local { return }
+    sql.tx_write() { mut tx =>
+        let rows = tx.query_as<Video>(sql"""
+            ${available_videos()} AND id IN (${subject.id}, ${subject.year_from}, ${subject.imdb_from}) ORDER BY id
+        """)?
+        if rows.is_empty() { return }
+        let current = subject_for(rows[0])
+        for i in 1..rows.len() {
+            if !merge_series(mut current, subject_for(rows[i])) { return }
+        }
+        if current != subject { return }
+        if tx.scalar<bool>(sql"SELECT EXISTS(SELECT 1 FROM posters WHERE subject = ${subject.key} AND manual)")? { return }
+        if value is .Some(image) {
+            if image.source != "auto" || image.jpeg.is_empty() { fail sql.Error.Usage }
+            store_poster(tx, subject, image, false, now)?
+        } else {
+            store_poster(tx, subject, Poster { source: "auto" }, false, now)?
+        }
+    }?
+}

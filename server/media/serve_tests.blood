@@ -85,6 +85,10 @@ test "refuse symlinks, traversal and encoded or oversized request bodies" {
         assert request("GET /escape HTTP/1.1\r\nHost: local\r\n\r\n")?.starts_with("HTTP/1.1 404 ")
         assert request("POST /echo HTTP/1.1\r\nHost: local\r\nContent-Encoding: gzip\r\n\r\n")?.starts_with("HTTP/1.1 415 ")
         assert request("POST /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 65537\r\n\r\n")?.starts_with("HTTP/1.1 413 ")
+        let image = "/api/posters/upload/1 HTTP/1.1\r\nHost: local\r\nContent-Type: image/png\r\nContent-Length: "
+        assert request("POST ${image}8388609\r\n\r\n")?.starts_with("HTTP/1.1 413 ")
+        assert request("PUT ${image}65537\r\n\r\n")?.starts_with("HTTP/1.1 413 ")
+        assert request("POST /api/posters/upload/1 HTTP/1.1\r\nHost: local\r\nContent-Length: 65537\r\n\r\n")?.starts_with("HTTP/1.1 415 ")
         assert request("POST /echo HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n")?.starts_with("HTTP/1.1 501 ")
         assert request("POST /echo HTTP/1.1\r\nHost: local\r\nExpect: 100-continue\r\n\r\n")?.starts_with("HTTP/1.1 417 ")
         assert request("PUT /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 3\r\n\r\nabc")?.ends_with("\r\n\r\nabc")

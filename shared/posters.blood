@@ -1,0 +1,39 @@
+namespace protocol
+
+@derive(std.Json)
+pub struct PosterInfo {
+    pub source: str = ""
+    pub automatic: bool = false
+    pub label: str = ""
+    pub imdb: str = ""
+}
+
+@derive(std.Json)
+pub struct PosterQuery {
+    pub query: str
+}
+
+@derive(std.Json)
+pub struct PosterMatch {
+    pub imdb: str
+    pub title: str
+    pub year: u32 = 0
+}
+
+@derive(std.Json)
+pub struct PosterResults {
+    pub matches: Vec<PosterMatch>
+}
+
+pub fn poster_title(title: str) -> str {
+    let end = title.find(" · ") ?? title.len
+    title[0..end].trim().clone()
+}
+
+pub fn imdb_id(value: str) -> bool {
+    if value.len < 9 || value.len > 12 || !value.starts_with("tt") { return false }
+    for i in 2..value.len {
+        if !std.text.is_ascii_digit(value.byte(i)) { return false }
+    }
+    true
+}

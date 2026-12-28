@@ -153,7 +153,10 @@ priv fn movie_extra(title: str) -> str {
 }
 
 priv fn present(row: Video) -> protocol.Video {
-    let details = read_details(row.details)
+    describe(row, read_details(row.details))
+}
+
+priv fn describe(row: Video, move details: Details) -> protocol.Video {
     let parts = row.path.split("/")
     let show_folder = parts.len() >= 3 && parts[0] == "shows"
     let show = show_folder || !details.series.is_empty()

@@ -1,0 +1,11 @@
+namespace protocol
+
+@derive(Copy, Eq)
+pub enum ImageFormat { Jpeg, Png, Webp }
+
+pub fn image_format(bytes: [u8]) -> Option<ImageFormat> {
+    if bytes.len >= 3 && std.bytes.eq(bytes[0..3], b"\xff\xd8\xff") { return .Some(.Jpeg) }
+    if bytes.len >= 8 && std.bytes.eq(bytes[0..8], b"\x89PNG\r\n\x1a\n") { return .Some(.Png) }
+    if bytes.len >= 12 && std.bytes.eq(bytes[0..4], b"RIFF") && std.bytes.eq(bytes[8..12], b"WEBP") { return .Some(.Webp) }
+    .None
+}

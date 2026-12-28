@@ -1,0 +1,25 @@
+namespace redtide
+
+test "matching requires exactly one compatible title and year across the catalog date range" {
+    for year in 1888u32..2101u32 {
+        let name = "Álpha $year"
+        let target = protocol.PosterMatch { imdb: "tt1234567", title: "ÁLPHA-$year", year }
+        let sequel = protocol.PosterMatch { imdb: "tt2345678", title: "$name II", year }
+        let remake = protocol.PosterMatch { imdb: "tt3456789", title: name.clone(), year: year + 1 }
+        let candidates: Vec<protocol.PosterMatch> = [sequel, target.clone(), remake]
+        assert best_match(name, 0, candidates).is_none()
+        assert best_match(name, year + 2, candidates).is_none()
+        let original = best_match(name, year, candidates) ?? { assert false; return }
+        assert original.imdb == target.imdb && original.year == year
+        let later = best_match(name, year + 1, candidates) ?? { assert false; return }
+        assert later.imdb == "tt3456789" && later.year == year + 1
+        candidates.push(protocol.PosterMatch { imdb: "tt4567890", title: name.clone(), year })
+        assert best_match(name, year, candidates).is_none()
+        for i in 0..candidates.len() {
+            let item = candidates[i]
+            let single: Vec<protocol.PosterMatch> = [item.clone()]
+            let found = best_match(item.title, 0, single) ?? { assert false; return }
+            assert found.imdb == item.imdb
+        }
+    }
+}

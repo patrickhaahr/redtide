@@ -91,6 +91,7 @@ in
     clang
     llvmPackages_22.lld
     just
+    curl
     ffmpeg
     mpv-unwrapped
     wasmtime
@@ -108,6 +109,8 @@ in
     REDTIDE_RUNTIME = pkgs.runCommand "redtide-runtime" { } ''
       mkdir -p "$out/bin"
       ln -s ${lib.getBin pkgs.ffmpeg}/bin/{ffmpeg,ffprobe} "$out/bin/"
+      ln -s ${lib.getBin pkgs.curl}/bin/curl "$out/bin/"
+      ln -s ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt "$out/ca-bundle.crt"
       ln -s ${lib.getBin pkgs.mpv-unwrapped}/bin/mpv "$out/bin/"
       ln -s ${wasmtime}/bin/wasmtime "$out/bin/"
       ln -s ${fonts} "$out/fonts.conf"

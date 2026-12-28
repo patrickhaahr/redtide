@@ -23,11 +23,13 @@ struct State {
     timer: f64 = 0.0
     queue: Vec<Request> = []
     network: Network = .Idle
+    picker: Option<Picker> = .None
     inspection_abort: browser.Value = browser.UNDEFINED
     session: str = ""
     playback: Playback = .Idle
     generation: u32 = 0
     art: Vec<i64> = []
+    art_epoch: u32 = 0
     width: f64 = 0.0
     height: f64 = 0.0
     scale: f64 = 1.0
@@ -147,7 +149,10 @@ priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool)
                     js.set_text(doc, c"cookie", "redtide_logout=${s.session}; Path=/api; Max-Age=2592000; SameSite=Strict; Secure")
                 }
                 if path.starts_with("/api/progress/") { s.queue.retain({ pending => pending.path != path }) }
-                s.queue.push(Request { id, method, path, body })
+                let req = Request { id, method, path, body }
+                if req.method == "POST" && req.path.starts_with("/api/posters/upload/") {
+                    pick_poster(mut s, mut js, move req)
+                } else { s.queue.push(move req) }
             }
             .Load { epoch, path, start_ms, options } => load_video(mut s, mut js, handle, epoch, path, start_ms, options)
             .Configure(options) => configure(mut s, mut js, handle, options)
@@ -176,7 +181,9 @@ priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64) needs { brows
         .Now => 16.0
         .At { deadline_ns } => std.num.max(1.0, deadline_ns.to_f64() / 1000000.0 - browser.Host.now())
     }
-    if s.playback.deadline() is .Some(due_ms) {
+    let picker_due: Option<f64> = if s.picker is .Some(picker) { .Some(picker.deadline) } else { .None }
+    for due in [s.playback.deadline(), picker_due] {
+        let .Some(due_ms) = due else { continue }
         let wait = std.num.max(1.0, due_ms - browser.Host.now())
         delay = if delay == 0.0 { wait } else { std.num.min(delay, wait) }
     }

@@ -89,6 +89,7 @@ priv fn schema() -> Vec<sql.Migration> {
             name: "metadata_plugins"
             up: "CREATE TABLE enabled_plugins (id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;"
         }
+        poster_migration()
     ]
 }
 

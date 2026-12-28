@@ -1,0 +1,137 @@
+namespace redtide
+
+priv fn poster_reply(move jpeg: Vec<u8>) -> media.Transfer {
+    response(http.Response.bytes(200, move jpeg).with_content_type("image/jpeg"))
+}
+
+priv fn poster_info(subject: storage.PosterSubject, automatic: bool) -> media.Transfer needs { sql.Db } fails { sql.Error } {
+    let data = protocol.PosterInfo { automatic, source: if subject.local { "local" } else { "frame" } }
+    if storage.poster(subject)? is .Some(image) {
+        data.source = move image.source
+        data.imdb = move image.imdb
+        data.label = move image.label
+    }
+    response(http.Response.json(200, data))
+}
+
+priv fn poster_label(item: protocol.PosterMatch) -> str {
+    if item.year == 0 { return item.title.clone() }
+    "${item.title} (${item.year})"
+}
+
+priv fn valid_query(query: str) -> bool {
+    !query.is_empty() && query.len <= 240 && !query.starts_with("/") && !query.contains("\\")
+        && !query.contains("://") && !query.contains("../")
+        && !query.contains("\n") && !query.contains("\r") && !query.contains("\x00")
+}
+
+priv fn cached_choice(state: Maintenance, imdb: str) -> Option<storage.Poster> {
+    state.choices.with { mut choices =>
+        for choice in choices {
+            if choice.imdb == imdb { return .Some(choice.clone()) }
+        }
+        .None
+    }
+}
+
+priv fn load_choice(state: Maintenance, item: protocol.PosterMatch, deadline: u64) -> Lookup needs { std.sys.Process, std.sys.Clock } {
+    if cached_choice(state, item.imdb) is .Some(image) { return .Found(move image) }
+    download_poster(item.imdb, poster_label(item), "chosen", deadline)
+}
+
+priv fn search_choices(state: Maintenance, query: str, series: bool) -> media.Transfer
+    needs { std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let deadline = std.sys.Clock.now().saturating_add(10_000_000_000)
+    let items = poster_search(query, series, deadline) ?? return status(502)
+    if items.len() > 8 { items.truncate(8) }
+    let results: Vec<protocol.PosterMatch> = []
+    let failed = false
+    let next = 0u64
+    while next < items.len() {
+        scope {
+            let batch: Vec<std.tasks.Task<Lookup, std.tasks.NoError>> = []
+            let end = std.num.min(items.len(), next + 4)
+            for i in next..end {
+                let job = fork { load_choice(state, items[i], deadline) }
+                batch.push(move job)
+            }
+            for task in move batch {
+                let index = next
+                next += 1
+                match move std.tasks.Task.join_ok(move task) {
+                    .Found(image) => {
+                        state.choices.with { mut choices =>
+                            choices.retain { other => other.imdb != image.imdb }
+                            if choices.len() >= 24 { let _ = choices.remove(0) ?? return }
+                            choices.push(image.clone())
+                        }
+                        results.push(items[index].clone())
+                    }
+                    .Miss => {}
+                    .Unavailable => failed = true
+                }
+            }
+        }
+    }
+    if failed && results.is_empty() { return status(502) }
+    response(http.Response.json(200, protocol.PosterResults { matches: move results }))
+}
+
+@derive(Copy)
+priv enum Edit { Search, Choose, Upload, Reset }
+
+priv fn poster_api(req: http.Request, path: str, digest: str, state: Maintenance) -> media.Transfer
+    needs { sql.Db, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { sql.Error } {
+    if req.method() is .Get | .Head {
+        let prefix = "/api/posters/preview/"
+        if path.starts_with(prefix) {
+            let imdb = path[prefix.len..]
+            if !protocol.imdb_id(imdb) { return status(400) }
+            let image = cached_choice(state, imdb) ?? return status(404)
+            return poster_reply(move image.jpeg)
+        }
+        let id = item_id(path, "/api/posters/") ?? return status(404)
+        return poster_info(storage.poster_subject(id)? ?? return status(404), state.auto_posters)?
+    }
+    if !(req.method() is .Post) { return status(405) }
+    let (id, action) = if item_id(path, "/api/posters/search/") is .Some(id) { (id, Edit.Search) }
+        else if item_id(path, "/api/posters/choose/") is .Some(id) { (id, Edit.Choose) }
+        else if item_id(path, "/api/posters/upload/") is .Some(id) { (id, Edit.Upload) }
+        else if item_id(path, "/api/posters/reset/") is .Some(id) { (id, Edit.Reset) }
+        else { return status(404) }
+    let subject = storage.poster_subject(id)? ?? return status(404)
+    let change: Option<storage.Poster> = match action {
+        .Search => {
+            let input = req.json<protocol.PosterQuery>() ?? return status(400)
+            let query = input.query.trim()
+            if !valid_query(query) { return status(400) }
+            if state.searching.swap(true, .AcqRel) { return status(429) }
+            defer state.searching.store(false, .Release)
+            return search_choices(state, query, subject.series)
+        }
+        .Choose => {
+            let item = req.json<protocol.PosterMatch>() ?? return status(400)
+            if !protocol.imdb_id(item.imdb) { return status(400) }
+            .Some(cached_choice(state, item.imdb) ?? return status(410))
+        }
+        .Upload => {
+            let mime = req.header("Content-Type") ?? return status(415)
+            let format = match mime {
+                "image/jpeg" => protocol.ImageFormat.Jpeg
+                "image/png" => protocol.ImageFormat.Png
+                "image/webp" => protocol.ImageFormat.Webp
+                _ => return status(415)
+            }
+            let bytes = req.body_bytes()
+            if bytes.len > 8_388_608 { return status(413) }
+            if protocol.image_format(bytes) != .Some(format) { return status(422) }
+            if state.uploading.swap(true, .AcqRel) { return status(429) }
+            defer state.uploading.store(false, .Release)
+            let jpeg = previews.poster_image(bytes) ?? return status(422)
+            .Some(storage.Poster { source: "upload", jpeg: move jpeg })
+        }
+        .Reset => .None
+    }
+    if !storage.edit_poster(digest, subject, change)? { return status(409) }
+    poster_info(subject, state.auto_posters)?
+}

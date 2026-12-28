@@ -78,7 +78,7 @@ priv fn pages(b: Browse, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn search(b: Browse, mut v: ui.View<Msg>, width: f32) {
+priv fn search(query: str, mut v: ui.View<Msg>, width: f32, posters: bool = false) {
     let style = v.style(ui.Style {
         bg: .Some(ui.Color.srgb(26, 32, 46, 1.0)), border: .Some(ui.Color.srgb(100, 111, 133, 1.0))
         border_w: 1.0, radius: 12.0
@@ -94,9 +94,15 @@ priv fn search(b: Browse, mut v: ui.View<Msg>, width: f32) {
         align: .Center, style, w: .Fixed(width), pad: ui.Insets { left: 14.0, right: 0.0, top: 0.0, bottom: 0.0 }
     }) { mut v =>
         icon(mut v, .Search, muted())
-        v.field("query", "Search library", b.query, spec) { move value => .Search(move value) }
+        if posters {
+            v.field("query", "Poster search", query, spec) { move value => .Posters(.Query(move value)) }
+            v.on_key(.Enter, ui.Mods {}, .Posters(.Search))
+            if !query.is_empty() { icon_button(mut v, "clear", "Clear search", .Clear, .Posters(.Query("")), false) }
+            return
+        }
+        v.field("query", "Search library", query, spec) { move value => .Search(move value) }
         v.on_key(.Escape, ui.Mods {}, .Search(""))
-        if !b.query.is_empty() { icon_button(mut v, "clear", "Clear search", .Clear, .Search(""), false) }
+        if !query.is_empty() { icon_button(mut v, "clear", "Clear search", .Clear, .Search(""), false) }
     }
 }
 
@@ -152,7 +158,7 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
         }
         if browsing && inline { filters(m.browse, mut v, content) }
         v.space()
-        if browsing && wide { search(m.browse, mut v, std.num.min(360.0, content - if inline { 816.0 } else { 380.0 })) }
+        if browsing && wide { search(m.browse.query, mut v, std.num.min(360.0, content - if inline { 816.0 } else { 380.0 })) }
         if m.session is .Library {
             navigation_icon(mut v, "refresh", "Refresh", .Refresh, .Refresh)
             if content >= (if inline { 1330.0 } else { 900.0 }) {
@@ -163,7 +169,7 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
         button(mut v, "logout", "Sign out", if content < 360.0 { 78.0 } else { 88.0 }, .Logout, false)
     }
     if browsing {
-        if !wide { search(m.browse, mut v, content) }
+        if !wide { search(m.browse.query, mut v, content) }
         if !inline { filters(m.browse, mut v, content) }
     }
     if available && m.library.indexing {
@@ -198,6 +204,10 @@ priv fn empty_library(m: Model, mut v: ui.View<Msg>) {
 
 priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
     let content = std.num.min(1620.0, width - 2.0 * std.num.max(pad, width * 0.038))
+    if !(m.posters.phase is .Closed) {
+        poster_view(m, mut v, std.num.min(836.0, content))
+        return
+    }
     let available = m.session is .Library && !m.library.items.is_empty()
     let compact = v.height() < 460.0
     let roomy = width >= 760.0

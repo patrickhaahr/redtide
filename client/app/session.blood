@@ -43,6 +43,15 @@ priv fn request(mut m: Model, method: str, path: str, move body: str) -> u32 {
     m.next_id
 }
 
+pub fn inspection_path(path: str) -> bool {
+    path.starts_with("/api/info/") || path.starts_with("/api/posters/search/")
+}
+
+pub fn active_inspection(m: Model) -> Option<u32> {
+    if m.session is .Library && m.posters.phase is .Pending { id, job: .Search } { return .Some(id) }
+    m.inspection
+}
+
 pub fn start(restore: bool = true) -> Model {
     let m = Model { session: .SignIn }
     if restore { refresh(mut m) }
@@ -121,6 +130,7 @@ priv fn clear_session(mut m: Model, notice: str) {
     m.probe = .None
     m.preferences_requests.clear()
     m.settings = SettingsState {}
+    m.posters = PosterEditor {}
     m.options = Options {}
     m.info = protocol.Info { duration_ms: 0, direct: false }
     m.warning = ""
@@ -157,6 +167,7 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
         else if status != 204 { m.warning = "Could not save your preferences." }
         return
     }
+    if poster_response(mut m, id, status, body) { return }
     if settings_response(mut m, id, status, body) { return }
     if m.probe == .Some(id) {
         m.probe = .None
@@ -223,6 +234,8 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
                 }
             }
             m.session = .Library
+            m.posters = PosterEditor {}
+            m.art_epoch += 1
             m.browse.location = .Library
             update_tiles(mut m.browse, m.library.items)
         }

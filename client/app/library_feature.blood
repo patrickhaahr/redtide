@@ -38,7 +38,8 @@ priv fn feature_action(mut v: ui.View<Msg>, key: str, text: str, kind: Icon, wid
 priv fn feature_actions(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32) {
     let item = m.library.items[tile.index]
     let home = home_screen(m.browse)
-    let play_width: f32 = if width < 340.0 { 116.0 } else { 134.0 }
+    let edit = !home && m.library.admin && item.available
+    let play_width: f32 = if edit && width < 340.0 { 100.0 } else if width < 340.0 { 116.0 } else { 134.0 }
     v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
         if item.available {
             feature_action(mut v, "play", play_label(item), .Play, play_width, .Select(tile.index), true)
@@ -50,7 +51,13 @@ priv fn feature_actions(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32) {
                 feature_action(mut v, "details", "Details", .Info, 116.0, .Detail(tile.index), false)
             }
         } else if item.available {
-            mark_button(mut v, tile.index, item, std.num.min(166.0, width - play_width - 10.0))
+            let edit_width: f32 = if width < 276.0 { 80.0 } else { 108.0 }
+            let reserved = if edit { edit_width + 10.0 } else { 0.0 }
+            mark_button(mut v, tile.index, item, std.num.min(166.0, width - play_width - 10.0 - reserved))
+            if edit {
+                button(mut v, "poster", if width < 276.0 { "Poster" } else { "Edit poster" }, edit_width,
+                    .Posters(.Open(tile.index)), false, "Edit poster")
+            }
         } else {
             button(mut v, "retry", "Refresh library", 154.0, .Refresh, false)
         }

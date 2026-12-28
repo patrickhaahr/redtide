@@ -12,7 +12,8 @@ Use Blood for the application, including the browser bridge. Share the UI and pl
 | Player | Audio selection, embedded captions and SRT/ASS/SSA sidecars, subtitle timing, volume, mute, speed, keyboard and fullscreen controls |
 | Subtitles | Auto burns styled and supported bitmap tracks on the server. Client and Server overrides persist per viewer. A failed burn retries once without captions. |
 | Episodes | Season browsing, watched state, manual completion, next episode and optional autoplay |
-| Library | Film and series details, shelves, local NFO fields and JPEG artwork, frame extraction, search and optional [metadata plugins](plugins/README.md) |
+| Library | Film and series details, shelves, local NFO fields and artwork, frame extraction, search and optional [metadata plugins](plugins/README.md) |
+| Posters | Optional automatic Cinemeta matching, IMDb ID and title search, browser image uploads and shared corrections with restore |
 | Delivery | Direct byte ranges, compatible track copying, video size limits, VA-API with software fallback and accurate converted seeks |
 | Operations | Multiple roots, periodic scans, offline folders, device and stream activity, storage totals, verified daily snapshots and restore |
 | Packaging | Native Nix package, NixOS user service and [Docker Compose](deploy/compose.md) for a private x86-64 Linux host |
@@ -31,7 +32,7 @@ Follow the [verification guide](.agents/skills/verify-redtide/SKILL.md) with gen
 - [x] Use a Pixel 7a for playback, caption selection, Home and return, landscape, episode progression and library access through private HTTPS. The playback run used a forwarded fixture. The private HTTPS check covered sign-in and the mounted library.
 - [ ] Verify playback through private HTTPS on the final phone build, audible output on physical speakers and interruptions from calls. The final testing scope uses the emulator and the Pixel checks already completed.
 
-Online metadata providers, iOS and TV packaging, downloads, watch parties, recommendations and music or photo libraries are outside this release.
+iOS and TV packaging, downloads, watch parties, recommendations and music or photo libraries are outside this release.
 
 ## Foundation milestones
 

@@ -72,7 +72,15 @@ shows/Coast/Season 01/Coast S01E01.en.forced.srt
 shows/Coast/Season 01/Coast S01E01.ja.ass
 ```
 
-Redtide reads local NFO fields including title, plot, premiere or air date, season and episode. It also recognizes `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. With no artwork, it extracts frames on demand. No external metadata account is needed. Keep the SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
+Redtide reads local NFO fields including title, plot, premiere or air date, season and episode. It also recognizes `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. Keep the SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
+
+### Posters
+
+Open a movie or series as an administrator and select **Edit poster**. Search [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) by title or IMDb ID, then select a preview to save it. In a desktop or mobile browser, **Upload image** also accepts JPEG, PNG or WebP up to 8 MiB. A change applies to all viewers and the entire series. **Restore default** removes your choice. Refresh other open clients to see the change.
+
+Redtide uses your selection first, then local artwork, an automatic match and finally a frame from the video. For local artwork, use `poster.jpg`, `folder.png`, `cover.webp`, a matching filename such as `Orbit-poster.jpg`, or a relative NFO reference such as `<thumb aspect="poster">art/cover.jpg</thumb>`. Put series metadata in `tvshow.nfo`. Local images and media stay read-only. Saved choices and automatic covers are normalized to 480 × 720 JPEGs in SQLite and included in backups.
+
+Turn on [automatic lookup](INSTALL.md#online-posters) to fill gaps after a scan. Redtide prefers a validated IMDb ID such as `<uniqueid type="imdb">tt1375666</uniqueid>`. Otherwise it requires one matching title and checks the release year when available. It leaves ambiguous results alone. A changed title, year or ID triggers another lookup. Other misses are retried after seven days. No API key is required.
 
 ## Metadata plugins
 

@@ -48,6 +48,43 @@ priv fn next_request(listener: std.os.Fd, deadline: u64) -> http.Socket
     http.Socket.from_fd(std.sys.Net.accept(listener)?)?
 }
 
+priv fn submit_action(mut client: Client, mut model: app.Model, move msg: app.Msg) needs { std.sys.Fs } {
+    let _ = app.on(mut model, move msg, .new())
+    assert model.outbox.len() == 1
+    let .Request { id, method, path, body } = model.outbox.pop() ?? { assert false; return } else { assert false; return }
+    submit(mut client, mut model, id, method, path, move body)
+}
+
+test "leaving a stalled poster search frees the worker for progress and playback" {
+    provide { Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let client = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")
+        defer close(move client)
+        let model = app.start()
+        app.response(mut model, 1, 200, "{\"username\":\"Ava\",\"admin\":true,\"items\":[{\"id\":12,\"title\":\"Flight\",\"position_ms\":0}]}")
+        let _ = app.on(mut model, .Posters(.Open(0)), .new())
+        app.response(mut model, 2, 200, "{}")
+        model.outbox.clear()
+        submit_action(mut client, mut model, .Posters(.Search))
+        let deadline = std.sys.Clock.now() + 2000000000
+        let stalled = next_request(listener, deadline)?
+        defer stalled.close()
+        assert stalled.read_line_str(4096, deadline)? == .Some("POST /api/posters/search/12 HTTP/1.1")
+        let _ = app.on(mut model, .Back, .new())
+        let _ = poll(mut client, mut model)
+        submit_action(mut client, mut model, .Mark(0))
+        let save = next_request(listener, deadline)?
+        defer save.close()
+        assert save.read_line_str(4096, deadline)? == .Some("PUT /api/progress/12 HTTP/1.1")
+        save.write_all("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n", deadline)?
+        submit_action(mut client, mut model, .Select(0))
+        let opening = next_request(listener, deadline)?
+        defer opening.close()
+        assert opening.read_line_str(4096, deadline)? == .Some("GET /api/info/12 HTTP/1.1")
+    }
+}
+
 test "a new opening skips queued metadata and cancels the previous movie while waiting for headers" {
     provide { Live } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?

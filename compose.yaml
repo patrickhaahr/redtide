@@ -6,6 +6,7 @@ services:
     command: [serve, library.sqlite, /media, "${REDTIDE_PORT:-8787}"]
     environment:
       - REDTIDE_ALLOW_SIGNUPS
+      - REDTIDE_AUTO_POSTERS
     network_mode: host
     init: true
     read_only: true

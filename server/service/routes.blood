@@ -73,7 +73,8 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
         }
     }
     if !same_origin(req) { return status(403) }
-    if !read && req.header("Content-Type") != .Some("application/json") { return status(415) }
+    let upload = method is .Post && item_id(path, "/api/posters/upload/").is_some()
+    if !read && !upload && req.header("Content-Type") != .Some("application/json") { return status(415) }
     let now = wall_seconds()
     if path == "/api/signup" {
         if read {
@@ -98,6 +99,10 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
         return if logout { cookie("", 0, "") } else { status(401) }
     }
     if path == "/api/session" && read { return status(204) }
+    if path.starts_with("/api/posters/") {
+        if !user.admin { return status(403) }
+        return poster_api(req, path, digest, state)?
+    }
     if path == "/api/library" && read {
         let pending = !state.indexed.try_wait()
         if pending && std.sys.Clock.now() < state.partial_after {
@@ -147,6 +152,8 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
     if read && resource(path) is .Some((id, kind)) {
         let item = storage.find(id)? ?? return status(404)
         if !item.online { return status(503) }
+        if kind is .Poster && storage.poster_subject(id)? is .Some(subject)
+            && storage.poster(subject)? is .Some(image) { return poster_reply(move image.jpeg) }
         return serve_item(req, item.root, cache, item, kind, probes)
     }
     if method is .Put && item_id(path, "/api/progress/") is .Some(id) {
@@ -175,7 +182,9 @@ priv layer Server(db: str, cache_root: str, dummy: str, state: Maintenance, web_
 
     fn artwork(req: http.Request) -> bool {
         if !(req.method() is .Get | .Head) { return false }
-        let (_, kind) = resource(std.bytes.to_str(req.path()) ?? return false) ?? return false
+        let path = std.bytes.to_str(req.path()) ?? return false
+        if path.starts_with("/api/posters/preview/") { return true }
+        let (_, kind) = resource(path) ?? return false
         kind is .Poster | .Backdrop | .Artwork
     }
 

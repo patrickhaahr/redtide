@@ -84,13 +84,14 @@ priv const ART_BAND: u32 = 1_000_000_000
 priv const BACKDROP: i64 = 1_000_000_000_000
 
 @derive(Copy)
-priv enum ArtworkKind { Poster, Frame, Backdrop }
+priv enum ArtworkKind { Poster, Frame, Backdrop, Candidate }
 
 priv fn art_slot(index: u64, kind: ArtworkKind) -> u32 {
     let band: u32 = match kind {
         .Poster => 0
         .Frame => 1
         .Backdrop => 2
+        .Candidate => 3
     }
     band * ART_BAND + index.to_u32() + 2
 }
@@ -99,9 +100,16 @@ pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
     let offset = slot_id % ART_BAND
     if offset < 2 || !(m.session is .Library) { return .None }
     let index = offset.to_u64() - 2
+    if slot_id / ART_BAND == 3 {
+        if index >= m.posters.matches.len() { return .None }
+        let imdb = m.posters.matches[index].imdb
+        if !protocol.imdb_id(imdb) { return .None }
+        let encoded = std.num.parse_i64("1${imdb[2..]}") ?? return .None
+        return .Some(-BACKDROP - encoded)
+    }
     if index >= m.library.items.len() { return .None }
     let item = m.library.items[index]
-    if !item.available || item.id <= 0 { return .None }
+    if !item.available || item.id <= 0 || item.id >= BACKDROP { return .None }
     match slot_id / ART_BAND {
         0 => .Some(-item.id)
         1 => .Some(item.id)
@@ -111,6 +119,10 @@ pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
 }
 
 pub fn art_path(id: i64) -> str {
+    if id < -BACKDROP {
+        let encoded = "${-BACKDROP - id}"
+        return "/api/posters/preview/tt${encoded[1..]}"
+    }
     if id < 0 { return "/api/poster/${-id}" }
     if id >= BACKDROP { return "/api/backdrop/${id - BACKDROP}" }
     "/api/art/$id"
@@ -140,10 +152,11 @@ priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f
     let shape = v.style(ui.Style { radius, clip_children: true })
     v.stack("cover", ui.Box { w: .Fixed(w), h: .Fixed(h), style: shape }) { mut v =>
         let image = for art in m.artwork {
-            if art.item_id == id { break art.image }
+            if art.epoch == m.art_epoch && art.item_id == id { break art.image }
         } else { ui.ImageId.none() }
         if image.is_none() {
-            seascape(mut v, w, h, m.library.items[index].id.to_u64(), backdrop)
+            let seed = if kind is .Candidate || index >= m.library.items.len() { index } else { m.library.items[index].id.to_u64() }
+            seascape(mut v, w, h, seed, backdrop)
         } else {
             v.image("frame", ui.Size { w, h }, image)
         }

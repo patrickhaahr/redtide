@@ -14,6 +14,12 @@ At desktop and phone widths, fill Search library one letter at a time with Orbit
 
 Start with a second folder supplied before the port. Hide and show that folder in Settings. Rename only that scratch folder, rescan, and check offline entries cannot play. Put it back and confirm that refresh recovers the original progress.
 
+## Poster checks
+
+On a private copy of the fixture, add a JPEG, PNG or WebP beside the movie and reference it by relative path from its NFO. Check that the signed-in poster URL serves JPEG. Open **Edit poster** as ava, upload a different image in a browser and confirm the new cover survives a restart. Cancel the picker and try an invalid image. Both should leave the last saved cover intact. Restore the default and verify that the local image returns. Check that lou sees the shared artwork without any edit controls or access to the admin routes.
+
+For online verification use only public sample titles in a separate disposable library. Give the fixture movie the title Inception and year 2010 and use Sherlock and 2010 in the show NFO. Start with `REDTIDE_AUTO_POSTERS=true`. Expect one match per title and a single series cover shared by both episodes. On a phone layout and desktop, search by title and by `tt1475582`, select a different series poster and confirm both episodes change. Verify **Restore default** and the same session after restart. Disable automatic lookup for other fixtures.
+
 ## Mobile web scrolling
 
 Use a private library with at least 24 movies. Enable touch before loading the page at 390 × 844. On Movies, drag from a poster, hold still for 200 ms and release. The poster should stay put. Flick up and check that the cards keep moving after release, then slow to a stop. Tap during the glide to stop without opening a title. Tap again to open the visible card and use Back to restore the row. Search for Orbit and expect the results to start at the top.

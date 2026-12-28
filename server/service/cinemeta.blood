@@ -1,0 +1,161 @@
+namespace redtide
+
+@derive(std.Json)
+priv struct Meta {
+    id: str
+    name: str
+    @std.Json(rename: "type") kind: str
+    @std.Json(rename: "releaseInfo") released: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct Catalog {
+    metas: Vec<Meta>
+}
+
+@derive(std.Json)
+priv struct Metadata {
+    meta: Meta
+}
+
+priv fn remote_get(url: str, limit: u64, deadline: u64, fallback: str = "") -> Option<Vec<u8>> needs { std.sys.Process, std.sys.Clock } {
+    for target in [url.clone(), fallback.clone()] {
+        if target.is_empty() { break }
+        let left = deadline.saturating_sub(std.sys.Clock.now())
+        if left < 100_000_000 { break }
+        let cmd = std.sys.command("curl")
+        cmd.args = [
+            "--disable", "--silent", "--globoff", "--proto", "=https", "--noproxy", "*",
+            "--connect-timeout", "3", "--max-time", "5", "--max-filesize", "$limit",
+            "--user-agent", "Redtide/1.0", "--write-out", "%{response_code}", "--url", target.clone()
+        ]
+        cmd.stderr = .Null
+        cmd.timeout_ns = std.num.min(left, 6_000_000_000)
+        let result = std.sys.run_bytes(cmd, limit + 3) ?? return .None
+        if result.truncated || result.timed_out || result.status != (.Code { code: 0 }) { return .None }
+        let bytes = move result.stdout
+        if bytes.len() < 3 { return .None }
+        let end = bytes.len() - 3
+        let status = bytes.view_of()[end..]
+        if std.bytes.eq(status, b"307") { continue }
+        if std.bytes.eq(status, b"404") { return .Some([]) }
+        if !std.bytes.eq(status, b"200") || end == 0 { return .None }
+        bytes.truncate(end)
+        return .Some(move bytes)
+    }
+    .None
+}
+
+priv fn poster_search(query: str, series: bool, deadline: u64) -> Option<Vec<protocol.PosterMatch>>
+    needs { std.sys.Process, std.sys.Clock } {
+    if !valid_query(query) { return .None }
+    let kind = if series { "series" } else { "movie" }
+    let term = ""
+    std.enc.push_percent(mut term, query.replace("/", " "), .Component)
+    let direct = protocol.imdb_id(query)
+    let path = if direct { "meta/$kind/$term" } else { "catalog/$kind/top/search=$term" }
+    let reply = remote_get("https://v3-cinemeta.strem.io/$path.json", 1048576, deadline) ?? return .None
+    if reply.is_empty() { return .Some([]) }
+    let entries: Vec<Meta> = if direct {
+        let data = std.json.decode_bytes<Metadata>(reply.view_of()) ?? return .None
+        [move data.meta]
+    } else {
+        let data = std.json.decode_bytes<Catalog>(reply.view_of()) ?? return .None
+        move data.metas
+    }
+    let matches: Vec<protocol.PosterMatch> = []
+    for entry in move entries {
+        if entry.kind != kind || !protocol.imdb_id(entry.id) || entry.name.is_empty() || entry.name.len > 512 { continue }
+        if matches.any({ item => item.imdb == entry.id }) { continue }
+        let date = entry.released ?? ""
+        let year = if date.len >= 4 { std.num.parse_u32(date[0..date.floor_char_boundary(4)]) ?? 0 } else { 0u32 }
+        matches.push(protocol.PosterMatch { imdb: move entry.id, title: move entry.name, year })
+    }
+    .Some(move matches)
+}
+
+priv fn poster_name(title: str) -> str {
+    let name = ""
+    let lower = title.lower()
+    for cp: u32 in lower.chars() {
+        let c = std.text.Char(cp)
+        if std.text.is_alphanumeric(c) { name.push_char(c) }
+    }
+    name
+}
+
+priv fn best_match(title: str, year: u32, results: Vec<protocol.PosterMatch>) -> Option<protocol.PosterMatch> {
+    let wanted = poster_name(title)
+    if wanted.is_empty() { return .None }
+    let found: Option<protocol.PosterMatch> = .None
+    for result in results {
+        if year != 0 && result.year != year { continue }
+        if poster_name(result.title) != wanted { continue }
+        if found.is_some() { return .None }
+        found = .Some(result.clone())
+    }
+    move found
+}
+
+priv enum Lookup { Miss, Unavailable, Found(storage.Poster) }
+
+priv fn download_poster(imdb: str, label: str, source: str, deadline: u64) -> Lookup needs { std.sys.Process, std.sys.Clock } {
+    if !protocol.imdb_id(imdb) { return .Miss }
+    let path = "poster/medium/$imdb/img"
+    let bytes = remote_get("https://images.metahub.space/$path", 8_388_608, deadline, "https://live.metahub.space/$path") ?? return .Unavailable
+    if bytes.is_empty() { return .Miss }
+    let jpeg = previews.poster_image(bytes.view_of(), deadline.saturating_sub(std.sys.Clock.now())) ?? {
+        if std.sys.Clock.now() >= deadline { return .Unavailable }
+        return .Miss
+    }
+    .Found(storage.Poster { source: source.clone(), label: label.clone(), imdb: imdb.clone(), jpeg: move jpeg })
+}
+
+priv fn lookup(subject: storage.PosterSubject) -> Lookup needs { std.sys.Process, std.sys.Clock } {
+    let deadline = std.sys.Clock.now().saturating_add(20_000_000_000)
+    let imdb = subject.imdb.clone()
+    let label = ""
+    if !protocol.imdb_id(imdb) {
+        let title = subject.title.trim()
+        if !valid_query(title) || poster_name(title).is_empty() { return .Miss }
+        let results = poster_search(title, subject.series, deadline) ?? return .Unavailable
+        let item = best_match(title, subject.year, results) ?? return .Miss
+        label = poster_label(item)
+        imdb = move item.imdb
+    }
+    download_poster(imdb, label, "auto", deadline)
+}
+
+priv fn fill_posters(state: Maintenance) needs { sql.Db, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let scan = 0i64
+    let resume_after = 0i64
+    while !std.tasks.scope_cancelled() {
+        let current = state.last_scan.load(.Acquire)
+        if current > 0 && current != scan {
+            scan = current
+            let failures = 0u32
+            let pending = storage.missing_posters(wall_seconds()) ?? []
+            pending.sort_by { a, b => a.id.cmp(b.id) }
+            let start = pending.find_index({ item => item.id > resume_after }) ?? 0
+            resume_after = 0
+            for offset in 0..pending.len() {
+                if std.tasks.scope_cancelled() { return }
+                let subject = pending[(start + offset) % pending.len()]
+                let image: Option<storage.Poster> = match move lookup(subject) {
+                    .Miss => .None
+                    .Found(value) => .Some(move value)
+                    .Unavailable => {
+                        failures += 1
+                        if failures >= 3 { resume_after = subject.id; break }
+                        std.tasks.sleep(std.time.millis(5000)) ?? return
+                        continue
+                    }
+                }
+                failures = 0
+                storage.auto_poster(subject, image, wall_seconds()) ?? break
+                std.tasks.sleep(std.time.millis(700)) ?? return
+            }
+        }
+        std.tasks.sleep(std.time.millis(2000)) ?? return
+    }
+}

@@ -60,7 +60,7 @@ fn request(origin: str, token: str, id: u32, method: str, path: str, move body: 
     }
     if !anonymous && !token.is_empty() { req.headers.set("Cookie", "redtide=$token")? }
     let operation: Operation = if anonymous && verb is .Post { .Login }
-        else if path.starts_with("/api/info/") { .Inspection(id) }
+        else if app.inspection_path(path) { .Inspection(id) }
         else if verb is .Get { .Read }
         else { .Write }
     Request { id, operation, http: move req }

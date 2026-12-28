@@ -11,6 +11,7 @@ pub service Routes {
 }
 
 priv const READ_TIMEOUT_NS: u64 = 10_000_000_000
+priv const UPLOAD_TIMEOUT_NS: u64 = 30_000_000_000
 priv const WRITE_TIMEOUT_NS: u64 = 30_000_000_000
 priv const MAX_BODY: u64 = 65536
 priv const CHUNK_SIZE: u64 = 65536
@@ -97,14 +98,24 @@ priv fn refusal(head: http.RequestHead, bytes: [u8]) -> Option<u16> {
     if head.upgrade { return .Some(400) }
     if head.chunked { return .Some(501) }
     if head.expect_continue { return .Some(417) }
-    if head.content_length > MAX_BODY { return .Some(413) }
+    if head.content_length > MAX_BODY {
+        let path: str = http.path(bytes, head)
+        let prefix = "/api/posters/upload/"
+        if !(head.method is .Post) || head.content_length > 8_388_608 || !path.starts_with(prefix)
+            || (std.num.parse_i64(path[prefix.len..]) ?? 0) <= 0 { return .Some(413) }
+        let span = http.header(bytes, head, "Content-Type") ?? return .Some(415)
+        let start = span.off.to_u64()
+        let mime = std.bytes.to_str(bytes[start..start + span.len.to_u64()]) ?? return .Some(415)
+        if mime != "image/jpeg" && mime != "image/png" && mime != "image/webp" { return .Some(415) }
+    }
     if (try http.header(bytes, head, "Content-Encoding")) is .Ok(_) { return .Some(415) }
     .None
 }
 
 priv fn read_request(mut peer: http.Socket) -> Option<http.Request>
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
-    let deadline = std.sys.Clock.now().saturating_add(READ_TIMEOUT_NS)
+    let started = std.sys.Clock.now()
+    let deadline = started.saturating_add(READ_TIMEOUT_NS)
     let rx = std.bytes.Bytes.new()
     let scan: u64 = 0
     let (head, end) = loop {
@@ -121,6 +132,9 @@ priv fn read_request(mut peer: http.Socket) -> Option<http.Request>
     if refusal(head, rx.view_of()) is .Some(code) {
         deliver(mut peer, .Reply(http.Response.status(code)), head.method is .Head)
         return .None
+    }
+    if head.method is .Post && http.path(rx.view_of(), head).starts_with("/api/posters/upload/") {
+        deadline = started.saturating_add(UPLOAD_TIMEOUT_NS)
     }
     let total = end + head.content_length
     while rx.len() < total {

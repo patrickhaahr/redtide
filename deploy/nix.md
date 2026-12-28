@@ -42,7 +42,7 @@ Choose **one** of the following ways to run Redtide.
 ^$server serve $db $media 8787
 ```
 
-Pass additional absolute media directories before the port, in priority order. To force a signup policy for this process, prefix the command with `REDTIDE_ALLOW_SIGNUPS=false` or `REDTIDE_ALLOW_SIGNUPS=true`. Leave it unset for administrator control.
+Pass additional absolute media directories before the port, in priority order. To force a signup policy for this process, prefix the command with `REDTIDE_ALLOW_SIGNUPS=false` or `REDTIDE_ALLOW_SIGNUPS=true`. Leave it unset for administrator control. For [automatic poster lookup](../INSTALL.md#online-posters), prefix the server command with `REDTIDE_AUTO_POSTERS=true`.
 
 Open [the web player](http://127.0.0.1:8787/) or run `./out/nix/bin/redtide 8787` on a Wayland desktop with Vulkan. [Verify the installation](../INSTALL.md#verify-the-installation) from another terminal. Ctrl+C stops the foreground server.
 
@@ -72,12 +72,13 @@ modules = [
       mediaDirectories = [ "/mnt/media" ];
       port = 8787;
       allowSignups = null;
+      autoPosters = false;
     };
   }
 ];
 ```
 
-The unit runs only for that existing Linux user and skips startup until `~/.local/share/redtide/library.sqlite` exists. Lingering starts the user manager at boot without a desktop login. Use absolute quoted strings for media paths. [Choose a signup policy](../INSTALL.md#signup-policy) before allowing remote devices.
+The unit runs only for that existing Linux user and skips startup until `~/.local/share/redtide/library.sqlite` exists. Lingering starts the user manager at boot without a desktop login. Use absolute quoted strings for media paths. [Choose a signup policy](../INSTALL.md#signup-policy) before allowing remote devices. Set `autoPosters = true;` to [fill missing movie and series posters online](../INSTALL.md#online-posters).
 
 ### Build and activate
 

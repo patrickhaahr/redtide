@@ -119,9 +119,11 @@ priv fn run(args: [str], state: view Maintenance) -> u8
             scope {
                 let scan = fork { indexing(state) }
                 let copies = fork { snapshots(db, state) }
+                let posters = fork { if state.auto_posters { fill_posters(state) } }
                 media.serve(listener)
                 std.tasks.Task.join_ok(move scan)
                 std.tasks.Task.join_ok(move copies)
+                std.tasks.Task.join_ok(move posters)
             }
         }
     }
@@ -145,7 +147,17 @@ pub fn main() -> u8 {
         } else { .None }
         let bundled = std.sys.Env.var_non_empty("REDTIDE_PLUGIN_ROOT") ?? "out/plugins"
         let local = if args.len() > 1 { std.path.join(std.path.parent(args[1]) ?? "", "plugins") } else { "" }
-        let state = maintenance(forced, bundled, local)
+        let auto_posters = if args.len() > 0 && args[0] == "serve" {
+            match std.sys.Env.var_non_empty("REDTIDE_AUTO_POSTERS") {
+                .None | .Some("false") => false
+                .Some("true") => true
+                _ => {
+                    std.sys.Stdio.eprintln("REDTIDE_AUTO_POSTERS must be true, false or empty.")
+                    return 2
+                }
+            }
+        } else { false }
+        let state = maintenance(forced, bundled, local, auto_posters)
         defer close_maintenance(move state)
         run(args.view_of(), state) catch {
             std.sys.IoError { kind, path, .. } => {

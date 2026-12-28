@@ -1,0 +1,115 @@
+namespace redtide
+
+priv fn post_image(token: str, kind: str, bytes: [u8], headers: str = "") -> http.Response needs { media.Routes, std.sys.Fs } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str("POST /api/posters/upload/1 HTTP/1.1\r\nHost: local\r\nCookie: redtide=$token\r\n$headers")
+    rx.push_str("Content-Type: $kind\r\nContent-Length: ${bytes.len}\r\n\r\n")
+    rx.push_bytes(bytes)
+    let scan = 0u64
+    let .Whole { req } = http.next_request(rx.view_of(), mut scan, 8_388_608) else {
+        assert false
+        return http.Response.status(500)
+    }
+    let probes = previews.ProbeCache.new()
+    defer previews.ProbeCache.close(move probes)
+    match move media.Routes.handle(http.Request.from_wire(req, move rx), probes) {
+        .Static(value) => value.into_response(65536)
+        .Convert { file, burn, .. } => {
+            media.close_burn(move burn)
+            std.sys.Fs.close_quiet(move file)
+            assert false
+            http.Response.status(500)
+        }
+    }
+}
+
+priv fn read_poster_info(reply: http.Response) -> protocol.PosterInfo fails { sql.Error } {
+    assert reply.status == 200 && reply.header("Cache-Control") == .Some("private, no-store")
+    std.json.decode_bytes<protocol.PosterInfo>(reply.body.as_bytes()) ?? fail sql.Error.Decode
+}
+
+priv fn change_poster(owner: str, viewer: str) needs { media.Routes, std.sys.Fs, std.sys.Process, sql.Db }
+    fails { sql.Error, std.sys.IoError } {
+    assert api("GET /api/poster/1").status == 401
+    for route in ["GET /api/posters/1", "GET /api/posters/preview/tt123x567",
+        "POST /api/posters/reset/1", "POST /api/posters/search/1", "POST /api/posters/choose/1"] {
+        assert api(route).status == 401
+        assert api(route, viewer).status == 403
+        assert api(route, owner, "", "Origin: https://other\r\n").status == 403
+    }
+    let invalid = std.json.encode(protocol.PosterMatch { imdb: "tt123x567", title: "Shore" })
+    assert api("GET /api/posters/preview/tt123x567", owner).status == 400
+    assert api("POST /api/posters/choose/1", owner, invalid).status == 400
+    assert api("POST /api/posters/search/1", owner, std.json.encode(protocol.PosterQuery { query: "" })).status == 400
+    let subject = storage.poster_subject(1)? ?? fail sql.Error.NotFound
+    assert read_poster_info(api("GET /api/posters/1", owner))?.source == "frame"
+    let original = api("GET /api/poster/1", viewer)
+    assert original.status == 200 && original.content_type == "image/jpeg"
+    for (codec, kind, pattern) in [
+        ("mjpeg", "image/jpeg", "color=c=red:s=240x320")
+        ("png", "image/png", "testsrc2=s=1280x720")
+        ("libwebp", "image/webp", "color=c=blue:s=240x320")
+    ] {
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-v", "error", "-f", "lavfi", "-i", pattern.clone(), "-frames:v", "1",
+            "-threads", "1", "-c:v", codec.clone(), "-f", "image2pipe", "pipe:1"]
+        cmd.timeout_ns = 10_000_000_000
+        let image = std.sys.run_bytes(cmd, 8_388_608)?
+        assert image.status == (.Code { code: 0 }) && !image.truncated && !image.timed_out
+        let bytes = image.stdout.view_of()
+        if kind == "image/png" { assert bytes.len > 65536 }
+        assert post_image("", kind, bytes).status == 401
+        assert post_image(viewer, kind, bytes).status == 403
+        assert post_image(owner, kind, bytes, "Sec-Fetch-Site: cross-site\r\n").status == 403
+        assert post_image(owner, "application/octet-stream", bytes).status == 415
+        assert read_poster_info(post_image(owner, kind, bytes))?.source == "upload"
+        let wrong = if kind == "image/png" { "image/jpeg" } else { "image/png" }
+        assert post_image(owner, wrong, bytes).status == 422
+        assert post_image(owner, kind, bytes[0..bytes.len - 1]).status == 422
+        assert post_image(owner, kind, b"not an image").status == 422
+        assert read_poster_info(api("GET /api/posters/1", owner))?.source == "upload"
+        let current = api("GET /api/poster/1", viewer)
+        assert current.status == 200 && current.content_type == "image/jpeg"
+        let saved = storage.poster(subject)? ?? fail sql.Error.NotFound
+        assert saved.source == "upload" && protocol.image_format(saved.jpeg.view_of()) == .Some(.Jpeg)
+        assert std.bytes.eq(current.body.as_bytes(), saved.jpeg.view_of())
+        assert !std.bytes.eq(current.body.as_bytes(), original.body.as_bytes())
+        assert previews.poster_image(bytes) == .Some(move saved.jpeg)
+    }
+    assert read_poster_info(api("POST /api/posters/reset/1", owner))?.source == "frame"
+    assert storage.poster(subject)? is .None
+    let reset = api("GET /api/poster/1", viewer)
+    assert reset.status == 200 && std.bytes.eq(reset.body.as_bytes(), original.body.as_bytes())
+}
+
+priv fn poster_routes(root: str, hash: str, state: view Maintenance)
+    needs { std.sys.Fs, std.sys.Clock, sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Process, std.tasks.Tasks }
+    fails { sql.Error, std.sys.IoError } {
+    provide { Server("$root/library.db", "$root/.art", hash, state, "out/web") } {
+        change_poster(sign_in("owner"), sign_in("viewer"))?
+    }
+}
+
+test "only same-origin administrators can replace a shared poster and restore the original frame" {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv, credentials.Sodium, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        credentials.init()?
+        let dir = std.r#test.TempDir.with_prefix("redtide-poster-routes")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-v", "error", "-f", "lavfi", "-i", "color=s=160x90:r=8:d=2", "-threads", "1", "-c:v", "libx264", "$root/Shore.mp4"]
+        cmd.timeout_ns = 10_000_000_000
+        let _ = std.sys.Process.run(cmd)?
+        let db = "$root/library.db"
+        provide { sql.sqlite.Open(db, readers: 2) } {
+            storage.migrate(db)?
+            let hash = credentials.hash("pass")?
+            assert storage.create_user("owner", hash)? && storage.create_user("viewer", hash)?
+            catalog.prepare_folders([root.clone()])?
+            catalog.scan_folders()?
+            let state = maintenance()
+            defer close_maintenance(move state)
+            poster_routes(root, hash, state)?
+        }
+    }
+}

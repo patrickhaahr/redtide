@@ -38,6 +38,14 @@ Use the hidden terminal prompt when a person is present. For agent-driven setup,
 
 Explicit settings lock the in-app control. Removing the override restores the saved policy after restart or container recreation. Closing signup leaves existing accounts and sessions intact.
 
+## Online posters
+
+Automatic lookup is off on new installations. Set `services.redtide.autoPosters = true;` on NixOS or `REDTIDE_AUTO_POSTERS=true` for Compose or a foreground process to enable it. Apply the configuration and restart the service or recreate the container. No inbound port or provider key is needed.
+
+For missing covers, Redtide sends the movie or series title to [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) and checks the year locally. An IMDb ID from the NFO skips title search. The server downloads artwork by ID from MetaHub over HTTPS. Only identifiers and searches leave the server for this feature. Manual searches contact these services even when automatic lookup is off. Local artwork, uploads and previously saved posters work offline.
+
+Check **Edit poster** on a movie and a series as an administrator. [Poster controls and file formats](README.md#posters)
+
 ## Verify the installation
 
 Run on the server after startup, in a second terminal for a foreground install. These checks do not need credentials or change state.

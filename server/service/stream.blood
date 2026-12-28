@@ -93,10 +93,13 @@ priv fn art_reply(req: http.Request, file: std.os.Fd, cache: ArtCache, identity:
 
 priv fn artwork(req: http.Request, file: std.os.Fd, cache: ArtCache, item: storage.Stored, kind: Resource)
     -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
-    if !(kind is .Artwork) && move catalog.cover(item.root, item.path, kind is .Poster) is .Some(cover) {
+    if !(kind is .Artwork) && !item.details.is_empty()
+        && move catalog.cover(item.root, item.path, kind is .Poster, item.details) is .Some(cover) {
         defer std.sys.Fs.close_quiet(move cover)
         if (try catalog.fingerprint(cover, item.path)) is .Ok(key)
-            && move art_reply(req, cover, cache, key, kind, .Jpeg) is .Some(reply) { return move reply }
+            && (try std.sys.Fs.read_exact_at(cover, 0, 12)) is .Ok(header)
+            && previews.image_source(header.view_of()) is .Some(source)
+            && move art_reply(req, cover, cache, key, kind, source) is .Some(reply) { return move reply }
     }
     art_reply(req, file, cache, item.identity, kind, .Video) ?? return status(404)
 }

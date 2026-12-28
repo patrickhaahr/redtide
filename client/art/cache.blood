@@ -13,6 +13,7 @@ linear struct Loader {
 pub linear struct Cache {
     priv origin: str
     priv token: str = ""
+    priv art_epoch: u32 = 0
     priv loaders: Vec<Loader>
     priv visible: Vec<i64> = []
 }
@@ -41,7 +42,8 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
     -> bool needs { ui.WindowHost } {
     let changed = false
     cache.visible.clear()
-    if cache.token != token {
+    if cache.token != token || cache.art_epoch != model.art_epoch {
+        cache.art_epoch = model.art_epoch
         changed = retain(mut model, host, cache.visible)
         for i in 0..cache.loaders.len() {
             if !(cache.loaders[i].load is .Idle) { cache.loaders[i].load = .Discarding }
@@ -63,7 +65,7 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
         let .Ok(reply) = cache.loaders[i].replies.try_recv() else { continue }
         if cache.loaders[i].load is .Fetching(id) && cache.visible.contains(id) {
             let texture = upload(host, move reply)
-            model.artwork.push(app.Artwork { item_id: id, image: texture })
+            model.artwork.push(app.Artwork { item_id: id, image: texture, epoch: cache.art_epoch })
             if !texture.is_none() { changed = true }
         }
         cache.loaders[i].load = .Idle

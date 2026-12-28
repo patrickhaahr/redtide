@@ -46,6 +46,10 @@ priv fn name(surface: ui.web.Surface<app.Msg>, node: ui.engine.A11yNode) -> str 
     std.text.from_utf8_slice(names[start..start + node.label_len.to_u64()]) ?? ""
 }
 
+priv fn search_field(label: str) -> bool {
+    label == "Search library" || label == "Poster search"
+}
+
 priv fn create(mut js: browser.Scope, node: ui.engine.A11yNode, label: str, listener: browser.Value)
     -> browser.Value needs { browser.Host } {
     let field = node.role == ui.engine.Role.TextField.raw()
@@ -54,7 +58,7 @@ priv fn create(mut js: browser.Scope, node: ui.engine.A11yNode, label: str, list
     js.set_text(el, c"id", "ui-${node.id}")
     if field {
         let password = label == "Password" || label == "Current password" || label == "New password"
-        let search = label == "Search library"
+        let search = search_field(label)
         js.set_text(el, c"type", if password { "password" } else if search { "search" } else { "text" })
         js.set_text(el, c"name", if password { "password" } else if search { "search" } else { "username" })
         js.set_text(el, c"autocomplete", if label == "New password" { "new-password" } else if password { "current-password" } else if search { "off" } else { "username" })
@@ -101,9 +105,9 @@ fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
         if !js.same(el, before) { let _ = js.call(form, c"insertBefore", [el, before]) }
         before = js.get(el, c"nextElementSibling")
         if node.role == ui.engine.Role.TextField.raw() {
-            js.set_text(el, c"placeholder", if label == "Search library" || s.height < 420.0 { label } else { "" })
+            js.set_text(el, c"placeholder", if search_field(label) || s.height < 420.0 { label } else { "" })
         }
-        if label == "Username" || label == "Search library" {
+        if label == "Username" || search_field(label) {
             let names = s.surface.win.a11y.curr.name_bytes()
             let start = node.value_at.to_u64()
             let text = std.text.from_utf8_slice(names[start..start + node.value_len.to_u64()]) ?? ""
@@ -138,8 +142,10 @@ priv fn target_id(mut js: browser.Scope, el: browser.Value) -> u64 needs { brows
     std.num.parse_u64(id.strip_prefix("ui-") ?? "") ?? 0
 }
 
-priv fn edit(mut s: State, mut js: browser.Scope, el: browser.Value) needs { browser.Host } {
-    if js.read_text(el, c"type") == "range" {
+priv fn edit(mut s: State, mut js: browser.Scope, kind: str, el: browser.Value) needs { browser.Host } {
+    let control = js.read_text(el, c"type")
+    if control == "file" { return picker_event(mut s, mut js, kind, el) }
+    if control == "range" {
         let value = js.read(el, c"valueAsNumber")
         if js.read_text(el, c"ariaLabel") == "Volume" {
             let _ = app.on(mut s.model, .Volume(value.to_u32()), ui.Cmds.new<app.Msg>())
@@ -226,6 +232,10 @@ priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { b
             let _ = js.call(event, c"preventDefault", [])
             if name == "search" {
                 let _ = js.call(target, c"blur", [])
+                if js.read_text(target, c"ariaLabel") == "Poster search" {
+                    let _ = app.on(mut s.model, .Posters(.Search), ui.Cmds.new<app.Msg>())
+                    s.surface.win.invalidate()
+                }
             } else {
                 let form = js.element("controls")
                 let query = js.text("input[type=password]")
@@ -284,9 +294,9 @@ fn input(mut s: State, mut js: browser.Scope, kind: str, event: browser.Value) -
             let _ = step(mut s, ui.engine.EV_KEY, 0, 27, 0)
         }
         "keydown" => key(mut s, mut js, event)
-        "input" | "change" => {
+        "input" | "change" | "cancel" => {
             let target = js.get(event, c"target")
-            edit(mut s, mut js, target)
+            edit(mut s, mut js, kind, target)
         }
         "click" => {
             let target = js.get(event, c"target")

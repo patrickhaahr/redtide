@@ -124,7 +124,11 @@ priv fn discover(root: str, previous: storage.Snapshot = .{}) -> Scan needs { st
                     index_nfo(mut sidecars, folder, dir, item.name)
                     continue
                 }
-                let title = video_name(item.name) ?? continue
+                let title = video_name(item.name) ?? {
+                    index_image(mut sidecars, dir, item.name)
+                    continue
+                }
+                if dir.is_empty() { sidecars.root_videos += 1 }
                 let path = std.path.join(dir, item.name)
                 let source = std.path.join(full, item.name)
                 let stat = std.sys.Fs.stat(source) catch {
@@ -147,11 +151,15 @@ priv fn discover(root: str, previous: storage.Snapshot = .{}) -> Scan needs { st
             }
         }
     }
-    if inspect_root(root)? != mount { fail std.sys.IoError { kind: .WouldBlock, path: root.clone() } }
     files.sort_by { a, b => a.path.cmp(b.path) }
     let seen: Set<str> = Set.new()
     files.retain { file => seen.insert_str_view(file.identity) }
-    for i in 0..files.len() { files[i].details = local_details(sidecars, files[i].path) }
+    let checks = ImageChecks { root: root.clone() }
+    for i in 0..files.len() {
+        if std.tasks.scope_cancelled() { fail std.sys.IoError { kind: .WouldBlock, path: root.clone() } }
+        files[i].details = local_details(sidecars, files[i].path, mut checks)
+    }
+    if inspect_root(root)? != mount { fail std.sys.IoError { kind: .WouldBlock, path: root.clone() } }
     Scan { files: move files, marked }
 }
 

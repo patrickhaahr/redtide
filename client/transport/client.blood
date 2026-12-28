@@ -152,7 +152,7 @@ priv fn forget(mut client: Client) needs { std.sys.Fs } {
     std.text.zeroize(mut client.token)
 }
 
-priv fn select_movie(client: Client, id: Option<u32>) {
+priv fn select_inspection(client: Client, id: Option<u32>) {
     client.flight.with_mutex { mut flight => flight.wanted = id }
 }
 
@@ -161,7 +161,7 @@ pub fn submit(mut client: Client, mut model: app.Model, id: u32, method: str, pa
     let built: Option<Request> = try request(client.origin, client.token, id, method, path, move body, .Some(model.device.clone()))
     if path == "/api/logout" { forget(mut client) }
     if move built is .Some(req) {
-        if req.operation is .Inspection(_) { select_movie(client, model.inspection) }
+        if req.operation is .Inspection(_) { select_inspection(client, app.active_inspection(model)) }
         if client.outstanding >= ORDINARY_LIMIT && !(final_save && path.starts_with("/api/progress/")) {
             http.internal.zeroize_client_request(mut req.http)
             app.response(mut model, id, 0, "")
@@ -179,7 +179,7 @@ pub fn submit(mut client: Client, mut model: app.Model, id: u32, method: str, pa
 }
 
 pub fn poll(mut client: Client, mut model: app.Model) -> bool needs { std.sys.Fs } {
-    if pending(client) { select_movie(client, model.inspection) }
+    if pending(client) { select_inspection(client, app.active_inspection(model)) }
     let changed = false
     while client.replies.try_recv() is .Ok(reply) {
         client.outstanding -= 1

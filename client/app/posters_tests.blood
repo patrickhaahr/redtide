@@ -1,0 +1,44 @@
+namespace app
+
+test "late poster saves refresh artwork exactly once without changing the new screen or session" {
+    for scenario in 0..96u32 {
+        let m = signed_in()
+        m.web = scenario % 3 == 0
+        send(mut m, .Posters(.Open(0)))
+        response(mut m, m.next_id, 200, "{}")
+        send(mut m, .Posters(.Search))
+        response(mut m, m.next_id, 200, "{\"matches\":[{\"imdb\":\"tt0000001\",\"title\":\"Flight\"}]}")
+        let action: PosterAction = match scenario % 3 {
+            0 => .Upload
+            1 => .Choose(0)
+            _ => .Reset
+        }
+        send(mut m, .Posters(move action))
+        let id = m.next_id
+        assert m.posters.phase is .Pending { id: pending, .. } && pending == id
+        send(mut m, if scenario / 3 % 2 == 0 { .Back } else { .Escape })
+        assert m.posters.phase is .Closed && !pending_upload(m, id)
+        let destination = scenario / 6 % 4
+        match destination {
+            1 => send(mut m, .Posters(.Open(0)))
+            2 => send(mut m, .Select(0))
+            3 => send(mut m, .Logout)
+            _ => {}
+        }
+        let status: u16 = match scenario / 24 {
+            0 => 200
+            1 => 401
+            2 => 499
+            _ => 0
+        }
+        let epoch = m.art_epoch
+        let prior = announcement(m)
+        let latest = m.next_id
+        let expected = if status == 200 && destination != 3 { epoch + 1 } else { epoch }
+        response(mut m, id, status, "{}")
+        assert m.art_epoch == expected
+        response(mut m, id, 200, "{}")
+        assert m.art_epoch == expected
+        assert announcement(m) == prior && m.next_id == latest
+    }
+}

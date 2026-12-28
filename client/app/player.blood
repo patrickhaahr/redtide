@@ -42,6 +42,7 @@ pub enum Msg {
     Mark(u64)
     Settings
     Manage(Manage)
+    Posters(PosterAction)
     Menu(Menu)
     Volume(u32)
     Louder
@@ -76,6 +77,7 @@ pub enum Msg {
 pub struct Artwork {
     pub item_id: i64
     pub image: ui.ImageId
+    pub epoch: u32 = 0
 }
 
 @derive(Copy)
@@ -92,6 +94,8 @@ pub struct Model {
     pub info: protocol.Info = protocol.Info { duration_ms: 0, direct: false }
     pub options: Options = Options {}
     pub artwork: Vec<Artwork> = []
+    pub art_epoch: u32 = 0
+    posters: PosterEditor = PosterEditor {}
     pub fullscreen_available: bool = false
     pub fullscreen: bool = false
     browse: Browse = Browse {}
@@ -164,6 +168,10 @@ pub fn seek(mut m: Model, position_ms: u64) {
 }
 
 priv fn transition(mut m: Model, msg: Msg) {
+    if !(m.posters.phase is .Closed) && msg is .Back | .Escape {
+        replace_editor(mut m.posters, PosterEditor {})
+        return
+    }
     match msg {
         .Username(value) => if m.session is .SignIn { m.username = value.clone() }
         .Password(change) => if m.session is .SignIn { password_edit(mut m.password, change) }
@@ -179,6 +187,7 @@ priv fn transition(mut m: Model, msg: Msg) {
         .Login => login(mut m)
         .Logout => if m.session is .Library | .Unavailable | .Settings {
             m.settings = SettingsState {}
+            m.posters = PosterEditor {}
             m.saves.clear()
             m.session = .SigningOut(request(mut m, "POST", "/api/logout", ""))
         }
@@ -193,6 +202,7 @@ priv fn transition(mut m: Model, msg: Msg) {
         }
         .Settings => if m.session is .Library { open_settings(mut m) }
         .Manage(change) => if m.session is .Settings { manage(mut m, change) }
+        .Posters(action) => poster_action(mut m, action)
         .Mark(index) => mark(mut m, index)
         .Autoplay => if m.session is .Settings | .Watching(_) {
             m.library.preferences.autoplay = !m.library.preferences.autoplay

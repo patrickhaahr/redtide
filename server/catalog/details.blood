@@ -2,10 +2,14 @@ namespace catalog
 
 priv struct Sidecars {
     entries: Map<str, storage.Details> = Map.new()
+    images: Map<str, str> = Map.new()
+    root_videos: u64 = 0
 }
 
-priv fn nfo_field(mut details: storage.Details, tag: str, value: str) {
+priv fn nfo_field(mut details: storage.Details, tags: [str], attr: str, value: str) {
     if value.is_empty() { return }
+    let root = tags[0]
+    let tag = tags[tags.len - 1]
     match tag {
         "title" => details.title = std.text.join(value[0..value.floor_char_boundary(512)].split_whitespace(), " ")
         "plot" | "description" | "outline" => {
@@ -18,10 +22,23 @@ priv fn nfo_field(mut details: storage.Details, tag: str, value: str) {
             if date.year < 1888 || date.year > 2100 { return }
             details.released = value.clone()
             details.year = date.year.to_u32()
+            if root == "tvshow" && tag == "premiered" { details.series_year = details.year }
         }
         "year" => {
             let year = std.num.parse_u32(value) ?? return
-            if year >= 1888 && year <= 2100 && details.year == 0 { details.year = year }
+            if year < 1888 || year > 2100 { return }
+            if details.year == 0 { details.year = year }
+            if root == "tvshow" && details.series_year == 0 { details.series_year = year }
+        }
+        "id" | "imdbid" | "uniqueid" => {
+            if root == "episodedetails" || !protocol.imdb_id(value) { return }
+            if !attr.eq_ignore_ascii_case("imdb") && (!attr.is_empty() || tag == "uniqueid") { return }
+            if tag != "id" || details.imdb.is_empty() { details.imdb = value.clone() }
+        }
+        "thumb" | "poster" => {
+            if tag == "thumb" && !attr.eq_ignore_ascii_case("poster") && (!attr.is_empty() || !details.poster.is_empty()) { return }
+            let path = value.strip_prefix("./") ?? value.clone()
+            if safe_image(path) { details.poster = move path }
         }
         _ => ()
     }
@@ -33,6 +50,7 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
     scanner.finish()
     let tags: Vec<str> = []
     let value = ""
+    let attr = ""
     let closed = false
     let result = storage.Details {}
     loop {
@@ -47,12 +65,19 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
                 let name = std.bytes.to_str(token.qualified(bytes)) ?? return .None
                 if tags.is_empty() && name != "movie" && name != "tvshow" && name != "episodedetails" { return .None }
                 tags.push(name.clone())
-                if tags.len() == 2 { value = "" }
+                if tags.len() == 2 {
+                    value = ""
+                    let key = if name == "thumb" { "aspect" } else { "type" }
+                    attr = if token.attr(bytes, key) is .Some(a) { a.value(bytes) } else { "" }
+                }
+                if tags.len() == 3 && tags[1] == "art" && name == "poster" { value = "" }
             }
             .EndTag => {
-                let name = tags.pop() ?? return .None
-                if !std.bytes.eq(token.qualified(bytes), name) { return .None }
-                if tags.len() == 1 { nfo_field(mut result, name, value.trim()) }
+                if tags.is_empty() || !std.bytes.eq(token.qualified(bytes), tags[tags.len() - 1]) { return .None }
+                if tags.len() == 2 || (tags.len() == 3 && tags[1] == "art" && tags[2] == "poster") {
+                    nfo_field(mut result, tags.view_of(), attr, value.trim())
+                }
+                let _ = tags.pop() ?? return .None
                 if tags.is_empty() { closed = true }
             }
             .Text | .Cdata => {
@@ -79,9 +104,19 @@ priv fn index_nfo(mut files: Sidecars, folder: std.os.Fd, dir: str, name: str) n
     files.entries.insert(std.path.join(dir, name), move data)
 }
 
-priv fn inherit_details(mut result: storage.Details, source: storage.Details, series: bool) {
-    if series { result.series = source.title.clone() }
-    else if result.title.is_empty() { result.title = source.title.clone() }
+priv fn inherit_details(mut result: storage.Details, files: Sidecars, dir: str, source: storage.Details, series: bool, mut checks: ImageChecks)
+    needs { std.sys.Fs } {
+    if series {
+        result.series = source.title.clone()
+        result.imdb = source.imdb.clone()
+        result.series_year = source.series_year
+    } else {
+        if result.title.is_empty() { result.title = source.title.clone() }
+        if result.imdb.is_empty() { result.imdb = source.imdb.clone() }
+    }
+    if result.poster.is_empty() && !source.poster.is_empty() {
+        result.poster = indexed_image(files, std.path.join(dir, source.poster), mut checks)
+    }
     if result.description.is_empty() { result.description = source.description.clone() }
     if result.year == 0 {
         result.year = source.year
@@ -89,56 +124,27 @@ priv fn inherit_details(mut result: storage.Details, source: storage.Details, se
     }
 }
 
-priv fn local_details(files: Sidecars, path: str) -> str {
-    if files.entries.is_empty() { return "" }
+priv fn local_details(files: Sidecars, path: str, mut checks: ImageChecks) -> str needs { std.sys.Fs } {
+    if files.entries.is_empty() && files.images.is_empty() { return "" }
     let dir = std.path.parent(path) ?? return ""
     let result = storage.Details {}
     if files.entries.get_view(std.path.with_extension(path, "nfo") ?? return "") is .Some(data) {
-        inherit_details(mut result, data, false)
+        inherit_details(mut result, files, dir, data, false, mut checks)
     }
     if files.entries.get_view(std.path.join(dir, "movie.nfo")) is .Some(data) {
-        inherit_details(mut result, data, false)
+        inherit_details(mut result, files, dir, data, false, mut checks)
     }
+    if path.starts_with("shows/") { result.imdb = "" }
     loop {
         if files.entries.get_view(std.path.join(dir, "tvshow.nfo")) is .Some(data) {
-            inherit_details(mut result, data, true)
+            inherit_details(mut result, files, dir, data, true, mut checks)
             break
         }
         dir = std.path.parent(dir) ?? break
     }
-    if result.title.is_empty() && result.series.is_empty() && result.description.is_empty() && result.year == 0 { return "" }
+    if result.poster.is_empty() { result.poster = indexed_art(files, path, true, mut checks) }
+    result.fanart = indexed_art(files, path, false, mut checks)
+    if result.title.is_empty() && result.series.is_empty() && result.description.is_empty() && result.year == 0
+        && result.imdb.is_empty() && result.poster.is_empty() && result.fanart.is_empty() { return "" }
     std.json.encode(result)
-}
-
-priv fn jpeg(folder: std.os.Fd, name: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
-    let path = "/proc/self/fd/${folder.borrow().raw_fd()}/$name"
-    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
-    if (try std.sys.Fs.stat_fd(file)) is .Ok(stat) && stat.kind is .File && stat.len >= 3 && stat.len <= 16_777_216
-        && (try std.sys.Fs.read_exact_at(file, 0, 3)) is .Ok(header) && std.bytes.eq(header.view_of(), b"\xff\xd8\xff") {
-        return .Some(move file)
-    }
-    std.sys.Fs.close_quiet(move file)
-    .None
-}
-
-pub fn cover(root: str, path: str, poster: bool) -> Option<std.os.Fd> needs { std.sys.Fs } {
-    if !std.path.is_normalized(path) || path.starts_with("/") || path.starts_with("../") { return .None }
-    let stem = std.path.with_extension(std.path.file_name(path) ?? return .None, "") ?? return .None
-    let role = if poster { "poster" } else { "fanart" }
-    let dir = std.path.parent(path) ?? return .None
-    let first = true
-    loop {
-        let folder = open_dir(root, dir) ?? return .None
-        defer std.sys.Fs.close_quiet(move folder)
-        if first {
-            for name in ["$stem-$role.jpg", "$stem.$role.jpg"] {
-                if move jpeg(folder, name) is .Some(file) { return .Some(move file) }
-            }
-            if poster && move jpeg(folder, "$stem.jpg") is .Some(file) { return .Some(move file) }
-            first = false
-        }
-        if move jpeg(folder, "$role.jpg") is .Some(file) { return .Some(move file) }
-        dir = std.path.parent(dir) ?? return .None
-        if dir.is_empty() || dir == "movies" || dir == "shows" { return .None }
-    }
 }

@@ -1,0 +1,256 @@
+namespace storage
+
+priv fn picked_poster() -> Poster {
+    Poster { source: "chosen", label: "Orbit (2018)", imdb: "tt1234567", jpeg: [255, 216, 255, 0, 217] }
+}
+
+priv fn matched_poster() -> Poster {
+    Poster { source: "auto", label: "Orbit", imdb: "tt2345678", jpeg: [255, 216, 255, 1, 217] }
+}
+
+test "poster overrides follow the exact series when the active episode changes and recheck the session on writes" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        assert create_user("ava", "one")? && create_user("lou", "two")?
+        create_session(1, "owner", 0, 100)?
+        create_session(2, "viewer", 0, 100)?
+        let pilot = File {
+            path: "shows/Orbit (2018)/S01E01.mkv", title: "S01E01", identity: "one"
+            details: std.json.encode(Details { year: 2019 })
+        }
+        let later = File {
+            path: "shows/Orbit (2018)/S02E02.mkv", title: "S02E02", identity: "two"
+            details: std.json.encode(Details { year: 2020 })
+        }
+        let other = File { path: "shows/orbit/S01E01.mkv", title: "S01E01", identity: "lower" }
+        let files = [pilot, later, other]
+        rescan(files)?
+        let rows = list(1)?
+        assert rows.len() == 3 && missing_posters(0)?.len() == 2
+        let id = sql"SELECT id FROM media WHERE identity = 'one'".scalar<i64>()?
+        let first = poster_subject(id)? ?? fail sql.Error.NotFound
+        assert first.series && first.title == "Orbit" && first.year == 2018
+        auto_poster(first, .Some(matched_poster()), 0)?
+        assert !edit_poster("viewer", first, .Some(picked_poster()))?
+        assert edit_poster("owner", first, .Some(picked_poster()))?
+        auto_poster(first, .None, 1)?
+        rescan(files[1..3])?
+        assert poster_subject(id)? is .None && !edit_poster("owner", first, .None)?
+        let active = sql"SELECT id FROM media WHERE identity = 'two'".scalar<i64>()?
+        let next = poster_subject(active)? ?? fail sql.Error.NotFound
+        assert next.id != first.id && next.key == first.key && next.year == 2018
+        let selected = poster(next)? ?? fail sql.Error.NotFound
+        assert selected.source == "chosen" && selected.label == "Orbit (2018)" && selected.imdb == "tt1234567"
+        assert selected.jpeg == picked_poster().jpeg
+        let missing = missing_posters(1)?
+        assert missing.len() == 1 && missing[0].title == "orbit"
+        revoke("owner")?
+        assert !edit_poster("owner", next, .None)?
+        create_session(1, "again", 0, 100)?
+        assert edit_poster("again", next, .None)?
+        assert (poster(next)? ?? fail sql.Error.NotFound).jpeg == matched_poster().jpeg
+        offline(1)?
+        assert poster_subject(active)? is .None && missing_posters(1)?.is_empty()
+        assert !edit_poster("again", next, .Some(picked_poster()))?
+    }
+}
+
+test "identically named movies keep separate posters across moves and episode dates never date a series" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let id = populate()?
+        let files = [
+            film()
+            File { path: "Archive/Orbit.mp4", identity: "second", ..film() }
+            File {
+                path: "shows/Orbit/S03E01.mp4", title: "S03E01", identity: "episode"
+                details: std.json.encode(Details { year: 2020, released: "2020-03-03" })
+            }
+        ]
+        rescan(files)?
+        assert missing_posters(0)?.len() == 3
+        let original = poster_subject(id)? ?? fail sql.Error.NotFound
+        auto_poster(original, .Some(matched_poster()), 0)?
+        files[0].path = "Moved/Orbit.mp4"
+        rescan(files)?
+        let moved = poster_subject(id)? ?? fail sql.Error.NotFound
+        assert moved == original && (poster(moved)? ?? fail sql.Error.NotFound).source == "auto"
+        let missing = missing_posters(1)?
+        assert missing.len() == 2 && missing[0].series != missing[1].series
+        for item in missing {
+            assert item.title == "Orbit" && item.year == 0 && item.key != original.key && poster(item)? is .None
+        }
+    }
+}
+
+test "poster searches forget stale hits and misses and preserve local artwork beneath a manual upload" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let id = populate()?
+        create_session(1, "owner", 0, 100)?
+        let original = poster_subject(id)? ?? fail sql.Error.NotFound
+        assert !original.series && original.title == "Orbit"
+        auto_poster(original, .None, 20)?
+        assert poster(original)? is .None && missing_posters(604819)?.is_empty()
+        assert missing_posters(604820)?.len() == 1
+        let files = [film()]
+        let metadata = Details { year: 2020 }
+        files[0].details = std.json.encode(metadata)
+        rescan(files)?
+        let dated = missing_posters(21)?[0]
+        assert dated.id == id && dated.year == 2020 && dated.key == original.key
+        assert !edit_poster("owner", original, .Some(picked_poster()))?
+        auto_poster(dated, .Some(matched_poster()), 21)?
+        assert missing_posters(604830)?.is_empty()
+        metadata.imdb = "tt3456789"
+        files[0].details = std.json.encode(metadata)
+        rescan(files)?
+        let identified = missing_posters(22)?[0]
+        assert identified.imdb == metadata.imdb && poster(identified)? is .None
+        auto_poster(identified, .Some(matched_poster()), 22)?
+        metadata.poster = "Orbit.jpg"
+        files[0].details = std.json.encode(metadata)
+        rescan(files)?
+        let local = poster_subject(id)? ?? fail sql.Error.NotFound
+        assert local.local && poster(local)? is .None && missing_posters(23)?.is_empty()
+        assert edit_poster("owner", local, .Some(Poster { source: "upload", jpeg: [255, 216, 255, 2, 217] }))?
+        assert (poster(local)? ?? fail sql.Error.NotFound).source == "upload"
+        assert edit_poster("owner", local, .None)? && poster(local)? is .None
+        metadata.poster = ""
+        metadata.title = "Renamed"
+        files[0].details = std.json.encode(metadata)
+        rescan(files)?
+        let renamed = missing_posters(24)?[0]
+        assert renamed.key == original.key && renamed.title == "Renamed" && poster(renamed)? is .None
+    }
+}
+
+test "version ten libraries retain IDs and poster selections across restart and recovery" {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-posters")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db = std.path.join(std.r#test.TempDir.path(dir), "library.db")
+        let restored = "${db}.restored"
+        let id = provide { sql.sqlite.Open(db, readers: 2) } {
+            let changes = schema()
+            apply(db, changes.view_of()[0..10])?
+            let media = populate()?
+            create_session(1, "owner", 0, 100)?
+            migrate(db)?
+            assert std.sys.Fs.exists("${db}.v10.bak")?
+            check_library(media)?
+            let series = File {
+                path: "shows/Reef (2017)/S01E04.mkv", title: "S01E04", identity: "reef"
+                details: std.json.encode(Details { series: "Coral", year: 2022, series_year: 2018, imdb: "tt1234567" })
+            }
+            rescan([film(), series])?
+            let show = poster_subject(list(1)?[0].id)? ?? fail sql.Error.NotFound
+            assert show.series && show.title == "Coral" && show.year == 2018 && show.imdb == "tt1234567"
+            auto_poster(show, .None, 0)?
+            let subject = poster_subject(media)? ?? fail sql.Error.NotFound
+            auto_poster(subject, .Some(matched_poster()), 0)?
+            assert edit_poster("owner", subject, .Some(picked_poster()))?
+            media
+        }
+        provide { sql.sqlite.Open(db, readers: 2) } {
+            migrate(db)?
+            let subject = poster_subject(id)? ?? fail sql.Error.NotFound
+            assert (poster(subject)? ?? fail sql.Error.NotFound).jpeg == picked_poster().jpeg
+            assert missing_posters(1)?.is_empty()
+            restore(backup(db, true)?, restored)?
+        }
+        provide { sql.sqlite.Open(restored, readers: 2) } {
+            migrate(restored)?
+            let subject = poster_subject(id)? ?? fail sql.Error.NotFound
+            assert (poster(subject)? ?? fail sql.Error.NotFound).jpeg == picked_poster().jpeg
+            assert !edit_poster("owner", subject, .None)?
+            create_session(1, "fresh", 0, 100)?
+            assert edit_poster("fresh", subject, .None)?
+            assert (poster(subject)? ?? fail sql.Error.NotFound).jpeg == matched_poster().jpeg
+            assert missing_posters(1)?.is_empty() && missing_posters(604800)?.len() == 1
+        }
+    }
+}
+
+test "one episode with local artwork cannot hide missing series artwork on its siblings" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let files = [
+            File {
+                title: "S01E01", path: "shows/Coast/S01E01.mkv", identity: "pilot"
+                details: std.json.encode(Details { poster: "shows/Coast/S01E01-poster.jpg" })
+            }
+            File { title: "S01E02", path: "shows/Coast/S01E02.mkv", identity: "sequel" }
+        ]
+        rescan(files)?
+        let missing = missing_posters(1)?
+        assert missing.len() == 1 && !missing[0].local && missing[0].title == "Coast"
+        auto_poster(missing[0], .Some(matched_poster()), 2)?
+        assert missing_posters(3)?.is_empty()
+        let pilot = sql"SELECT id FROM media WHERE identity = 'pilot'".scalar<i64>()?
+        assert poster(poster_subject(pilot)? ?? fail sql.Error.NotFound)? is .None
+        assert poster(missing[0])? is .Some(_)
+    }
+}
+
+test "a series search combines sibling metadata and its poster covers every compatible episode" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let files = [
+            File { title: "S01E01", path: "shows/Orbit/S01E01.mkv", identity: "blank" }
+            File { title: "S01E02", path: "shows/Orbit (2018)/S01E02.mkv", identity: "dated" }
+            File {
+                title: "S01E03", path: "shows/Orbit/S01E03.mkv", identity: "identified"
+                details: std.json.encode(Details { imdb: "tt2345678" })
+            }
+        ]
+        rescan(files[0..1])?
+        auto_poster(missing_posters(0)?[0], .None, 0)?
+        rescan(files)?
+        let missing = missing_posters(1)?
+        assert missing.len() == 1 && missing[0].year == 2018 && missing[0].imdb == "tt2345678"
+        rescan(files[0..2])?
+        auto_poster(missing[0], .Some(matched_poster()), 2)?
+        let blank = poster_subject(list(1)?[0].id)? ?? fail sql.Error.NotFound
+        assert blank.year == 0 && blank.imdb.is_empty() && poster(blank)? is .None
+        rescan(files)?
+        auto_poster(missing_posters(3)?[0], .Some(matched_poster()), 4)?
+        assert missing_posters(5)?.is_empty()
+        for episode in list(1)? {
+            let item = poster_subject(episode.id)? ?? fail sql.Error.NotFound
+            assert (poster(item)? ?? fail sql.Error.NotFound).source == "auto"
+        }
+        files[2].details = std.json.encode(Details { imdb: "tt3456789", poster: "shows/Orbit/S01E03-poster.jpg" })
+        rescan(files)?
+        let refreshed = missing_posters(6)?
+        assert refreshed.len() == 1 && !refreshed[0].local && refreshed[0].imdb == "tt3456789"
+    }
+}
+
+test "incompatible series identifiers and remake years do not trigger a shared automatic lookup" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let files = [
+            File { title: "S01E01", path: "shows/Orbit (2018)/S01E01.mkv", identity: "original" }
+            File { title: "S01E01", path: "shows/Orbit (2024)/S01E01.mkv", identity: "remake" }
+            File {
+                title: "S01E01", path: "shows/Coast/S01E01.mkv", identity: "first"
+                details: std.json.encode(Details { imdb: "tt2345678" })
+            }
+            File {
+                title: "S01E02", path: "shows/Coast/S01E02.mkv", identity: "second"
+                details: std.json.encode(Details { imdb: "tt3456789" })
+            }
+        ]
+        rescan(files)?
+        assert missing_posters(0)?.is_empty()
+        for episode in list(1)? {
+            let item = poster_subject(episode.id)? ?? fail sql.Error.NotFound
+            if item.year == 2018 || item.imdb == "tt2345678" { auto_poster(item, .Some(matched_poster()), 1)? }
+        }
+        for episode in list(1)? {
+            let item = poster_subject(episode.id)? ?? fail sql.Error.NotFound
+            assert poster(item)?.is_some() == (item.year == 2018 || item.imdb == "tt2345678")
+        }
+    }
+}

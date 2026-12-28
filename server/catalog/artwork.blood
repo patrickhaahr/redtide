@@ -1,0 +1,129 @@
+namespace catalog
+
+priv fn visible_relative_path(path: str) -> bool {
+    std.path.is_normalized(path) && !path.starts_with(".") && !path.starts_with("/") && !path.contains("/.") && !path.contains("\x00")
+}
+
+priv fn safe_image(path: str) -> bool {
+    if path.len > 4096 || path.contains(":") || path.contains("\\") || !visible_relative_path(path) { return false }
+    match std.text.ascii_lower_str(std.path.extension(path) ?? "") {
+        "jpg" | "jpeg" | "png" | "webp" => true
+        _ => false
+    }
+}
+
+priv fn index_image(mut files: Sidecars, dir: str, name: str) {
+    if !safe_image(name) { return }
+    let key = std.path.join(dir, name.ascii_lower_str())
+    let path = std.path.join(dir, name)
+    if files.images.get_view(key) is .Some(current) && current <= path { return }
+    files.images.insert(move key, move path)
+}
+
+priv struct ImageChecks {
+    root: str
+    valid: Map<str, bool> = Map.new()
+}
+
+priv fn ImageChecks.accepts(mut checks: ImageChecks, path: str) -> bool needs { std.sys.Fs } {
+    if checks.valid.get_cloned(path) is .Some(ok) { return ok }
+    let ok = if move stored_image(checks.root, path) is .Some(image) {
+        std.sys.Fs.close_quiet(move image)
+        true
+    } else { false }
+    checks.valid.insert_str_view(path, ok)
+    ok
+}
+
+priv fn indexed_image(files: Sidecars, path: str, mut checks: ImageChecks) -> str needs { std.sys.Fs } {
+    let dir = std.path.parent(path) ?? return ""
+    let name = std.path.file_name(path) ?? return ""
+    let found = files.images.get_cloned(std.path.join(dir, name.ascii_lower_str())) ?? return ""
+    if checks.accepts(found) { move found } else { "" }
+}
+
+priv fn artwork_candidates(files: Sidecars, dir: str, stem: str, poster: bool) -> Vec<str> {
+    let role = if poster { "poster" } else { "fanart" }
+    let bases: Vec<str> = []
+    if !stem.is_empty() {
+        bases.push("$stem-$role")
+        bases.push("$stem.$role")
+        if poster { bases.push(stem.clone()) }
+    }
+    if dir != "movies" && dir != "shows" && (!dir.is_empty() || files.root_videos == 1) {
+        bases.push(role.clone())
+        if poster { bases.append_move(["folder", "cover"]) }
+    }
+    let found: Vec<str> = []
+    for base in bases {
+        for ext in ["jpg", "jpeg", "png", "webp"] {
+            if files.images.get_cloned(std.path.join(dir, "$base.$ext")) is .Some(path) { found.push(move path) }
+        }
+    }
+    move found
+}
+
+priv fn artwork_parent(dir: str) -> Option<str> {
+    let parent = std.path.parent(dir) ?? return .None
+    if parent.is_empty() || parent == "movies" || parent == "shows" { return .None }
+    .Some(move parent)
+}
+
+priv fn indexed_art(files: Sidecars, path: str, poster: bool, mut checks: ImageChecks) -> str needs { std.sys.Fs } {
+    if files.images.is_empty() { return "" }
+    let dir = std.path.parent(path) ?? return ""
+    let stem = std.text.ascii_lower_str(std.path.with_extension(std.path.file_name(path) ?? return "", "") ?? return "")
+    loop {
+        for candidate in move artwork_candidates(files, dir, stem, poster) {
+            if checks.accepts(candidate) { return move candidate }
+        }
+        dir = artwork_parent(dir) ?? return ""
+        stem = ""
+    }
+}
+
+priv fn open_image(folder: std.os.Fd, name: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    let path = "/proc/self/fd/${folder.borrow().raw_fd()}/$name"
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
+    if (try std.sys.Fs.stat_fd(file)) is .Ok(stat) && stat.kind is .File && stat.len >= 3 && stat.len <= 16_777_216
+        && (try std.sys.Fs.read_exact_at(file, 0, std.num.min(stat.len, 12u64))) is .Ok(header)
+        && protocol.image_format(header.view_of()).is_some() {
+        return .Some(move file)
+    }
+    std.sys.Fs.close_quiet(move file)
+    .None
+}
+
+priv fn stored_image(root: str, path: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    if !safe_image(path) { return .None }
+    let folder = open_dir(root, std.path.parent(path) ?? return .None) ?? return .None
+    defer std.sys.Fs.close_quiet(move folder)
+    open_image(folder, std.path.file_name(path) ?? return .None)
+}
+
+pub fn cover(root: str, path: str, poster: bool, details: str = "") -> Option<std.os.Fd> needs { std.sys.Fs } {
+    if !visible_relative_path(path) { return .None }
+    if !details.is_empty() && (try std.json.decode<storage.Details>(details)) is .Ok(data) {
+        let image = if poster { move data.poster } else { move data.fanart }
+        if image.is_empty() { return .None }
+        if move stored_image(root, image) is .Some(file) { return .Some(move file) }
+    }
+    let stem = std.text.ascii_lower_str(std.path.with_extension(std.path.file_name(path) ?? return .None, "") ?? return .None)
+    let dir = std.path.parent(path) ?? return .None
+    loop {
+        let folder = open_dir(root, dir) ?? return .None
+        defer std.sys.Fs.close_quiet(move folder)
+        let files = Sidecars {}
+        for item in std.sys.Fs.list("/proc/self/fd/${folder.borrow().raw_fd()}") ?? return .None {
+            if !(item.kind is .File) || item.hidden || item.name.starts_with(".") { continue }
+            if dir.is_empty() && video_name(item.name).is_some() { files.root_videos += 1 }
+            index_image(mut files, dir, item.name)
+        }
+        for candidate in artwork_candidates(files, dir, stem, poster) {
+            let name = std.path.file_name(candidate) ?? continue
+            if move open_image(folder, name) is .Some(file) { return .Some(move file) }
+        }
+        dir = artwork_parent(dir) ?? return .None
+        stem = ""
+    }
+}

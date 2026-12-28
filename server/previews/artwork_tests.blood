@@ -32,3 +32,59 @@ test "a pinned movie or local JPEG yields a bounded portrait and backdrop after 
         }
     }
 }
+
+test "piped JPEG, PNG and WebP yield the same bounded poster as local artwork and reject broken images" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-poster-images")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/image"
+        for (codec, source) in [("mjpeg", Source.Jpeg), ("png", Source.Png), ("libwebp", Source.Webp)] {
+            let image = capture("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720",
+                "-frames:v", "1", "-threads", "1", "-c:v", codec.clone(), "-f", "image2pipe", "pipe:1"],
+                10_000_000_000, 8_388_608) ?? { assert false; return }
+            let bytes = image.view_of()
+            assert image_source(bytes[0..16]) == .Some(source)
+            let jpeg = poster_image(bytes) ?? { assert false; return }
+            assert jpeg.len() <= 2_097_152
+            std.sys.Fs.write(path, image)?
+            let local = artwork(path, true, source)
+            std.sys.Fs.write(path, jpeg)?
+            assert local == .Some(move jpeg)
+            let probe = capture("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height",
+                "-of", "csv=p=0", path.clone()], 5_000_000_000, 1024) ?? { assert false; return }
+            assert std.bytes.to_str(probe.view_of())? == "mjpeg,480,720\n"
+            assert poster_image(bytes[0..bytes.len - 1]).is_none()
+            let broken = image.clone()
+            for i in 16..broken.len() - 12 { broken[i] = 0 }
+            assert poster_image(broken.view_of()).is_none()
+        }
+        assert poster_image(b"#EXTM3U\nmovie.ts").is_none()
+    }
+}
+
+test "poster uploads count JPEG comments toward the 8 MiB limit and strip them on output" {
+    provide { std.sys.SystemProcess } {
+        let image = capture("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64",
+            "-frames:v", "1", "-threads", "1", "-f", "mjpeg", "pipe:1"], 10_000_000_000, 4096) ?? { assert false; return }
+        let plain = poster_image(image.view_of()) ?? { assert false; return }
+        let camera = std.bytes.Bytes.new()
+        camera.push_bytes(image.view_of())
+        camera.push_bytes(b"MotionPhoto\0\x00\x18ftypisom")
+        assert poster_image(camera.view_of()) == .Some(plain.clone())
+        for size in [8_388_608u64, 8_388_609] {
+            let tagged = std.bytes.Bytes.with_capacity(size)
+            tagged.push_bytes(b"\xff\xd8")
+            for i in 1..129 {
+                let end = 2 + i * (size - image.len()) / 128
+                tagged.push_bytes(b"\xff\xfe")
+                tagged.push_u16_be((end - tagged.len()).to_u16())
+                tagged.resize(end, 65)
+            }
+            tagged.push_bytes(image.view_of()[2..])
+            assert tagged.len() == size
+            let result = poster_image(tagged.view_of())
+            if size == 8_388_608 { assert result == .Some(plain.clone()) }
+            else { assert result.is_none() }
+        }
+    }
+}

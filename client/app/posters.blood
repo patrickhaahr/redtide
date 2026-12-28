@@ -1,0 +1,125 @@
+namespace app
+
+pub enum PosterAction {
+    Open(u64)
+    Query(str)
+    Search
+    Upload
+    Choose(u64)
+    Reset
+}
+
+@derive(Copy)
+enum PosterJob { Inspect, Search, Upload, Choose, Reset }
+
+@derive(Copy)
+enum PosterPhase {
+    Closed
+    Ready
+    Pending { id: u32, job: PosterJob }
+}
+
+struct PosterEditor {
+    phase: PosterPhase = .Closed
+    background_saves: Vec<u32> = []
+    index: u64 = 0
+    query: str = ""
+    info: protocol.PosterInfo = protocol.PosterInfo {}
+    matches: Vec<protocol.PosterMatch> = []
+    notice: str = ""
+}
+
+priv fn replace_editor(mut current: PosterEditor, move next: PosterEditor) {
+    next.background_saves = std.mem.take(mut current.background_saves)
+    if current.phase is .Pending { id, job } && job is .Upload | .Choose | .Reset {
+        next.background_saves.push(id)
+    }
+    current = move next
+}
+
+pub fn pending_upload(m: Model, id: u32) -> bool {
+    m.web && m.library.admin && m.session is .Library
+        && m.posters.phase is .Pending { id: pending, job: .Upload } && pending == id
+}
+
+priv fn poster_action(mut m: Model, action: PosterAction) {
+    if !(m.session is .Library) || !m.library.admin { return }
+    if action is .Open(index) {
+        if index >= m.library.items.len() || !m.library.items[index].available { return }
+        let item = m.library.items[index]
+        let query = if item.series.is_empty() { protocol.poster_title(item.title) } else { item.series.clone() }
+        let id = request(mut m, "GET", "/api/posters/${item.id}", "")
+        replace_editor(mut m.posters, PosterEditor { index, query, phase: .Pending { id, job: .Inspect } })
+        return
+    }
+    if !(m.posters.phase is .Ready) { return }
+    let media = m.library.items[m.posters.index].id
+    m.posters.notice = ""
+    let (job, path, body) = match action {
+        .Query(value) => {
+            m.posters.query = value.clone()
+            m.posters.matches.clear()
+            return
+        }
+        .Search => {
+            let query = m.posters.query.trim()
+            if query.is_empty() || query.len > 240 {
+                m.posters.notice = if query.is_empty() { "Enter a title to search." } else { "Enter a shorter title." }
+                return
+            }
+            (PosterJob.Search, "search", std.json.encode(protocol.PosterQuery { query: query.clone() }))
+        }
+        .Choose(i) if i < m.posters.matches.len() => (PosterJob.Choose, "choose", std.json.encode(m.posters.matches[i]))
+        .Upload if m.web => (PosterJob.Upload, "upload", "")
+        .Reset => (PosterJob.Reset, "reset", "")
+        _ => return
+    }
+    let id = request(mut m, "POST", "/api/posters/$path/$media", move body)
+    m.posters.phase = .Pending { id, job }
+}
+
+priv fn poster_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
+    if m.posters.background_saves.contains(id) {
+        m.posters.background_saves.retain { pending => pending != id }
+        if status == 200 { m.art_epoch += 1 }
+        return true
+    }
+    let .Pending { id: pending, job } = m.posters.phase else { return false }
+    if id != pending { return false }
+    m.posters.phase = .Ready
+    if status == 401 {
+        clear_session(mut m, "Session expired. Sign in again.")
+    } else if status == 200 && job is .Search {
+        let results = std.json.decode<protocol.PosterResults>(body) ?? {
+            m.posters.notice = "Invalid search results. Try again."
+            return true
+        }
+        m.posters.matches = move results.matches
+        if m.posters.matches.is_empty() { m.posters.notice = "No matches. Try a different title." }
+    } else if status == 200 {
+        m.posters.info = std.json.decode<protocol.PosterInfo>(body) ?? {
+            m.posters.notice = "Refresh to check the current poster."
+            return true
+        }
+        if !(job is .Inspect) {
+            m.art_epoch += 1
+            m.posters.matches.clear()
+            m.posters.notice = if job is .Reset { "Default poster restored." } else { "Poster saved for everyone." }
+        }
+    } else {
+        m.posters.notice = match status {
+            499 => ""
+            403 => "Only administrators can change posters."
+            400 => "Enter a title or IMDb ID."
+            409 => "The library changed. Refresh and try again."
+            410 => "That preview expired. Search again to reload it."
+            404 => "Poster unavailable. Refresh the library."
+            413 => "Choose an image up to 8 MiB."
+            415 | 422 => "Choose a valid JPEG, PNG or WebP image."
+            429 | 503 => "Poster service busy. Try again later."
+            502 => "Cannot reach the poster service. Try again later."
+            _ => "Could not load the poster. Try again."
+        }
+    }
+    true
+}

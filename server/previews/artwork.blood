@@ -1,29 +1,86 @@
 namespace previews
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub enum Source {
     Jpeg
+    Png
+    Webp
     Video
 }
 
-priv fn render_artwork(path: str, poster: bool, source: Source, seek_ms: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
+priv const ARTWORK_LIMIT: u64 = 2_097_152
+priv const ARTWORK_TIMEOUT: u64 = 10_000_000_000
+
+pub fn image_source(bytes: [u8]) -> Option<Source> {
+    let format = protocol.image_format(bytes) ?? return .None
+    .Some(match format {
+        .Jpeg => .Jpeg
+        .Png => .Png
+        .Webp => .Webp
+    })
+}
+
+priv fn artwork_args(path: Option<str>, poster: bool, source: Source, seek_ms: u64) -> Vec<str> {
     let width = if poster { 480u64 } else { 1280u64 }
-    let filter = "crop='min(iw,ih*$width/720/sar)':'min(ih,iw*720/$width*sar)',scale=$width:720:flags=lanczos,setsar=1"
+    let filter = "crop='min(iw,ih*$width/720/sar)':'min(ih,iw*720/$width*sar)',scale=$width:720:flags=lanczos,setsar=1,sidedata=mode=delete"
     let args: Vec<str> = [
-        "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-max_alloc", "134217728",
-        "-max_pixels", "33554432", "-threads", "2", "-filter_threads", "1"
+        "-nostdin", "-v", "error", "-protocol_whitelist", if path.is_some() { "file" } else { "pipe" },
+        "-max_alloc", "134217728", "-max_pixels", "33554432", "-threads", "2", "-filter_threads", "1"
     ]
-    if source is .Jpeg {
-        args.append_move(["-f", "mjpeg"])
-    } else {
-        args.append_move(["-format_whitelist", "mov,matroska", "-ss", "${seek_ms}ms"])
-        filter.push(",thumbnail=8")
+    if path.is_none() { args.append_move(["-xerror", "-err_detect", "crccheck+bitstream+buffer+explode"]) }
+    match source {
+        .Jpeg => args.append_move(["-f", "jpeg_pipe"])
+        .Png => args.append_move(["-f", "png_pipe"])
+        .Webp => args.append_move(["-f", "webp_pipe"])
+        .Video => {
+            args.append_move(["-format_whitelist", "mov,matroska", "-ss", "${seek_ms}ms"])
+            filter.push(",thumbnail=8")
+        }
     }
     args.append_move([
-        "-i", path.clone(), "-map", "0:V:0", "-frames:v", "1", "-vf", move filter,
-        "-pix_fmt", "yuvj420p", "-q:v", "3", "-threads", "1", "-f", "mjpeg", "pipe:1"
+        "-i", path.clone() ?? "pipe:0", "-map", "0:V:0", "-map_metadata", "-1", "-frames:v", "1",
+        "-vf", move filter, "-pix_fmt", "yuvj420p", "-q:v", "3", "-threads", "1", "-flags:v", "+bitexact",
+        "-f", "mjpeg", "pipe:1"
     ])
-    let bytes = capture("ffmpeg", move args, 10_000_000_000, 2_097_152) ?? return .None
+    move args
+}
+
+pub fn poster_image(bytes: [u8], timeout_ns: u64 = ARTWORK_TIMEOUT) -> Option<Vec<u8>> needs { std.sys.Process } {
+    if bytes.len < 12 || bytes.len > 8_388_608 || timeout_ns == 0 { return .None }
+    let source = image_source(bytes) ?? return .None
+    let end = match source {
+        .Jpeg => (std.bytes.rfind(bytes, b"\xff\xd9") ?? return .None) + 2
+        .Png => {
+            if !std.bytes.ends_with(bytes, b"\0\0\0\0IEND\xae\x42\x60\x82") { return .None }
+            bytes.len
+        }
+        .Webp => {
+            if std.bytes.load_u32_le(bytes, 4).to_u64() != bytes.len - 8 { return .None }
+            bytes.len
+        }
+        .Video => return .None
+    }
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = artwork_args(.None, true, source, 0)
+    cmd.timeout_ns = std.num.min(timeout_ns, ARTWORK_TIMEOUT)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true
+    }) ?? return .None
+    defer child.abort()
+    child.write_all(bytes[0..end]) ?? return .None
+    child.close_stdin()
+    let jpeg = std.bytes.Bytes.with_capacity(65536)
+    while (child.read_stdout_some(mut jpeg) ?? return .None) > 0 {
+        if jpeg.len() > ARTWORK_LIMIT { return .None }
+    }
+    let exit = child.wait_within(cmd.timeout_ns) ?? return .None
+    if exit != .Some(.Code { code: 0 }) || jpeg.len() == 0 { return .None }
+    .Some(std.bytes.Bytes.into_vec(move jpeg))
+}
+
+priv fn render_artwork(path: str, poster: bool, source: Source, seek_ms: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let args = artwork_args(.Some(path.clone()), poster, source, seek_ms)
+    let bytes = capture("ffmpeg", move args, ARTWORK_TIMEOUT, ARTWORK_LIMIT) ?? return .None
     if bytes.is_empty() { return .None }
     .Some(move bytes)
 }
