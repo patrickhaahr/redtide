@@ -4,10 +4,18 @@ namespace web
 enum Playback {
     Idle
     Open { video: browser.Video, id: i64, options: app.Options }
+    Seeking { video: browser.Video, id: i64, due_ms: f64 }
+}
+
+fn Playback.current(p: Playback) -> Option<(browser.Video, i64)> {
+    match p {
+        .Open { video, id, .. } | .Seeking { video, id, .. } => .Some((video, id))
+        .Idle => .None
+    }
 }
 
 fn close_video(mut s: State, mut js: browser.Scope) needs { browser.Host } {
-    if std.mem.replace(mut s.playback, .Idle) is .Open { video, .. } { video.close(mut js) }
+    if std.mem.replace(mut s.playback, .Idle).current() is .Some((video, _)) { video.close(mut js) }
 }
 
 fn pause(mut s: State, mut js: browser.Scope) needs { browser.Host } {
@@ -23,8 +31,16 @@ priv fn start_playback(mut s: State, mut js: browser.Scope, handle: u64) needs {
     s.playback = .Open { video, id, options }
 }
 
-fn play(mut s: State, mut js: browser.Scope, handle: u64, video: browser.Video) needs { browser.Host } {
-    if video.needs_reopen(mut js) && s.playback is .Open { id, options, .. } {
+fn set_paused(mut s: State, mut js: browser.Scope, handle: u64, paused: bool) needs { browser.Host } {
+    if s.playback is .Seeking { video, .. } {
+        let status: app.Status = if paused { .Paused } else { .Playing }
+        app.feedback(mut s.model, video.epoch, status, s.model.position_ms, s.model.duration_ms)
+        s.surface.win.invalidate()
+        return
+    }
+    let .Open { video, id, options } = s.playback else { return }
+    if paused { return pause(mut s, mut js) }
+    if video.needs_reopen(mut js) {
         let position_ms = s.model.position_ms
         open_video(mut s, mut js, handle, video.epoch, id, position_ms, options, false)
     } else {
@@ -136,13 +152,13 @@ fn configure(mut s: State, mut js: browser.Scope, handle: u64, options: app.Opti
     apply(mut s, mut js, handle, video, id, previous, options)
 }
 
-fn seek(mut s: State, mut js: browser.Scope, handle: u64, position_ms: u64) needs { browser.Host } {
-    let .Open { video, id, options } = s.playback else { return }
+fn seek(mut s: State, mut js: browser.Scope, position_ms: u64) needs { browser.Host } {
+    let (video, id) = s.playback.current() ?? return
     match video.timeline {
         .Direct { duration_ms, .. } => {
             if js.read(video.element, c"readyState") < 1.0 {
                 video.timeline = .Direct { start_ms: position_ms, duration_ms }
-                s.playback = .Open { video, id, options }
+                s.playback = .Open { video, id, options: s.model.options }
             } else {
                 video.seek(mut js, position_ms)
             }
@@ -154,10 +170,19 @@ fn seek(mut s: State, mut js: browser.Scope, handle: u64, position_ms: u64) need
                 s.surface.win.invalidate()
                 return
             }
-            let paused = js.get(video.element, c"paused") == browser.TRUE
-            open_video(mut s, mut js, handle, video.epoch, id, position_ms, options, paused)
+            if s.playback is .Open { .. } { video.pause(mut js) }
+            s.playback = .Seeking { video, id, due_ms: browser.Host.now() + 100.0 }
         }
     }
+}
+
+fn finish_seek(mut s: State, mut js: browser.Scope, handle: u64) needs { browser.Host } {
+    let .Seeking { video, id, due_ms } = s.playback else { return }
+    if browser.Host.now() < due_ms { return }
+    let position = s.model.position_ms
+    let options = s.model.options
+    let paused = s.model.status is .Paused
+    open_video(mut s, mut js, handle, video.epoch, id, position, options, paused)
 }
 
 fn fullscreen(s: State, mut js: browser.Scope) needs { browser.Host } {

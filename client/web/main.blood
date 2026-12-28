@@ -129,11 +129,8 @@ priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool)
             }
             .Load { epoch, path, start_ms, options } => load_video(mut s, mut js, handle, epoch, path, start_ms, options)
             .Configure(options) => configure(mut s, mut js, handle, options)
-            .Pause { paused } => if s.playback is .Open { video, .. } {
-                if paused { pause(mut s, mut js) }
-                else { play(mut s, mut js, handle, video) }
-            }
-            .Seek { position_ms } => seek(mut s, mut js, handle, position_ms)
+            .Pause { paused } => set_paused(mut s, mut js, handle, paused)
+            .Seek { position_ms } => seek(mut s, mut js, position_ms)
             .Fullscreen => fullscreen(s, mut js)
             .Close => {
                 if s.model.fullscreen { fullscreen(s, mut js) }
@@ -141,6 +138,7 @@ priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool)
             }
         }
     }
+    if !leaving { finish_seek(mut s, mut js, handle) }
     send(mut s, mut js, leaving)
 }
 
@@ -152,10 +150,15 @@ priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64) needs { brows
         s.timer = 0.0
     }
     let delay = match s.surface.wakeup() {
-        .Idle => return
+        .Idle => 0.0
         .Now => 16.0
         .At { deadline_ns } => std.num.max(1.0, deadline_ns.to_f64() / 1000000.0 - browser.Host.now())
     }
+    if s.playback is .Seeking { due_ms, .. } {
+        let wait = std.num.max(1.0, due_ms - browser.Host.now())
+        delay = if delay == 0.0 { wait } else { std.num.min(delay, wait) }
+    }
+    if delay == 0.0 { return }
     let tick = callback(mut js, handle, TICK)
     let ms = js.number(delay)
     let timer = js.call(window, c"setTimeout", [tick, ms, browser.NULL])

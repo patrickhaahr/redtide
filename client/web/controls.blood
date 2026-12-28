@@ -80,7 +80,7 @@ fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     let text = app.announcement(s.model)
     if js.read_text(notice, c"textContent") != text { js.set_text(notice, c"textContent", text) }
     artwork(mut s, mut js)
-    if s.playback is .Open { video, .. } {
+    if s.playback.current() is .Some((video, _)) {
         let visible = !s.surface.surfaces.is_empty()
         js.set(video.element, c"hidden", if visible { browser.FALSE } else { browser.TRUE })
         if visible {
@@ -238,12 +238,12 @@ priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { b
     let code: i32 = match key {
         "Enter" if field => 13
         "Escape" => 27
-        " " if !field && tag != "BUTTON" && s.playback is .Open { .. } => 32
+        " " if !field && tag != "BUTTON" && !(s.playback is .Idle) => 32
         "ArrowLeft" if !field => 63234
         "ArrowRight" if !field => 63235
-        "ArrowUp" if !field && s.playback is .Open { .. } => 63232
-        "ArrowDown" if !field && s.playback is .Open { .. } => 63233
-        "m" | "f" | "c" | "k" | "j" | "l" if !field && s.playback is .Open { .. } => key.byte(0).to_i32()
+        "ArrowUp" if !field && !(s.playback is .Idle) => 63232
+        "ArrowDown" if !field && !(s.playback is .Idle) => 63233
+        "m" | "f" | "c" | "k" | "j" | "l" if !field && !(s.playback is .Idle) => key.byte(0).to_i32()
         _ => return
     }
     let _ = js.call(event, c"preventDefault", [])
