@@ -128,10 +128,9 @@ priv fn count(value: std.sync.Atomic<u64>) -> u64 { value.load(.Acquire) }
 
 priv fn release(gate: Gate) { gate.open.store(true, .Release) }
 
-priv fn burst(listener: std.os.Fd, gate: Gate)
+priv fn burst(listener: std.os.Fd, gate: Gate, total: u64)
     needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
     let port = std.sys.Net.local_port(listener)?
-    let total = REQUEST_WORKERS * 3
     scope {
         let server = fork { serve(listener) }
         let posters: Vec<std.tasks.Task<str, std.tasks.NoError>> = []
@@ -144,33 +143,39 @@ priv fn burst(listener: std.os.Fd, gate: Gate)
             assert std.sys.Clock.now() < deadline
             std.sys.Clock.sleep(std.time.millis(2))
         }
-        for _ in 0..REQUEST_WORKERS { assert (get(port, "/save") ?? "").ends_with("saved") }
         assert count(gate.started) == ART_WORKERS
+        for _ in 0..REQUEST_WORKERS { assert (get(port, "/save") ?? "").ends_with("saved") }
         release(gate)
+        let served = 0u64
         for poster in move posters {
             let response = std.tasks.Task.join_ok(move poster)
+            if response.starts_with("HTTP/1.1 503 ") { continue }
             assert response.starts_with("HTTP/1.1 200 ") && response.ends_with("poster")
+            served += 1
         }
-        assert count(gate.started) == total
+        assert count(gate.started) == served
+        if total <= ART_QUEUE { assert served == total } else { assert served >= ART_QUEUE && served < total }
         std.tasks.scope_token().cancel()
         std.tasks.Task.join_ok(move server)
     }
 }
 
-priv fn exercise_burst(gate: view Gate)
+priv fn exercise_burst(gate: view Gate, total: u64)
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
     let listener = http.listen(0)?
     defer std.sys.Net.close_quiet(move listener)
-    provide { Gated(gate) } { burst(listener, gate)? }
+    provide { Gated(gate) } { burst(listener, gate, total)? }
 }
 
-test "a household artwork burst leaves request workers free and every poster still arrives" {
+test "a full poster queue preserves save capacity and refuses excess requests promptly" {
     provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), std.tasks.PoolTasks } {
-        exercise_burst(Gate {
-            arrived: std.sync.Atomic.new(0u64)
-            started: std.sync.Atomic.new(0u64)
-            open: std.sync.Atomic.new(false)
-        })?
+        for total in [REQUEST_WORKERS * 3, ART_WORKERS + ART_QUEUE + REQUEST_WORKERS * 2] {
+            exercise_burst(Gate {
+                arrived: std.sync.Atomic.new(0u64)
+                started: std.sync.Atomic.new(0u64)
+                open: std.sync.Atomic.new(false)
+            }, total)?
+        }
     }
 }
 

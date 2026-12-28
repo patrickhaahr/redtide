@@ -17,7 +17,7 @@ priv const CHUNK_SIZE: u64 = 65536
 
 priv const REQUEST_WORKERS: u64 = 12
 priv const ART_WORKERS: u64 = 12
-priv const ART_QUEUE: u64 = 64
+priv const ART_QUEUE: u64 = 128
 
 priv const MAX_CONVERSIONS: u64 = 3
 
@@ -185,7 +185,10 @@ priv fn worker(listener: std.os.Fd, conversions: Conversions, probes: previews.P
         if Routes.artwork(job.req) {
             match move queue.try_send(move job) {
                 .Ok(_) => continue
-                .Err(.Full { item }) | .Err(.Closed { item }) => respond(move item, conversions, probes)
+                .Err(.Full { item }) | .Err(.Closed { item }) => {
+                    deliver(mut item.peer, .Reply(http.Response.status(503)), false)
+                    discard(move item)
+                }
             }
         } else {
             respond(move job, conversions, probes)
