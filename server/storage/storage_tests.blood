@@ -6,11 +6,15 @@ priv fn film() -> File {
     File { path: "Orbit.mp4", title: "Orbit", identity: "first" }
 }
 
+priv fn rescan(files: [File]) needs { sql.Db } fails { sql.Error } {
+    sync(snapshot()?, files, false)?
+}
+
 priv fn populate() -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     assert create_user("rhea", "hash")?
     assert !create_user("RHEA", "other")?
     assert create_user("jules", "another")?
-    sync([film()])?
+    let _ = sql"INSERT INTO media(identity, path, title) VALUES ('first', 'Orbit.mp4', 'Orbit')".exec()?
     let user = credentials("rhea")? ?? fail sql.Error.NotFound
     let video = list(user.id)?[0]
     assert set_position(user.id, video.id, 1000)?
@@ -35,8 +39,8 @@ test "authenticated progress survives a move without following a reused filename
         let moved = File { path: "new/Orbit.mp4", ..film() }
         let replacement = File { identity: "second", ..film() }
         let files = [moved, replacement]
-        sync(files)?
-        sync(files)?
+        rescan(files)?
+        rescan(files)?
         let a = credentials("rhea")? ?? fail sql.Error.NotFound
         let rows = list(a.id)?
         assert rows.len() == 2
@@ -45,10 +49,10 @@ test "authenticated progress survives a move without following a reused filename
             else { assert row.position_ms == 0 }
         }
         assert (find(id)? ?? fail sql.Error.NotFound).path == "new/Orbit.mp4"
-        sync(files[1..2])?
+        rescan(files[1..2])?
         assert find(id)? is .None
         assert !set_position(a.id, id, 1000)?
-        sync(files[0..1])?
+        rescan(files[0..1])?
         check_library(id)?
         assert set_position(a.id, id, 0)?
         assert list(a.id)?[0].position_ms == 0
@@ -79,7 +83,7 @@ test "a delayed periodic save cannot replace a newer exit, seek or completion" {
         assert set_position(user.id, id, 3000, writer: WRITER, sequence: 5)?
         assert list(user.id)?[0].position_ms == 2000
         let other = File { path: "Two.mp4", title: "Two", identity: "second" }
-        sync([film(), other])?
+        rescan([film(), other])?
         let second = list(user.id)?[1].id
         assert set_position(user.id, second, 100, writer: WRITER, sequence: 1)?
         assert list(user.id)?[1].position_ms == 100
@@ -106,17 +110,17 @@ test "a multi-batch rescan can swap paths, empty the catalog and rediscover the 
             let next = (i + 1) % (BATCH + 1)
             moved.push(File { path: "$next.mp4", title: "$next", identity: "$i" })
         }
-        sync(files.view_of())?
+        rescan(files.view_of())?
         let rows = list(1)?
         assert rows.len() == files.len()
         let id = rows[0].id
         assert (find(id)? ?? fail sql.Error.NotFound).path == "0.mp4"
-        sync(moved.view_of())?
+        rescan(moved.view_of())?
         assert (find(id)? ?? fail sql.Error.NotFound).path == "1.mp4"
         assert list(1)?.len() == files.len()
-        sync([])?
+        rescan([])?
         assert list(1)?.is_empty()
-        sync(files.view_of())?
+        rescan(files.view_of())?
         assert (find(id)? ?? fail sql.Error.NotFound).path == "0.mp4"
         assert sql"SELECT count(*) FROM media".scalar<u64>()? == files.len()
     }
@@ -166,10 +170,10 @@ test "file upgrade backs up the latest WAL commits and rolls back a failed migra
             check_library(media_id)?
             assert std.sys.Fs.exists(backup)?
             assert (std.sys.Fs.stat(backup)?.mode & 0o777u16) == 0o600u16
-            let v3 = sql.Migration { version: 3, name: "invalid", up: "DELETE FROM progress; INSERT INTO missing VALUES(1)" }
-            let failed: Option<()> = try apply(db, [v3])
+            let v4 = sql.Migration { version: 4, name: "invalid", up: "DELETE FROM progress; INSERT INTO missing VALUES(1)" }
+            let failed: Option<()> = try apply(db, [v4])
             assert failed is .None
-            assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 2
+            assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 3
             check_library(media_id)?
             let downgrade: Option<()> = try apply(db, v1)
             assert downgrade is .None
@@ -188,4 +192,138 @@ test "file upgrade backs up the latest WAL commits and rolls back a failed migra
             assert session(WRITER, now)? is .Some(_)
         }
     }
+}
+
+test "library publishes cleaned movie and episode names sorted by show, season and episode" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        rescan([
+            File { path: "movies/Lumen (2021)/Lumen.2021.1080p.WEB-DL.x264-GROUP.MP4", title: "Lumen.2021.1080p.WEB-DL.x264-GROUP", identity: "movie" },
+            File { path: "shows/Åben (2018)/Season 2/Åben.S02E10.Closing.Night.720p.WEBRip.mkv", title: "Åben.S02E10.Closing.Night.720p.WEBRip", identity: "later" },
+            File { path: "shows/Åben (2018)/Season 2/[Group]Åben_-_02_(10bit_BD1080p_x265).mkv", title: "[Group]Åben_-_02_(10bit_BD1080p_x265)", identity: "earlier" }
+        ])?
+        let rows = list(1)?
+        assert rows.len() == 3
+        assert rows[0].title == "Lumen" && rows[0].year == 2021 && rows[0].format == "mp4" && rows[0].series.is_empty()
+        assert rows[1].series == "Åben" && rows[1].season == 2 && rows[1].episode == 2 && rows[1].title == "Episode 2"
+        assert rows[2].series == "Åben" && rows[2].season == 2 && rows[2].episode == 10 && rows[2].title == "Closing Night"
+        assert rows[2].format == "mkv" && rows[2].year == 2018
+    }
+}
+
+test "movies in one folder retain their individual parts and bonus features" {
+    let extra = present(Video {
+        id: 1, position_ms: 0, path: "movies/Lumen (2021)/Lumen (2021)-other.mkv", title: "Lumen (2021)-other"
+    })
+    let part = present(Video {
+        id: 2, position_ms: 0, path: "movies/The Horizon (2015)/The Horizon – Past (2015).mkv", title: "The Horizon – Past (2015)"
+    })
+    let named = present(Video {
+        id: 3, position_ms: 0, path: "movies/Night Sky/night-sky.mp4", title: "night-sky"
+    })
+    assert extra.title == "Lumen · Extra" && extra.year == 2021
+    assert part.title == "The Horizon – Past" && part.year == 2015
+    assert named.title == "Night Sky"
+}
+
+test "episode codes take precedence over title numbers and source annotations" {
+    let release = present(Video {
+        id: 8, position_ms: 99, path: "shows/9 Lives (2017)/Season 3/9.Lives.S03E07.(147).mkv"
+        title: "9.Lives.S03E07.(147)"
+    })
+    assert release.series == "9 Lives" && release.year == 2017
+    assert release.season == 3 && release.episode == 7 && release.title == "Episode 7"
+    let generic = present(Video {
+        id: 9, position_ms: 99, path: "Archive/Season.of.Mist.1x02.Dawn.1080p.mkv"
+        title: "Season.of.Mist.1x02.Dawn.1080p"
+    })
+    assert generic.series == "Season of Mist" && generic.season == 1 && generic.episode == 2
+    assert generic.title == "Dawn" && generic.position_ms == 99
+    let movie = present(Video {
+        id: 10, position_ms: 0, path: "www.example.invalid - Spring.2019.WEBRip.mkv"
+        title: "www.example.invalid - Spring.2019.WEBRip"
+    })
+    assert movie.title == "Spring" && movie.year == 2019 && movie.series.is_empty()
+}
+
+test "single-season releases and extras remain distinct without season codes" {
+    let episode = present(Video {
+        id: 8, position_ms: 0, path: "shows/Orbit (2024)/[Group]Orbit_-_09_(Dual_Audio_BD1080p).mkv"
+        title: "[Group]Orbit_-_09_(Dual_Audio_BD1080p)"
+    })
+    assert episode.series == "Orbit" && episode.season == 1 && episode.episode == 9
+    assert episode.title == "Episode 9"
+    let extra = present(Video {
+        id: 9, position_ms: 0, path: "shows/Orbit (2024)/Extras/Behind.the.Scenes.mkv"
+        title: "Behind.the.Scenes"
+    })
+    assert extra.series == "Orbit" && extra.season == 0 && extra.title == "Behind the Scenes"
+}
+
+priv fn show_file(folder: str, title: str) -> protocol.Video {
+    present(Video { id: 1, position_ms: 0, path: "shows/$folder/$title.mkv", title: title.clone() })
+}
+
+test "episode markers inherit the season and keep attached title words" {
+    let drift = show_file("Drift/S03", "E01")
+    assert drift.season == 3 && drift.episode == 1 && drift.title == "Episode 1"
+    let storm = show_file("Storm", "Storm - E12 [1080p]")
+    assert storm.season == 1 && storm.episode == 12 && storm.title == "Episode 12"
+    let day = show_file("Day/Day S02 1080p", "S02E03-The Next Day [tag]")
+    assert day.season == 2 && day.episode == 3 && day.title == "The Next Day"
+}
+
+test "double episodes sort by the first episode and retain their range and title" {
+    let fern = show_file("Fern/Season 2", "Fern.S02E03E04.Winter.And.Summer")
+    assert fern.season == 2 && fern.episode == 3 && fern.title == "Episodes 3–4 · Winter And Summer"
+    let delta = show_file("Delta", "Delta - S01E01-E02 (001-002)")
+    assert delta.season == 1 && delta.episode == 1 && delta.title == "Episodes 1–2"
+}
+
+test "bare episode numbers require evidence and preserve arc names" {
+    let signal = show_file("Signal (2017)", "Signal 02 The Beginning")
+    assert signal.episode == 2 && signal.title == "The Beginning" && signal.year == 2017
+    let dated = show_file("Signal", "Signal.2017.S01E02.1999")
+    assert dated.episode == 2 && dated.year == 2017 && dated.title == "1999"
+    let one = show_file("Chronicle/Arc One", "[Publisher][700-712] Arc One 03 [1080p]")
+    let two = show_file("Chronicle/Arc Two", "[Publisher][713-725] Arc Two 03 [1080p]")
+    assert one.episode == 3 && two.episode == 3 && one.title == "Arc One" && two.title == "Arc Two"
+    let later = show_file("Chronicle/Arc One", "Arc One 12")
+    assert later.episode == 12 && later.title == "Arc One"
+    for title in ["9 Lives", "91 Days", "2017.04.12", "Chapter 2", "Chapter 12"] {
+        assert show_file("Chronicle", title).episode == 0
+    }
+}
+
+test "bonus folders keep distinct unnumbered titles in season zero" {
+    for folder in ["Featurettes", "Other", "Sample", "Extras", "Specials"] {
+        let trailer = show_file("Orbit/Season 2/$folder", "S01 - Trailer")
+        assert trailer.season == 0 && trailer.episode == 0 && trailer.title == "S01 - Trailer"
+        let closing = show_file("Orbit/$folder", "NCED")
+        assert closing.season == 0 && closing.episode == 0 && closing.title == "NCED"
+    }
+}
+
+test "episode labels sort consistently across ten even with an alternate series name" {
+    let first = show_file("Blue", "[Source].Blue.The.Waves.Episode.01.[1080p]")
+    let tenth = show_file("Blue", "[Source].Blue.The.Waves.Episode.10.[1080p]")
+    assert first.episode == 1 && first.title == "Episode 1"
+    assert tenth.episode == 10 && tenth.title == "Episode 10"
+    let translated = show_file("Blue", "[Source]Navy_-_11_(10bit_BD1080p)")
+    assert translated.episode == 11 && translated.title == "Episode 11"
+    let arc = show_file("Blue/[Source][101-190] The Bay [720p]", "[Source][135-136] The Bay 13 [720p]")
+    assert arc.episode == 13 && arc.title == "The Bay"
+}
+
+test "edition names and bonus seasons distinguish otherwise identical videos" {
+    let cut = show_file("Orbit", "[Source]Orbit_-_06 [Original Version]_(10bit_BD1080p)")
+    assert cut.episode == 6 && cut.title == "Episode 6 · Original Version"
+    let one = show_file("Orbit/S01/Featurettes", "Gag Reel")
+    let two = show_file("Orbit/Season 2/Featurettes", "Gag Reel")
+    assert one.season == 0 && one.title == "Gag Reel · Season 1"
+    assert two.season == 0 && two.title == "Gag Reel · Season 2"
+    let intro = show_file("Orbit/Specials", "Orbit - Intro 01")
+    let outro = show_file("Orbit/Specials", "Orbit - Outro 01")
+    assert intro.season == 0 && intro.episode == 1 && intro.title == "Orbit - Intro"
+    assert outro.season == 0 && outro.episode == 1 && outro.title == "Orbit - Outro"
 }

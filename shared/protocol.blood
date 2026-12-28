@@ -11,6 +11,11 @@ pub struct Video {
     pub id: i64
     pub title: str
     pub position_ms: u64
+    pub series: str = ""
+    pub season: u32 = 0
+    pub episode: u32 = 0
+    pub year: u32 = 0
+    pub format: str = ""
 }
 
 @derive(std.Json)

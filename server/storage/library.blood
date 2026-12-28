@@ -4,6 +4,7 @@ pub struct File {
     pub path: str
     pub title: str
     pub identity: str
+    pub changed_ns: i64 = 0
 }
 
 @derive(sql.Row)
@@ -11,25 +12,43 @@ pub struct Stored {
     pub id: i64
     pub identity: str
     pub path: str
+    pub changed_ns: i64
 }
 
 @derive(sql.Row)
 priv struct Video {
     id: i64
     title: str
+    path: str
     position_ms: u64
 }
 
 priv const BATCH: u64 = 32
 
-pub fn sync(files: [File]) needs { sql.Db } fails { sql.Error } {
-    let previous = sql"SELECT id, identity, path FROM media WHERE path IS NOT NULL".query_as<Stored>()?
+pub struct Snapshot {
+    pub files: Vec<Stored> = []
+    pub marked: bool = false
+}
+
+pub fn snapshot() -> Snapshot needs { sql.Db } fails { sql.Error } {
+    Snapshot {
+        files: sql"SELECT id, identity, path, changed_ns FROM media WHERE path IS NOT NULL".query_as<Stored>()?
+        marked: sql"SELECT EXISTS(SELECT 1 FROM library)".scalar<bool>()?
+    }
+}
+
+pub fn sync(previous: Snapshot, files: [File], marked: bool) needs { sql.Db } fails { sql.Error } {
+    if marked && !previous.marked {
+        let _ = sql"INSERT INTO library(marked) VALUES (1)".exec()?
+    }
     let pending = Map.with_capacity<str, u64>(files.len())
     for i in 0..files.len() { pending.insert(files[i].identity.clone(), i) }
     let unavailable: Vec<i64> = []
-    for row in previous {
+    for row in previous.files {
         if pending.get_view(row.identity) is .Some(i) && files[i].path == row.path {
-            let _ = pending.remove(row.identity)
+            if files[i].changed_ns == row.changed_ns {
+                let _ = pending.remove(row.identity)
+            }
         } else {
             unavailable.push(row.id)
         }
@@ -49,8 +68,9 @@ pub fn sync(files: [File]) needs { sql.Db } fails { sql.Error } {
             for i in first..end {
                 let file = files[changed[i]]
                 let _ = tx.exec(sql"""
-                    INSERT INTO media(identity, path, title) VALUES (${file.identity}, ${file.path}, ${file.title})
-                    ON CONFLICT(identity) DO UPDATE SET path = excluded.path, title = excluded.title
+                    INSERT INTO media(identity, path, title, changed_ns)
+                    VALUES (${file.identity}, ${file.path}, ${file.title}, ${file.changed_ns})
+                    ON CONFLICT(identity) DO UPDATE SET path = excluded.path, title = excluded.title, changed_ns = excluded.changed_ns
                 """)?
             }
         }?
@@ -59,17 +79,21 @@ pub fn sync(files: [File]) needs { sql.Db } fails { sql.Error } {
 }
 
 pub fn find(media_id: i64) -> Option<Stored> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, identity, path FROM media WHERE id = $media_id AND path IS NOT NULL".query_opt<Stored>()?
+    sql"SELECT id, identity, path, changed_ns FROM media WHERE id = $media_id AND path IS NOT NULL".query_opt<Stored>()?
 }
 
 pub fn list(user_id: i64) -> Vec<protocol.Video> needs { sql.Db } fails { sql.Error } {
     let items = sql"""
-        SELECT m.id, m.title, coalesce(p.position_ms, 0) AS position_ms
+        SELECT m.id, m.title, m.path, coalesce(p.position_ms, 0) AS position_ms
         FROM media m LEFT JOIN progress p ON p.media_id = m.id AND p.user_id = $user_id
         WHERE m.path IS NOT NULL
-        ORDER BY m.title COLLATE NOCASE, m.id
     """.query_as<Video>()?
-    items.map { item => protocol.Video { id: item.id, title: item.title.clone(), position_ms: item.position_ms } }
+    let videos = items.map { item => present(item) }
+    videos.sort_by_key { video =>
+        let name = if video.series.is_empty() { video.title.lower() } else { video.series.lower() }
+        LibraryOrder { name: move name, season: video.season, episode: video.episode, id: video.id }
+    }
+    move videos
 }
 
 pub struct Save {

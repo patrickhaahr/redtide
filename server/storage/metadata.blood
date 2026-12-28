@@ -1,0 +1,217 @@
+namespace storage
+
+priv fn words(name: str) -> Vec<str> {
+    let source = name.trim()
+    while source.starts_with("[") {
+        let end = source.find("]") ?? break
+        source = source[end + 1..].trim()
+    }
+    if source.starts_with("www.") {
+        let pair = source.split_once(" - ") ?? return []
+        source = move pair.after
+    }
+    let end = std.num.min(source.find("[") ?? source.len, source.find("{") ?? source.len)
+    source[0..end].clone().replace(".", " ").replace("_", " ").split_whitespace()
+}
+
+priv fn release(word: str) -> bool {
+    match word {
+        "480p" | "576p" | "720p" | "1080p" | "1080i" | "2160p" | "4320p" | "4k" | "uhd" |
+        "web-dl" | "webrip" | "webdl" | "bluray" | "blu-ray" | "brrip" | "bdrip" | "hdtv" |
+        "x264" | "x265" | "h264" | "h265" | "hevc" | "aac" | "remux" | "hdr" | "10bit" |
+        "amzn" | "nf" | "dsnp" | "repack" | "proper" => true
+        _ => word.starts_with("bd1080") || word.starts_with("bd720")
+    }
+}
+
+priv fn headline(tokens: [str], episode: bool = false, initial: str = "") -> (str, u32) {
+    let title = initial.clone()
+    let year = 0u32
+    for i in 0..tokens.len {
+        let word = tokens[i]
+        let clean = word.trim_matches("()")
+        let lower = clean.ascii_lower_str()
+        let number = std.num.parse_u32(clean) ?? 0
+        if !episode && !title.is_empty() && number >= 1888 && number <= 2100 {
+            year = number
+            break
+        }
+        if release(lower) { break }
+        if !episode && (lower == "season" || lower == "seasons") && i + 1 < tokens.len && std.text.is_ascii_digit(tokens[i + 1].byte(0)) { break }
+        if word.starts_with("(") && (number > 0 || lower == "dual" || lower == "multi") { break }
+        if episode && word.starts_with("(") && (try clean.split_once("-")) is .Ok(range)
+            && (std.num.parse_u32(range.before) ?? 0) > 0 && (std.num.parse_u32(range.after) ?? 0) > 0 { break }
+        if !episode && lower.starts_with("s") && (std.num.parse_u32(lower[1..]) ?? 0) > 0 { break }
+        if !title.is_empty() { title.push(" ") }
+        title.push(clean)
+    }
+    (title.trim_matches(" -"), year)
+}
+
+priv struct Episode {
+    season: u32
+    number: u32
+    last: u32 = 0
+    attached: str = ""
+}
+
+priv fn episode_code(word: str, fallback: Option<u32>) -> Option<Episode> {
+    let end = word.find("-") ?? word.len
+    let lower = word[0..end].clone().ascii_lower_str()
+    let season = 0u32
+    let digits = ""
+    if lower.starts_with("e") {
+        season = fallback ?? return .None
+        digits = lower[1..].clone()
+    } else {
+        let code = if lower.starts_with("s") {
+            lower[1..].split_once("e") ?? return .None
+        } else {
+            lower.split_once("x") ?? return .None
+        }
+        if code.before.len > 2 { return .None }
+        season = std.num.parse_u32(code.before) ?? return .None
+        digits = move code.after
+    }
+    let split = digits.find("e") ?? digits.len
+    if split > 4 { return .None }
+    let number = std.num.parse_u32(digits[0..split]) ?? return .None
+    let result = Episode { season, number }
+    if split < digits.len {
+        result.last = std.num.parse_u32(digits[split + 1..]) ?? return .None
+    }
+    if end < word.len {
+        let tail = word[end + 1..].clone()
+        let last = if tail.ascii_lower_str().starts_with("e") { std.num.parse_u32(tail[1..]) ?? 0 } else { 0u32 }
+        if last > number {
+            result.last = last
+        } else { result.attached = move tail }
+    }
+    .Some(move result)
+}
+
+priv fn season_number(folder: str) -> Option<u32> {
+    match folder.ascii_lower_str() {
+        "extras" | "specials" | "featurettes" | "other" | "sample" => return .Some(0)
+        _ => ()
+    }
+    let tokens = words(folder)
+    for i in 0..tokens.len() {
+        let word = tokens[i].ascii_lower_str()
+        if word == "season" && i + 1 < tokens.len() {
+            return .Some(std.num.parse_u32(tokens[i + 1]) ?? continue)
+        }
+        if word.starts_with("s") { return .Some(std.num.parse_u32(word[1..]) ?? continue) }
+    }
+    .None
+}
+
+priv fn episode_in(tokens: [str], fallback: Option<u32>, series: str, collection: str) -> Option<(u64, Episode)> {
+    for i in 0..tokens.len {
+        if episode_code(tokens[i], fallback) is .Some(code) { return .Some((i, move code)) }
+    }
+    let season = fallback ?? return .None
+    for i in 0..tokens.len {
+        let number = std.num.parse_u32(tokens[i]) ?? continue
+        if number == 0 || number > 9999 || (number >= 1888 && number <= 2100) { continue }
+        if i > 0 && (std.num.parse_u32(tokens[i - 1]) ?? 0) > 0 { continue }
+        if i + 1 < tokens.len && (std.num.parse_u32(tokens[i + 1]) ?? 0) > 0 { continue }
+        let (prefix, _) = headline(tokens[0..i])
+        let separated = (i > 0 && tokens[i - 1] == "-") || (i + 1 < tokens.len && tokens[i + 1] == "-")
+        let named = !prefix.is_empty() && (prefix.eq_ignore_ascii_case(series) || prefix.eq_ignore_ascii_case(collection))
+        let labeled = i > 0 && season != 0 && tokens[i - 1].eq_ignore_ascii_case("episode")
+        if tokens.len == 1 || separated || named || labeled
+            || (tokens[i].starts_with("0") && (i == 0 || i + 1 == tokens.len)) {
+            return .Some((i, Episode { season, number }))
+        }
+    }
+    .None
+}
+
+priv fn edition(title: str) -> Option<str> {
+    let tail = title
+    loop {
+        let open = tail.find("[") ?? break
+        tail = tail[open + 1..]
+        let end = tail.find("]") ?? break
+        let tag = tail[0..end].trim()
+        let lower = tag.ascii_lower_str()
+        if lower.ends_with(" version") || lower.ends_with(" cut") || lower.ends_with(" edition") {
+            return .Some(tag.clone())
+        }
+        tail = tail[end + 1..]
+    }
+    .None
+}
+
+priv fn present(row: Video) -> protocol.Video {
+    let parts = row.path.split("/")
+    let show = parts.len() >= 3 && parts[0] == "shows"
+    let movie = parts.len() >= 3 && parts[0] == "movies"
+    let tokens = words(row.title)
+    let (title, year) = headline(tokens.view_of(), show)
+    let result = protocol.Video {
+        id: row.id, title: move title, year, position_ms: row.position_ms
+        format: std.text.ascii_lower_str(std.path.extension(row.path) ?? "")
+    }
+    if show || movie {
+        let (name, date) = headline(words(parts[1]).view_of())
+        if show {
+            result.series = move name
+            result.season = 1
+            for j in 2..(parts.len() - 1) {
+                if season_number(parts[j]) is .Some(value) { result.season = value }
+                if result.season == 0 { break }
+            }
+        } else if !name.is_empty() {
+            let lower = row.title.ascii_lower_str()
+            if lower.ends_with("-other") {
+                result.title = "$name · Extra"
+            } else if lower.ends_with("-trailer") {
+                result.title = "$name · Trailer"
+            } else if lower.ends_with("-behindthescenes") {
+                result.title = "$name · Behind the scenes"
+            } else if !result.title.starts_with("$name ") || year == 0 {
+                result.title = move name
+            }
+        }
+        if date != 0 { result.year = date }
+    }
+    let fallback: Option<u32> = if show { .Some(result.season) } else { .None }
+    let collection = ""
+    if show && parts.len() > 3 {
+        let (folder, _) = headline(words(parts[parts.len() - 2]).view_of())
+        collection = move folder
+    }
+    if !movie && episode_in(tokens.view_of(), fallback, result.series, collection) is .Some((i, code)) {
+        let (name, released) = headline(tokens.view_of()[0..i])
+        if result.year == 0 { result.year = released }
+        if result.series.is_empty() { result.series = name.clone() }
+        if !show || result.season != 0 { result.season = code.season }
+        result.episode = code.number
+        let (detail, _) = headline(tokens.view_of()[i + 1..], true, code.attached)
+        if detail.is_empty() && (result.season == 0 || name.eq_ignore_ascii_case(collection)) && !name.eq_ignore_ascii_case(result.series) {
+            detail = move name
+        }
+        if code.last > code.number {
+            let range = "Episodes ${code.number}–${code.last}"
+            result.title = if detail.is_empty() { move range } else { "$range · $detail" }
+        } else {
+            result.title = if detail.is_empty() { "Episode ${code.number}" } else { move detail }
+        }
+    } else if show && result.season == 0 && parts.len() > 4 && season_number(parts[2]) is .Some(season)
+        && season > 0 && season_number(result.title).is_none() {
+        result.title.push(" · Season $season")
+    }
+    if result.title.is_empty() { result.title = "Untitled" }
+    if edition(row.title) is .Some(tag) { result.title.push(" · $tag") }
+    move result
+}
+
+@derive(Eq, Ord)
+priv struct LibraryOrder {
+    name: str
+    season: u32
+    episode: u32
+    id: i64
+}

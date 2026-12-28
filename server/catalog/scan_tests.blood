@@ -13,7 +13,7 @@ test "scan keeps relative MP4 paths, Unicode titles and one deterministic name p
         std.sys.Fs.symlink("$root/År", "$root/loop")?
         std.sys.Fs.symlink("$root/Summer.2026.mp4", "$root/alias.mp4")?
         std.sys.Fs.symlink("$root/missing", "$root/broken.mp4")?
-        let films = discover("$root/")?
+        let films = discover("$root/")?.files
         assert films.len() == 2
         assert films[0].path == "Summer.2026.mp4" && films[0].title == "Summer.2026"
         assert films[1].path == "År/Del 1.Mp4" && films[1].title == "Del 1"
@@ -30,10 +30,10 @@ test "moves keep identity, path reuse and same-size edits with restored mtime do
         std.sys.Fs.make_dir_all("$root/new")?
         let path = "$root/First.mp4"
         std.sys.write_text(path, "old")?
-        let before = discover(root)?
+        let before = discover(root)?.files
         std.sys.Fs.rename(path, "$root/new/Second.mp4")?
         std.sys.write_text(path, "new")?
-        let moved = discover(root)?
+        let moved = discover(root)?.files
         assert moved.len() == 2
         assert moved[0].identity != before[0].identity
         assert moved[1].identity == before[0].identity
@@ -42,7 +42,7 @@ test "moves keep identity, path reuse and same-size edits with restored mtime do
         defer std.sys.Fs.close(move file) ?? ()
         std.sys.Fs.write_all(file, b"now")?
         std.sys.Fs.set_times(path, .Omit, .At { value: stamp })?
-        assert discover(root)?[0].identity != moved[0].identity
+        assert discover(root)?.files[0].identity != moved[0].identity
     }
 }
 
@@ -60,5 +60,69 @@ test "large sparse files with identical headers keep distinct identities after a
         let _ = std.sys.Fs.write_at(file, size / 2, b"changed")?
         std.sys.Fs.set_times(path, .Omit, .At { value: stamp })?
         assert identity(path)? != first
+    }
+}
+
+test "a marked library indexes complete movies and shows only and rejects missing roots and links" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-layout")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        std.sys.write_text("$root/.media-online", "")?
+        for dir in ["movies", "shows", "downloads", "books", "temp", "movies/.trash", "shows/incomplete"] {
+            std.sys.Fs.make_dir_all("$root/$dir")?
+            std.sys.write_text("$root/$dir/Video.MkV", "ok")?
+        }
+        std.sys.write_text("$root/Unsorted.mp4", "X")?
+        std.sys.write_text("$root/movies/.hidden.mp4", "X")?
+        std.sys.write_text("$root/movies/Empty.mp4", "")?
+        std.sys.write_text("$root/shows/Partial.part.mkv", "X")?
+        std.sys.Fs.symlink("$root/downloads", "$root/movies/nested")?
+        let files = discover(root)?.files
+        assert files.len() == 2
+        assert files[0].path == "movies/Video.MkV" && files[1].path == "shows/Video.MkV"
+        std.sys.Fs.remove_tree("$root/shows")?
+        assert (try discover(root)) is .Err(_)
+        std.sys.Fs.symlink("$root/downloads", "$root/shows")?
+        assert (try discover(root)) is .Err(_)
+    }
+}
+
+test "the scan cache survives restart, rejects a restored mtime edit and fails closed on unmount" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-cache")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/library.db"
+        let root = "${temp.path()}/media"
+        std.sys.Fs.make_dir_all("$root/movies")?
+        std.sys.Fs.make_dir_all("$root/shows")?
+        std.sys.write_text("$root/.media-online", "")?
+        let path = "$root/movies/Lumen.mkv"
+        std.sys.write_text(path, "old")?
+        let id = provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            scan(root)?
+            let cached = storage.snapshot()?
+            assert cached.marked && cached.files[0].changed_ns > 0
+            cached.files[0].id
+        }
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            scan(root)?
+            assert storage.snapshot()?.files[0].id == id
+            let stamp = std.sys.Fs.stat(path)?.modified
+            let fd = std.sys.Fs.open(path, .WriteOnly)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.write_all(fd, b"new")?
+            std.sys.Fs.set_times(path, .Omit, .At { value: stamp })?
+            scan(root)?
+            assert storage.find(id)? is .None
+            let current = storage.snapshot()?.files[0].id
+            std.sys.Fs.remove_tree(root)?
+            std.sys.Fs.create_dir(root)?
+            let offline: Option<()> = try scan(root)
+            assert offline is .None
+            assert storage.find(current)? is .Some(_)
+        }
     }
 }
