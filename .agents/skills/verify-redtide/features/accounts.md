@@ -1,0 +1,19 @@
+# Accounts and administration
+
+## Sub-features
+
+Persistent sign-in, password changes, adding and disabling accounts, signing devices out, active playback, scan status and preferences.
+
+## How to get to it (user POV)
+
+Open Settings next to Sign out. Select Account, Devices, Users or Server. Use a second signed-in client to observe changes.
+
+## Driving it with Ardia
+
+With ava, add a third synthetic viewer. Sign in as that viewer using a separate profile. Play a video for at least six seconds and refresh Devices as ava. Confirm the title is visible while playing and clears after pause. Revoke the viewer's session and check its next request returns to sign-in. Test password reset, change and disabling and enabling the synthetic viewer. Verify lou cannot see administrator tabs.
+
+Sign in to two clients as ava. Change quality in one and autoplay in the other, refresh and verify both. In two tabs sharing a cookie, save progress from one then mark watched in the other. Reload to verify completion. Try signing out while offline, then reconnect and reload. The signed-out browser must stay signed out.
+
+## Gotchas
+
+Only use synthetic users. A guest shares the media collection but cannot change other accounts. Changing the password can expire other sessions. The browser shares cookies across tabs and ports.

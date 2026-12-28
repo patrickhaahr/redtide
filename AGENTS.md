@@ -1,5 +1,7 @@
 # Redtide development
 
+- Follow the [Redtide verification skill](.agents/skills/verify-redtide/SKILL.md) for private end-to-end checks, release builds, recovery and cleanup. The feature map includes selectors and the generated two-track library.
+
 - Keep application logic and browser bindings in Blood. Use the pinned Blood renderer and platform hosts, Emscripten's runtime, libmpv, libsodium, FFmpeg and ffprobe. Keep build output in `out/`. The Nix environment pins Blood 0.0.25. Keep the root and Android package locks aligned with that revision.
 - Run `devenv shell -- just check` at the repository root. For one package, use `devenv shell -- blood test client/app/` after fetching dependencies with `devenv shell -- just deps`. Tests live beside their packages. Run the server from the root so it finds `out/web`.
 - `client/app` owns shared screens, player transitions, session and save requests. Linux and Android share `client/transport`, `client/art` and `client/playback`. Report decoder events with the opening epoch. Keep `client/browser` independent of the API and UI. Its Wasm linker and runtime imports are coupled to the pinned toolchain.

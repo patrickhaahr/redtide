@@ -51,3 +51,14 @@ deploy:
 fixture:
     mkdir -p out/library
     test -e out/library/Orbit.mp4 || ffmpeg -hide_banner -loglevel error -nostdin -n -f lavfi -i testsrc2=size=960x540:rate=24 -f lavfi -i sine=frequency=420:sample_rate=48000 -t 128 -af volume=0.07 -c:a aac -c:v libx264 -threads 6 -preset veryfast -crf 22 -pix_fmt yuv420p -g 48 -movflags +faststart out/library/Orbit.mp4
+
+fixture-series: fixture
+    install -d -m700 out/verification/library/Coast
+    cp out/library/Orbit.mp4 out/verification/library/Orbit.mp4
+    printf '%s\n' '<movie><title>Orbit</title><premiered>2026-03-20</premiered><plot>From the dark side of Earth, the observatory picks up a signal it cannot explain.</plot></movie>' > out/verification/library/Orbit.nfo
+    printf '%s\n' '<tvshow><title>Coast</title><premiered>2026-01-19</premiered></tvshow>' > out/verification/library/Coast/tvshow.nfo
+    printf '%s\n' '<episodedetails><title>Tidal pool</title><season>1</season><episode>1</episode><plot>The first tide of the year.</plot></episodedetails>' > 'out/verification/library/Coast/Coast S01E01.nfo'
+    printf '1\n00:00:00,250 --> 00:01:14,000\nInto the water\n\n2\n00:01:14,100 --> 00:02:06,000\nLight on the horizon\n' > out/verification/embedded.srt
+    printf '1\n00:00:01,000 --> 00:01:14,000\nI havet\n\n2\n00:01:14,100 --> 00:02:06,000\nLys i horisonten\n' > 'out/verification/library/Coast/Coast S01E01.da.srt'
+    ffmpeg -v error -nostdin -y -i out/library/Orbit.mp4 -i out/verification/embedded.srt -map 0:v -map 0:a -map 0:a -map 1:s -c copy -c:s ass -metadata:s:a:0 language=eng -metadata:s:a:1 language=dan -metadata:s:s:0 language=eng 'out/verification/library/Coast/Coast S01E01.mkv'
+    ffmpeg -v error -nostdin -y -i out/library/Orbit.mp4 -t 12 -c copy -movflags +faststart 'out/verification/library/Coast/Coast S01E02.mp4'
