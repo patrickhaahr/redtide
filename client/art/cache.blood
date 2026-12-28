@@ -1,19 +1,23 @@
 namespace art
 
-@derive(Copy)
+@derive(Copy, Eq)
 enum Load { Idle, Fetching(i64), Discarding }
+
+linear struct Loader {
+    jobs: std.sync.Sink<http.ClientRequest>
+    replies: std.sync.Channel<Option<image.Image>>
+    thread: std.sys.Thread<()>
+    load: Load = .Idle
+}
 
 pub linear struct Cache {
     priv origin: str
     priv token: str = ""
-    priv jobs: std.sync.Sink<http.ClientRequest>
-    priv replies: std.sync.Channel<Option<image.Image>>
-    priv thread: Option<std.sys.Thread<()>>
+    priv loaders: Vec<Loader>
     priv visible: Vec<i64> = []
-    priv load: Load = .Idle
 }
 
-pub fn pending(cache: Cache) -> bool { !(cache.load is .Idle) }
+pub fn pending(cache: Cache) -> bool { cache.loaders.any({ loader => loader.load != .Idle }) }
 
 priv fn retain(mut model: app.Model, host: u64, visible: Vec<i64>) -> bool needs { ui.WindowHost } {
     let before = model.artwork.len()
@@ -39,11 +43,13 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
     cache.visible.clear()
     if cache.token != token {
         changed = retain(mut model, host, cache.visible)
-        if pending(cache) { cache.load = .Discarding }
+        for i in 0..cache.loaders.len() {
+            if !(cache.loaders[i].load is .Idle) { cache.loaders[i].load = .Discarding }
+        }
         std.text.zeroize(mut cache.token)
         cache.token = token.clone()
     }
-    if host != 0 && !cache.token.is_empty() && !cache.origin.is_empty() && cache.thread.is_some() {
+    if host != 0 && !cache.token.is_empty() && !cache.origin.is_empty() && !cache.loaders.is_empty() {
         for surface in scene.surfaces() {
             if !surface.visible { continue }
             let .Some(id) = app.art_id(model, surface.slot_id) else { continue }
@@ -52,33 +58,38 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
         }
     }
     if retain(mut model, host, cache.visible) { changed = true }
-    if cache.load is .Fetching(id) && !cache.visible.contains(id) { cache.load = .Discarding }
-    if pending(cache) {
-        let .Ok(reply) = cache.replies.try_recv() else { return changed }
-        if cache.load is .Fetching(id) {
+    for i in 0..cache.loaders.len() {
+        if cache.loaders[i].load is .Idle { continue }
+        let .Ok(reply) = cache.loaders[i].replies.try_recv() else { continue }
+        if cache.loaders[i].load is .Fetching(id) && cache.visible.contains(id) {
             let texture = upload(host, move reply)
             model.artwork.push(app.Artwork { item_id: id, image: texture })
             if !texture.is_none() { changed = true }
         }
-        cache.load = .Idle
+        cache.loaders[i].load = .Idle
     }
     for id in cache.visible {
-        if model.artwork.find_index({ entry => entry.item_id == id }).is_some() { continue }
+        if model.artwork.any({ entry => entry.item_id == id }) { continue }
+        if cache.loaders.any({ loader => loader.load == .Fetching(id) }) { continue }
+        let index = cache.loaders.find_index({ loader => loader.load == .Idle }) ?? break
         let req = request(cache.origin, cache.token, id) ?? { break }
-        match cache.jobs.try_send(move req) {
-            .Ok(_) => cache.load = .Fetching(id)
+        match cache.loaders[index].jobs.try_send(move req) {
+            .Ok(_) => cache.loaders[index].load = .Fetching(id)
             .Err(.Full { item }) | .Err(.Closed { item }) => http.internal.zeroize_client_request(mut item)
         }
-        break
     }
     changed
 }
 
 pub fn close(move cache: Cache, mut model: app.Model, host: u64) needs { ui.WindowHost } {
-    let Cache { token, jobs, replies, thread, .. } = move cache
+    let Cache { token, loaders, .. } = move cache
     std.text.zeroize(mut token)
     let _ = retain(mut model, host, [])
-    std.sync.Sink.release(move jobs)
-    if move thread is .Some(handle) { std.sys.Thread.join(move handle) }
-    std.sync.Channel.release(move replies)
+    for loader in loaders { loader.jobs.close() }
+    for loader in move loaders {
+        let Loader { jobs, replies, thread, .. } = move loader
+        std.sync.Sink.release(move jobs)
+        std.sys.Thread.join(move thread)
+        std.sync.Channel.release(move replies)
+    }
 }

@@ -1,19 +1,76 @@
 namespace art
 
-test "closing artwork cancels a stalled image read" {
+priv fn next_request(listener: std.os.Fd, deadline: u64) -> http.Socket
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    if !(http.poll.wait_until(mut poller, mut events, .Some(deadline))? is .Ready) {
+        fail std.sys.io(.TimedOut, "")
+    }
+    http.Socket.from_fd(std.sys.Net.accept(listener)?)?
+}
+
+test "concurrent artwork refills out of order, isolates accounts and cancels stalled reads on close" {
     provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, ui.WindowHost } {
-        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
         defer std.sys.Net.close_quiet(move listener)
-        let origin = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
-        let req = request(origin, "session", 42)?
-        let cache = start(origin)
-        let model = app.start(false)
-        assert cache.jobs.try_send(move req) is .Ok(_)
-        let peer = try { http.Socket.from_fd(std.sys.Net.accept(listener)?)? } catch { _ => { close(move cache, mut model, 0); assert false; return } }
-        defer peer.close()
-        assert (peer.read_line_str(4096, std.sys.Clock.now() + 2000000000) ?? .None) == .Some("GET /api/art/42 HTTP/1.1")
-        let begin = std.sys.Clock.now()
-        close(move cache, mut model, 0)
-        assert std.sys.Clock.now() - begin < 1000000000
+        let peers = Vec.new_linear<http.Socket>()
+        defer { for peer in move peers { peer.close() } }
+        let cache = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")
+        let model = app.start()
+        defer {
+            let begin = std.sys.Clock.now()
+            close(move cache, mut model, 0)
+            assert std.sys.Clock.now() - begin < 1000000000
+        }
+        let items: Vec<str> = []
+        for id in 1..8u64 { items.push("{\"id\":$id,\"title\":\"Film $id\",\"position_ms\":0}") }
+        let films = std.text.join(items, ",")
+        app.response(mut model, 1, 200, "{\"username\":\"Ava\",\"items\":[$films]}")
+        let scene = ui.Scene.open<app.Msg>(128, 1600.0, 1000.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(model, mut shell, ui.OutlineText {}, app.draw)
+        provide { std.sys.Threads.Denied } {
+            let unavailable = start(cache.origin)
+            assert !update(mut unavailable, mut model, 1, scene, "first")
+            assert !pending(unavailable)
+            close(move unavailable, mut model, 0)
+        }
+        let _ = update(mut cache, mut model, 1, scene, "first")
+        assert cache.visible.len() >= 5
+        let deadline = std.sys.Clock.now() + 2000000000
+        let lines: Vec<str> = []
+        for i in 0..4u64 {
+            peers.push(next_request(listener, deadline)?)
+            lines.push(peers[i].read_line_str(4096, deadline)? ?? "")
+        }
+        for i in 0..4u64 { assert lines.contains("GET ${app.art_path(cache.visible[i])} HTTP/1.1") }
+        let last = cache.visible[3]
+        let index = lines.find_index({ line => line == "GET ${app.art_path(last)} HTTP/1.1" }) ?? 0
+        let missing = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+        peers[index].write_all(missing, deadline)?
+        while model.artwork.is_empty() && std.sys.Clock.now() < deadline {
+            let _ = update(mut cache, mut model, 1, scene, "first")
+        }
+        assert model.artwork.len() == 1 && model.artwork[0].item_id == last
+        peers.push(next_request(listener, deadline)?)
+        assert peers[4].read_line_str(4096, deadline)? == .Some("GET ${app.art_path(cache.visible[4])} HTTP/1.1")
+        assert update(mut cache, mut model, 0, scene, "")
+        assert model.artwork.is_empty() && pending(cache)
+        peers[4].write_all(missing, deadline)?
+        while cache.loaders.all({ loader => loader.load == .Discarding }) && std.sys.Clock.now() < deadline {
+            let _ = update(mut cache, mut model, 1, scene, "next")
+        }
+        assert model.artwork.is_empty()
+        peers.push(next_request(listener, deadline)?)
+        assert peers[5].read_line_str(4096, deadline)? == .Some("GET ${app.art_path(cache.visible[0])} HTTP/1.1")
+        let authorized = false
+        while peers[5].read_line_str(4096, deadline)? is .Some(line) {
+            if line.is_empty() { break }
+            if line.ascii_lower_str() == "cookie: redtide=next" { authorized = true }
+        }
+        assert authorized
     }
 }
