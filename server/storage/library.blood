@@ -5,6 +5,8 @@ pub struct File {
     pub title: str
     pub identity: str
     pub changed_ns: i64 = 0
+    pub bytes: u64 = 0
+    pub details: str = ""
 }
 
 @derive(sql.Row)
@@ -13,6 +15,10 @@ pub struct Stored {
     pub identity: str
     pub path: str
     pub changed_ns: i64
+    pub root: str = ""
+    pub online: bool = true
+    pub bytes: u64 = 0
+    pub details: str = ""
 }
 
 @derive(sql.Row)
@@ -21,6 +27,10 @@ priv struct Video {
     title: str
     path: str
     position_ms: u64
+    watched: bool = false
+    updated_at: i64 = 0
+    available: bool = true
+    details: str = ""
 }
 
 priv const BATCH: u64 = 32
@@ -28,25 +38,32 @@ priv const BATCH: u64 = 32
 pub struct Snapshot {
     pub files: Vec<Stored> = []
     pub marked: bool = false
+    pub folder: i64 = 1
+    pub root: str = ""
 }
 
-pub fn snapshot() -> Snapshot needs { sql.Db } fails { sql.Error } {
+pub fn snapshot(folder: i64 = 1) -> Snapshot needs { sql.Db } fails { sql.Error } {
     Snapshot {
-        files: sql"SELECT id, identity, path, changed_ns FROM media WHERE path IS NOT NULL".query_as<Stored>()?
-        marked: sql"SELECT EXISTS(SELECT 1 FROM library)".scalar<bool>()?
+        folder
+        root: sql"SELECT root FROM folders WHERE id = $folder".scalar<str>()?
+        files: sql"""
+            SELECT id, identity, relative_path AS path, changed_ns, root, online, bytes, details
+            FROM library WHERE folder = $folder
+        """.query_as<Stored>()?
+        marked: sql"SELECT marked FROM folders WHERE id = $folder".scalar<bool>()?
     }
 }
 
 pub fn sync(previous: Snapshot, files: [File], marked: bool) needs { sql.Db } fails { sql.Error } {
     if marked && !previous.marked {
-        let _ = sql"INSERT INTO library(marked) VALUES (1)".exec()?
+        let _ = sql"UPDATE folders SET marked = 1 WHERE id = ${previous.folder}".exec()?
     }
     let pending = Map.with_capacity<str, u64>(files.len())
     for i in 0..files.len() { pending.insert(files[i].identity.clone(), i) }
     let unavailable: Vec<i64> = []
     for row in previous.files {
         if pending.get_view(row.identity) is .Some(i) && files[i].path == row.path {
-            if files[i].changed_ns == row.changed_ns {
+            if files[i].changed_ns == row.changed_ns && files[i].bytes == row.bytes && files[i].details == row.details {
                 let _ = pending.remove(row.identity)
             }
         } else {
@@ -67,26 +84,36 @@ pub fn sync(previous: Snapshot, files: [File], marked: bool) needs { sql.Db } fa
         sql.tx_write() { mut tx =>
             for i in first..end {
                 let file = files[changed[i]]
+                let path = "/${previous.folder}/${file.path}"
                 let _ = tx.exec(sql"""
-                    INSERT INTO media(identity, path, title, changed_ns)
-                    VALUES (${file.identity}, ${file.path}, ${file.title}, ${file.changed_ns})
-                    ON CONFLICT(identity) DO UPDATE SET path = excluded.path, title = excluded.title, changed_ns = excluded.changed_ns
+                    INSERT INTO media(identity, folder_id, path, title, changed_ns, bytes, details)
+                    VALUES (${file.identity}, ${previous.folder}, $path, ${file.title}, ${file.changed_ns}, ${file.bytes}, ${file.details})
+                    ON CONFLICT(identity) DO UPDATE SET folder_id = excluded.folder_id, path = excluded.path,
+                        title = excluded.title, changed_ns = excluded.changed_ns, bytes = excluded.bytes, details = excluded.details
                 """)?
             }
         }?
         first = end
     }
+    let _ = sql"""
+        UPDATE folders SET online = 1
+        WHERE id = ${previous.folder} AND enabled AND ordinal IS NOT NULL AND NOT online
+    """.exec()?
 }
 
 pub fn find(media_id: i64) -> Option<Stored> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, identity, path, changed_ns FROM media WHERE id = $media_id AND path IS NOT NULL".query_opt<Stored>()?
+    sql"""
+        SELECT id, identity, relative_path AS path, changed_ns, root, online, bytes, details
+        FROM library WHERE id = $media_id
+    """.query_opt<Stored>()?
 }
 
 pub fn list(user_id: i64) -> Vec<protocol.Video> needs { sql.Db } fails { sql.Error } {
     let items = sql"""
-        SELECT m.id, m.title, m.path, coalesce(p.position_ms, 0) AS position_ms
-        FROM media m LEFT JOIN progress p ON p.media_id = m.id AND p.user_id = $user_id
-        WHERE m.path IS NOT NULL
+        SELECT m.id, m.title, m.relative_path AS path, coalesce(p.position_ms, 0) AS position_ms,
+               coalesce(p.watched, 0) AS watched, coalesce(p.updated_at, 0) AS updated_at,
+               m.online AS available, m.details
+        FROM library m LEFT JOIN progress p ON p.media_id = m.id AND p.user_id = $user_id
     """.query_as<Video>()?
     let videos = items.map { item => present(item) }
     videos.sort_by_key { video =>
@@ -98,7 +125,10 @@ pub fn list(user_id: i64) -> Vec<protocol.Video> needs { sql.Db } fails { sql.Er
 
 pub struct Save {
     pub writer: str = ""
+    pub instance: str = ""
     pub sequence: u32 = 0
+    pub watched: bool = false
+    pub playing: bool = false
 }
 
 pub fn set_position(user_id: i64, media_id: i64, position_ms: u64, save: Save = .{}) -> bool
@@ -107,7 +137,7 @@ pub fn set_position(user_id: i64, media_id: i64, position_ms: u64, save: Save = 
         let now = std.sys.Clock.wall().ns / 1_000_000_000
         let local = save.writer.is_empty() && save.sequence == 0
         let allowed = tx.scalar<bool>(sql"""
-            SELECT EXISTS(SELECT 1 FROM media WHERE id = $media_id AND path IS NOT NULL)
+            SELECT EXISTS(SELECT 1 FROM library WHERE id = $media_id)
                AND ($local OR EXISTS(
                    SELECT 1 FROM sessions WHERE digest = ${save.writer} AND user_id = $user_id AND expires > $now
                ))
@@ -115,15 +145,30 @@ pub fn set_position(user_id: i64, media_id: i64, position_ms: u64, save: Save = 
         if !allowed { return false }
         if save.sequence > 0 {
             let changed = tx.exec(sql"""
-                INSERT INTO progress_order(digest, media_id, sequence) VALUES (${save.writer}, $media_id, ${save.sequence})
-                ON CONFLICT(digest, media_id) DO UPDATE SET sequence = excluded.sequence
+                INSERT INTO progress_order(digest, instance, media_id, sequence)
+                VALUES (${save.writer}, ${save.instance}, $media_id, ${save.sequence})
+                ON CONFLICT(digest, instance, media_id) DO UPDATE SET sequence = excluded.sequence
                 WHERE excluded.sequence > progress_order.sequence
             """)?
             if changed == 0 { return true }
         }
+        if !save.writer.is_empty() {
+            let _ = tx.exec(sql"""
+                UPDATE devices SET media_id = CASE WHEN ${save.playing} THEN $media_id ELSE NULL END,
+                    played = $now, instance = ${save.instance}
+                WHERE digest = ${save.writer}
+                  AND (${save.playing} OR instance = ${save.instance})
+                  AND (${save.sequence} = 0 OR NOT EXISTS (
+                      SELECT 1 FROM progress_order WHERE digest = ${save.writer} AND instance = ${save.instance}
+                      AND sequence > ${save.sequence}
+                  ))
+            """)?
+        }
         tx.exec(sql"""
-            INSERT INTO progress(user_id, media_id, position_ms) VALUES ($user_id, $media_id, $position_ms)
-            ON CONFLICT(user_id, media_id) DO UPDATE SET position_ms = excluded.position_ms
+            INSERT INTO progress(user_id, media_id, position_ms, watched, updated_at)
+            VALUES ($user_id, $media_id, $position_ms, ${save.watched}, $now)
+            ON CONFLICT(user_id, media_id) DO UPDATE SET position_ms = excluded.position_ms,
+                watched = excluded.watched, updated_at = excluded.updated_at
         """)? == 1
     }?
 }

@@ -1,6 +1,6 @@
 namespace redtide
 
-priv const SESSION_SECONDS: u64 = 604800
+priv const SESSION_SECONDS: u64 = 2592000
 
 priv fn response(move value: http.Response) -> media.Transfer {
     .Static(.Reply(value.with_header("Cache-Control", "private, no-store")))
@@ -30,7 +30,7 @@ priv fn login(req: http.Request, now: i64, dummy: str) -> media.Transfer
     let user = account ?? return status(401)
     let token = credentials.token()
     let digest = credentials.digest(token) ?? return status(500)
-    storage.create_session(user.id, digest, now, now + SESSION_SECONDS.to_i64())?
+    if !storage.sign_in(user, digest, now, now + SESSION_SECONDS.to_i64(), device_name(data.device, req))? { return status(401) }
     cookie(token, SESSION_SECONDS, digest[0..32])
 }
 
@@ -53,8 +53,8 @@ priv fn same_origin(req: http.Request) -> bool {
     true
 }
 
-priv fn route(req: http.Request, root: str, cache: str, dummy: str, scanning: std.sync.Atomic<bool>) -> media.Transfer
-    needs { sql.Db, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { sql.Error } {
+priv fn route(req: http.Request, db: str, cache: str, dummy: str, state: Maintenance) -> media.Transfer
+    needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { sql.Error } {
     let path = std.bytes.to_str(req.path()) ?? return status(400)
     let method = req.method()
     let read = method is .Get || method is .Head
@@ -74,34 +74,61 @@ priv fn route(req: http.Request, root: str, cache: str, dummy: str, scanning: st
     }
     if !same_origin(req) { return status(403) }
     if !read && req.header("Content-Type") != .Some("application/json") { return status(415) }
-    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let now = wall_seconds()
     if path == "/api/login" && method is .Post { return login(req, now, dummy)? }
     let header = req.header("Cookie") ?? return status(401)
     let token = http.Cookie.get(header, "redtide") ?? return status(401)
     let digest = credentials.digest(token) ?? return status(401)
     if req.header("X-Redtide-Session") is .Some(binding) && binding != digest[0..32] { return status(401) }
     let user = storage.session(digest, now)? ?? return status(401)
-    if path == "/api/session" && read { return status(204) }
-    if path == "/api/logout" && method is .Post {
+    let logout = path == "/api/logout" && method is .Post
+    if logout || http.Cookie.get(header, "redtide_logout") == .Some(digest[0..32].clone()) {
         storage.revoke(digest)?
-        return cookie("", 0, "")
+        return if logout { cookie("", 0, "") } else { status(401) }
     }
+    if path == "/api/session" && read { return status(204) }
     if path == "/api/library" && read {
-        let data = protocol.Library { username: user.username, items: storage.list(user.id)? }
-        return response(http.Response.json(200, data))
+        if user.unidentified { storage.identify(digest, device_name(req.header("X-Redtide-Device") ?? "", req))? }
+        let data = protocol.Library {
+            username: user.username
+            admin: user.admin
+            preferences: storage.preferences(user.id)?
+            items: storage.list(user.id)?
+            instance: credentials.token()[0..32].clone()
+        }
+        return response(http.Response.json(200, data).with_header("X-Redtide-Session", digest[0..32].clone()))
     }
-    if path == "/api/rescan" && method is .Post {
-        if scanning.swap(true, .AcqRel) { return status(409) }
-        defer scanning.store(false, .Release)
-        catalog.scan(root) ?? return status(500)
+    if method is .Put && (path == "/api/preferences" || path.starts_with("/api/preferences/")) {
+        return preferences(req, digest, now)?
+    }
+    if path == "/api/activity" && read {
+        if !user.admin { return status(403) }
+        return activity(db, state)?
+    }
+    if path == "/api/backup" && method is .Post {
+        if !user.admin { return status(403) }
+        if !backup(db, state, true) { return status(503) }
+        return response(http.Response.no_content())
+    }
+    if (path == "/api/rescan" || path == "/api/folder") && method is .Post {
+        if !user.admin { return status(403) }
+        if state.scanning.swap(true, .AcqRel) { return status(409) }
+        defer state.scanning.store(false, .Release)
+        if path == "/api/folder" {
+            let change = req.json<protocol.FolderToggle>() ?? return status(400)
+            if !storage.enable_folder(change.root, change.enabled)? { return status(404) }
+        }
+        if !scan_library(state) { return status(500) }
         return response(http.Response.no_content())
     }
     if read && resource(path) is .Some((id, kind)) {
         let item = storage.find(id)? ?? return status(404)
-        return serve_item(req, root, cache, item, kind)
+        if !item.online { return status(503) }
+        return serve_item(req, item.root, cache, item, kind)
     }
     if method is .Put && item_id(path, "/api/progress/") is .Some(id) {
         let data = req.json<protocol.Progress>() ?? return status(400)
+        if !data.instance.is_empty() && (data.instance.len != 32 || !std.enc.is_lower_hex(data.instance)) { return status(400) }
         if data.position_ms > std.i64.MAX.to_u64() { return status(400) }
         let sequence = match req.header("X-Redtide-Sequence") {
             .Some(raw) => {
@@ -111,15 +138,16 @@ priv fn route(req: http.Request, root: str, cache: str, dummy: str, scanning: st
             }
             .None => 0u32
         }
-        if !storage.set_position(user.id, id, data.position_ms, writer: digest, sequence: sequence)? { return status(404) }
+        let save = storage.Save { writer: digest, instance: move data.instance, sequence, watched: data.watched, playing: data.playing }
+        if !storage.set_position(user.id, id, data.position_ms, save)? { return status(404) }
         return response(http.Response.no_content())
     }
-    status(404)
+    accounts(req, path, digest, user, now)?
 }
 
-priv layer Server(root: str, cache: str, dummy: str, scanning: std.sync.Atomic<bool>): media.Routes
-    needs { sql.Db, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+priv layer Server(db: str, cache: str, dummy: str, state: Maintenance): media.Routes
+    needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     fn handle(req: http.Request) -> media.Transfer {
-        route(req, root, cache, dummy, scanning) ?? status(500)
+        route(req, db, cache, dummy, state) ?? status(500)
     }
 }

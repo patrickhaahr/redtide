@@ -4,6 +4,7 @@ namespace protocol
 pub struct Login {
     pub username: str
     pub password: str
+    pub device: str = ""
 }
 
 @derive(std.Json)
@@ -16,21 +17,60 @@ pub struct Video {
     pub episode: u32 = 0
     pub year: u32 = 0
     pub format: str = ""
+    pub watched: bool = false
+    pub updated_at: i64 = 0
+    pub available: bool = true
+    pub description: str = ""
+    pub released: str = ""
 }
 
-@derive(std.Json, Copy)
+@derive(std.Json)
+pub struct Track {
+    pub id: u32
+    pub duration_ms: u64 = 0
+    pub language: str = ""
+    pub title: str = ""
+    pub codec: str = ""
+    pub preferred: bool = false
+    pub external: bool = false
+    pub forced: bool = false
+    pub web: bool = true
+}
+
+@derive(std.Json)
 pub struct Info {
     pub duration_ms: u64
+    pub stream_ms: u64 = 0
     pub direct: bool
+    pub matroska: bool = false
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub video_codec: str = ""
+    pub audio: Vec<Track> = []
+    pub subtitles: Vec<Track> = []
+}
+
+@derive(std.Json)
+pub struct Preferences {
+    pub audio: str = ""
+    pub subtitle: str = ""
+    pub autoplay: bool = true
+    pub height: u32 = 0
 }
 
 @derive(std.Json)
 pub struct Library {
     pub username: str
     pub items: Vec<Video>
+    pub admin: bool = false
+    pub preferences: Preferences = Preferences {}
+    pub instance: str = ""
 }
 
-@derive(std.Json, Copy)
+@derive(std.Json)
 pub struct Progress {
     pub position_ms: u64
+    pub watched: bool = false
+    pub playing: bool = false
+    pub instance: str = ""
 }

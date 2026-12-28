@@ -6,5 +6,6 @@ Package {
     deps: [
         Dep { name: "storage", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "xml", source: .Blood }
     ]
 }

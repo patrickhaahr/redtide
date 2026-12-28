@@ -1,0 +1,37 @@
+namespace previews
+
+@derive(Copy)
+pub enum Source {
+    Jpeg
+    Video
+}
+
+priv fn render_artwork(path: str, poster: bool, source: Source, seek_ms: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let width = if poster { 480u64 } else { 1280u64 }
+    let filter = "crop='min(iw,ih*$width/720/sar)':'min(ih,iw*720/$width*sar)',scale=$width:720:flags=lanczos,setsar=1"
+    let args: Vec<str> = [
+        "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-max_alloc", "134217728",
+        "-max_pixels", "33554432", "-threads", "2", "-filter_threads", "1"
+    ]
+    if source is .Jpeg {
+        args.append_move(["-f", "mjpeg"])
+    } else {
+        args.append_move(["-format_whitelist", "mov,matroska", "-ss", "${seek_ms}ms"])
+        filter.push(",thumbnail=8")
+    }
+    args.append_move([
+        "-i", path.clone(), "-map", "0:V:0", "-frames:v", "1", "-vf", move filter,
+        "-pix_fmt", "yuvj420p", "-q:v", "3", "-threads", "1", "-f", "mjpeg", "pipe:1"
+    ])
+    let bytes = capture("ffmpeg", move args, 10_000_000_000, 2_097_152) ?? return .None
+    if bytes.is_empty() { return .None }
+    .Some(move bytes)
+}
+
+pub fn artwork(path: str, poster: bool, source: Source) -> Option<Vec<u8>> needs { std.sys.Process } {
+    if source is .Video {
+        let seek = if inspect(path, false) is .Some(info) { artwork_seek(info.duration_ms) } else { 0u64 }
+        if seek > 0 && render_artwork(path, poster, .Video, seek) is .Some(bytes) { return .Some(move bytes) }
+    }
+    render_artwork(path, poster, source, 0)
+}

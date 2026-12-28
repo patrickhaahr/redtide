@@ -35,22 +35,50 @@ pub fn fingerprint(fd: std.os.Fd, path: str) -> str needs { std.sys.Fs } fails {
     "${signature(stat)}$digest"
 }
 
-priv fn marked_root(root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn open_dir(root: str, dir: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    if root.is_empty() || std.path.is_abs(dir) {
+        fail std.sys.IoError { kind: .Invalid, path: dir.clone() }
+    }
+    let base = if std.path.is_abs(root) { "/" } else { "." }
+    let fd = std.sys.Fs.open(base, .ReadNonBlockNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    for part in std.path.join(root, dir).split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { fail std.sys.IoError { kind: .Invalid, path: dir.clone() } }
+        let child = "/proc/self/fd/${fd.borrow().raw_fd()}/$part"
+        let next = std.sys.Fs.open(child, .ReadNonBlockNoFollow)?
+        std.sys.Fs.close_quiet(move fd)
+        fd = move next
+    }
+    move fd
+}
+
+@derive(Eq, Copy)
+priv struct Root {
+    id: Option<std.sys.FileId>
+    marked: bool
+}
+
+priv fn inspect_root(root: str) -> Root needs { std.sys.Fs } fails { std.sys.IoError } {
     let end = std.num.max(1u64, std.path.trim_slashes(root))
     if root.is_empty() || !(std.sys.Fs.stat(root[0..end])?.kind is .Dir) {
         fail std.sys.IoError { kind: .NotDir, path: root.clone() }
     }
-    let marker = std.path.join(root, ".media-online")
+    let fd = open_dir(root, "")?
+    defer std.sys.Fs.close_quiet(move fd)
+    let id = std.sys.Fs.stat_fd(fd)?.file_id()
+    let base = "/proc/self/fd/${fd.borrow().raw_fd()}"
+    let marker = std.path.join(base, ".media-online")
     let stat = std.sys.Fs.stat(marker) catch {
-        std.sys.IoError { kind: .NotFound, .. } => return false
+        std.sys.IoError { kind: .NotFound, .. } => return Root { id, marked: false }
         err => fail err
     }
     if !(stat.kind is .File) { fail std.sys.IoError { kind: .Invalid, path: move marker } }
     for dir in ["movies", "shows"] {
-        let path = std.path.join(root, dir)
+        let path = std.path.join(base, dir)
         if !(std.sys.Fs.stat(path)?.kind is .Dir) { fail std.sys.IoError { kind: .NotDir, path: move path } }
     }
-    true
+    Root { id, marked: true }
 }
 
 priv fn video_name(name: str) -> Option<str> {
@@ -69,18 +97,19 @@ priv struct Scan {
 }
 
 priv fn discover(root: str, previous: storage.Snapshot = .{}) -> Scan needs { std.sys.Fs } fails { std.sys.IoError } {
-    let marked = marked_root(root)?
+    let mount = inspect_root(root)?
+    let marked = mount.marked
     if previous.marked && !marked { fail std.sys.IoError { kind: .NotFound, path: root.clone() } }
     let cached = Map.with_capacity<str, u64>(previous.files.len())
     for i in 0..previous.files.len() { cached.insert(previous.files[i].path.clone(), i) }
     let files: Vec<storage.File> = []
+    let sidecars = Sidecars {}
     let pending: Vec<str> = if marked { ["movies", "shows"] } else { [""] }
     loop {
         let dir = pending.pop() ?? break
-        let full = std.path.join(root, dir)
-        if !dir.is_empty() && !(std.sys.Fs.stat(full)?.kind is .Dir) {
-            fail std.sys.IoError { kind: .NotDir, path: move full }
-        }
+        let folder = open_dir(root, dir)?
+        defer std.sys.Fs.close_quiet(move folder)
+        let full = "/proc/self/fd/${folder.borrow().raw_fd()}"
         for item in std.sys.Fs.list(full)? {
             if item.hidden || item.name.starts_with(".") { continue }
             if item.kind is .Dir {
@@ -89,28 +118,87 @@ priv fn discover(root: str, previous: storage.Snapshot = .{}) -> Scan needs { st
                     _ => pending.push(std.path.join(dir, item.name))
                 }
             } else if item.kind is .File {
+                if item.name.ends_with(".nfo") {
+                    index_nfo(mut sidecars, folder, dir, item.name)
+                    continue
+                }
                 let title = video_name(item.name) ?? continue
                 let path = std.path.join(dir, item.name)
-                let source = std.path.join(root, path)
-                let stat = std.sys.Fs.stat(source)?
+                let source = std.path.join(full, item.name)
+                let stat = std.sys.Fs.stat(source) catch {
+                    std.sys.IoError { kind: .NotFound | .Denied | .NotPermitted, .. } => continue
+                    err => fail err
+                }
                 if !(stat.kind is .File) || stat.len == 0 { continue }
                 let key = if stat.changed.ns > 0 && cached.get_view(path) is .Some(i)
                     && previous.files[i].changed_ns == stat.changed.ns && previous.files[i].identity.starts_with(signature(stat)) {
                     previous.files[i].identity.clone()
-                } else { identity(source)? }
-                files.push(storage.File { path: move path, title: move title, identity: move key, changed_ns: stat.changed.ns })
+                } else {
+                    identity(source) catch {
+                        std.sys.IoError { kind: .NotFound | .Denied | .NotPermitted | .UnexpectedEof | .WouldBlock, .. } => continue
+                        err => fail err
+                    }
+                }
+                files.push(storage.File {
+                    path: move path, title: move title, identity: move key, changed_ns: stat.changed.ns, bytes: stat.len
+                })
             }
         }
     }
-    if marked && !marked_root(root)? { fail std.sys.IoError { kind: .NotFound, path: root.clone() } }
+    if inspect_root(root)? != mount { fail std.sys.IoError { kind: .WouldBlock, path: root.clone() } }
     files.sort_by { a, b => a.path.cmp(b.path) }
     let seen: Set<str> = Set.new()
     files.retain { file => seen.insert_str_view(file.identity) }
+    for i in 0..files.len() { files[i].details = local_details(sidecars, files[i].path) }
     Scan { files: move files, marked }
 }
 
-pub fn scan(root: str) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
-    let previous = storage.snapshot()?
-    let result = discover(root, previous)?
+pub fn prepare_folders(roots: [str]) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
+    if roots.len == 0 { fail std.sys.IoError { kind: .Invalid, path: "" } }
+    let cwd = std.sys.Fs.resolve(".")?
+    let paths: Vec<str> = []
+    for root in roots {
+        if root.is_empty() { fail std.sys.IoError { kind: .Invalid, path: "" } }
+        for part in root.split("/") {
+            if part == ".." { fail std.sys.IoError { kind: .Invalid, path: root.clone() } }
+        }
+        let path = std.path.normalize(std.path.join(cwd, root))
+        for other in paths {
+            if path == other || std.path.is_under_in(.Posix, path, other) || std.path.is_under_in(.Posix, other, path) {
+                fail std.sys.IoError { kind: .Invalid, path: move path }
+            }
+        }
+        paths.push(move path)
+    }
+    storage.configure_folders(paths.view_of())?
+}
+
+priv fn scan_folder(folder: i64, mut seen: Set<str>) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
+    let previous = storage.snapshot(folder)?
+    let result = discover(previous.root, previous) catch {
+        err => {
+            storage.offline(folder)?
+            fail err
+        }
+    }
+    result.files.retain { file => seen.insert_str_view(file.identity) }
     storage.sync(previous, result.files.view_of(), result.marked)?
+}
+
+pub fn scan_folders() needs { std.sys.Fs, sql.Db } fails { sql.Error } {
+    let seen: Set<str> = Set.new()
+    for folder in storage.folders()? {
+        if !folder.enabled { continue }
+        scan_folder(folder.id, mut seen) catch {
+            std.sys.IoError { .. } => continue
+            err => fail err
+        }
+    }
+}
+
+pub fn scan(root: str) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
+    prepare_folders([root.clone()])?
+    let seen: Set<str> = Set.new()
+    let folder = storage.folders()?[0]
+    if folder.enabled { scan_folder(folder.id, mut seen)? }
 }

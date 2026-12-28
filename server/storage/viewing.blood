@@ -1,0 +1,30 @@
+namespace storage
+
+priv fn viewing_migration() -> sql.Migration {
+    sql.Migration {
+        version: 6
+        name: "viewing"
+        up: """
+            ALTER TABLE progress ADD COLUMN watched INTEGER NOT NULL DEFAULT 0 CHECK(watched IN (0, 1));
+            ALTER TABLE progress ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE users ADD COLUMN preferences TEXT NOT NULL DEFAULT '{}';
+        """
+    }
+}
+
+pub fn preferences(user_id: i64) -> protocol.Preferences needs { sql.Db } fails { sql.Error } {
+    let saved = sql"SELECT preferences FROM users WHERE id = $user_id".scalar<str>()?
+    std.json.decode<protocol.Preferences>(saved) ?? protocol.Preferences {}
+}
+
+pub fn set_preferences(digest: str, update: protocol.PreferenceUpdate, now: i64) -> bool
+    needs { sql.Db } fails { sql.Error } {
+    sql.tx_write() { mut tx =>
+        let user = tx.query_opt<User>(identity(digest, now))? ?? return false
+        let saved = tx.scalar<str>(sql"SELECT preferences FROM users WHERE id = ${user.id}")?
+        let prefs = std.json.decode<protocol.Preferences>(saved) ?? protocol.Preferences {}
+        protocol.apply_preferences(mut prefs, update)
+        let data = std.json.encode(prefs)
+        tx.exec(sql"UPDATE users SET preferences = $data WHERE id = ${user.id}")? == 1
+    }?
+}

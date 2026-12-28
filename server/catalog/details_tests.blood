@@ -1,0 +1,151 @@
+namespace catalog
+
+test "NFO rescans update title and release without changing the movie identity or progress" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-movie-details")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/library.db"
+        let root = "${temp.path()}/media"
+        let folder = "$root/movies/Orbit (2023)"
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text("$folder/film.mp4", "movie")?
+        std.sys.write_text("$folder/movie.nfo", """
+            <?xml version="1.0"?>
+            <movie>
+                <title>Sol &amp; Måne</title>
+                <plot><![CDATA[A < B]]> &#x2600; &#38; an eclipse.</plot>
+                <premiered>2024-02-29</premiered>
+                <year>2025</year>
+                <actor><title>Ignored</title></actor>
+            </movie>
+        """)?
+        let id = provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            assert storage.create_user("ria", "hash")?
+            scan(root)?
+            let movie = storage.list(1)?[0]
+            assert movie.title == "Sol & Måne" && movie.description == "A < B ☀ & an eclipse."
+            assert movie.released == "2024-02-29" && movie.year == 2024
+            assert storage.set_position(1, movie.id, 12345)?
+            std.sys.write_text("$folder/film.nfo", "<movie><title>First cut</title><year>2021</year></movie>")?
+            scan(root)?
+            let named = storage.list(1)?[0]
+            assert named.id == movie.id && named.title == "First cut" && named.year == 2021
+            assert named.description == movie.description && named.released.is_empty()
+            movie.id
+        }
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            assert storage.list(1)?[0].title == "First cut"
+            std.sys.Fs.remove("$folder/film.nfo")?
+            std.sys.Fs.remove("$folder/movie.nfo")?
+            scan(root)?
+            let clean = storage.list(1)?[0]
+            assert clean.id == id && clean.title == "Orbit" && clean.year == 2023
+            assert clean.description.is_empty() && clean.released.is_empty() && clean.position_ms == 12345
+        }
+    }
+}
+
+test "show metadata reaches seasons while episode titles and air dates take precedence" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-show-details")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/library.db"
+        let root = "${temp.path()}/media"
+        let folder = "$root/shows/Orbits"
+        std.sys.Fs.make_dir_all("$folder/S02")?
+        std.sys.write_text("$folder/tvshow.nfo", "<tvshow><title>Night Sky</title><plot>The stars</plot><year>2020</year></tvshow>")?
+        std.sys.write_text("$folder/S02/S02E01.mkv", "First")?
+        std.sys.write_text("$folder/S02/S02E02.mkv", "Second")?
+        std.sys.write_text("$folder/S02/S02E02.nfo", """
+            <episodedetails>
+                <title>Dawn</title><description>The sun</description><aired>2022-05-01</aired>
+            </episodedetails>
+        """)?
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            scan(root)?
+            let shows = storage.list(1)?
+            assert shows.len() == 2
+            assert shows[0].series == "Night Sky" && shows[1].series == "Night Sky"
+            assert shows[0].title == "Episode 1" && shows[0].description == "The stars" && shows[0].year == 2020
+            assert shows[1].title == "Dawn" && shows[1].description == "The sun" && shows[1].year == 2022
+            assert shows[1].season == 2 && shows[1].episode == 2 && shows[1].released == "2022-05-01"
+        }
+    }
+}
+
+test "the scanner ignores unsafe NFO inputs and the artwork opener stays within the media root" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-bounded-details")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = temp.path()
+        let root = "$base/library"
+        std.sys.Fs.make_dir_all("$root/shows/Orbit/S01")?
+        std.sys.write_text("$root/Film.mp4", "movie")?
+        std.sys.write_text("$base/Film.nfo", "<movie><title>Outside</title></movie>")?
+        std.sys.Fs.symlink("$base/Film.nfo", "$root/Film.nfo")?
+        std.sys.write_text("$root/movie.nfo", "<movie><title>Incomplete</title>")?
+        assert discover(root)?.files[0].details.is_empty()
+        std.sys.write_text("$root/movie.nfo", "<!DOCTYPE movie><movie><title>Invalid</title></movie>")?
+        assert discover(root)?.files[0].details.is_empty()
+        let valid = "<movie><title>Inside</title></movie>"
+        let bounded = std.text.concat(valid, std.text.repeat(" ", 262144 - valid.len))
+        std.sys.write_text("$root/movie.nfo", bounded)?
+        assert !discover(root)?.files[0].details.is_empty()
+        std.sys.write_text("$root/movie.nfo", "$bounded ")?
+        assert discover(root)?.files[0].details.is_empty()
+        std.sys.Fs.write("$base/poster.jpg", b"\xff\xd8\xffoutside")?
+        std.sys.Fs.symlink(base, "$root/link")?
+        std.sys.Fs.symlink("$base/poster.jpg", "$root/poster.jpg")?
+        std.sys.write_text("$root/Film-poster.jpg", "not a JPEG")?
+        for path in ["Film.mp4", "../Film.mp4", "/Film.mp4", "link/Film.mp4", "shows/../Film.mp4"] {
+            if move cover(root, path, true) is .Some(file) {
+                std.sys.Fs.close_quiet(move file)
+                assert false
+            }
+        }
+        let show = "$root/shows/Orbit"
+        std.sys.Fs.write("$show/poster.jpg", b"\xff\xd8\xffseries")?
+        std.sys.Fs.write("$show/fanart.jpg", b"\xff\xd8\xffbackdrop")?
+        std.sys.Fs.write("$show/S01/E01-poster.jpg", b"\xff\xd8\xffepisode")?
+        let path = "shows/Orbit/S01/E01.mkv"
+        let poster = cover(root, path, true) ?? { assert false; return }
+        defer std.sys.Fs.close_quiet(move poster)
+        assert std.bytes.eq(std.sys.Fs.read_regular_bounded_fd(poster, 16)?.view_of(), b"\xff\xd8\xffepisode")
+        let backdrop = cover(root, path, false) ?? { assert false; return }
+        defer std.sys.Fs.close_quiet(move backdrop)
+        assert std.bytes.eq(std.sys.Fs.read_regular_bounded_fd(backdrop, 16)?.view_of(), b"\xff\xd8\xffbackdrop")
+        let large = std.sys.Fs.open("$show/S01/E01-poster.jpg", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close_quiet(move large)
+        std.sys.Fs.truncate(large, 16_777_217)?
+        let inherited = cover(root, path, true) ?? { assert false; return }
+        defer std.sys.Fs.close_quiet(move inherited)
+        assert std.bytes.eq(std.sys.Fs.read_regular_bounded_fd(inherited, 16)?.view_of(), b"\xff\xd8\xffseries")
+    }
+}
+
+test "folder titles preserve bonus labels and identify episodes in a custom library" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-local-folders")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/library.db"
+        let root = "${temp.path()}/media"
+        let movie = "$root/movies/Orbit"
+        std.sys.Fs.make_dir_all(movie)?
+        std.sys.write_text("$movie/Orbit-trailer.mp4", "trailer")?
+        std.sys.write_text("$movie/movie.nfo", "<movie><title>Beyond Orbit</title></movie>")?
+        std.sys.Fs.make_dir_all("$root/Collection/Season 03")?
+        std.sys.write_text("$root/Collection/tvshow.nfo", "<tvshow><title>Stars</title></tvshow>")?
+        std.sys.write_text("$root/Collection/Season 03/E04.mkv", "fourth")?
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            scan(root)?
+            let items = storage.list(1)?
+            assert items.len() == 2
+            assert items[0].title == "Beyond Orbit · Trailer"
+            assert items[1].series == "Stars" && items[1].season == 3 && items[1].episode == 4 && items[1].title == "Episode 4"
+        }
+    }
+}

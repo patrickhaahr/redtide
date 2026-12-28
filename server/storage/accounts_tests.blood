@@ -1,0 +1,85 @@
+namespace storage
+
+priv fn create_session(user_id: i64, digest: str, now: i64, expires: i64) needs { sql.Db } fails { sql.Error } {
+    let owner = sql"SELECT id, password_hash FROM users WHERE id = $user_id".query_one<Credentials>()?
+    assert sign_in(owner, digest, now, expires, "Browser")?
+}
+
+test "upgrading active sessions requires an explicit owner and fresh admin credentials" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let changes = schema()
+        let _ = sql.migrate(changes.view_of()[0..3])?
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        let expires = now + 604800
+        let _ = sql"INSERT INTO users VALUES (7, 'zoe', 'one'), (8, 'anne', 'two')".exec()?
+        let _ = sql"INSERT INTO sessions VALUES ('prior', 7, $expires), ('guest', 8, $expires)".exec()?
+        let _ = sql"INSERT INTO media(identity, path, title) VALUES ('first', 'Orbit.mp4', 'Orbit')".exec()?
+        let _ = sql"INSERT INTO progress_order VALUES ('guest', 1, 21)".exec()?
+        assert installation()? is .Legacy { single: false }
+        let _ = sql.migrate(changes.view_of())?
+        assert installation()? is .NeedsOwner
+        assert !assign_owner("absent")?
+        assert assign_owner("zoe")? && !assign_owner("anne")?
+        assert installation()? is .Ready && session("prior", now)? is .None
+        create_session(7, "prior", now, expires)?
+        let owner = settings("prior", now)? ?? fail sql.Error.NotFound
+        assert owner.admin && owner.username == "zoe" && owner.users.len() == 2
+        assert !owner.users[0].admin && owner.users[1].admin
+        assert owner.devices.len() == 2 && owner.devices[0].current
+        assert owner.devices[0].created == now && owner.devices[1].device == "Unknown"
+        assert sql"SELECT sequence FROM progress_order".scalar<i64>()? == 21
+        let guest = settings("guest", now)? ?? fail sql.Error.NotFound
+        assert guest.users.is_empty() && !guest.admin && guest.devices.len() == 1
+        assert guest.devices[0].id == owner.devices[1].id
+        assert change_account("guest", .Revoke(owner.devices[0].id))? == .Missing
+        assert change_account("prior", .Revoke(guest.devices[0].id))? == .Changed
+        assert settings("guest", now)? is .None
+        assert sql"SELECT count(*) FROM progress_order".scalar<i64>()? == 0
+        create_session(8, "next", now, expires)?
+        assert change_account("prior", .Revoke(guest.devices[0].id))? == .Missing
+        assert session("next", now)? is .Some(_)
+        assert settings("prior", expires)? is .None
+    }
+}
+
+test "authenticated writes reject stale credentials and a revoked session at commit" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        assert create_user("owner", "first")?
+        let original = credentials("owner")? ?? fail sql.Error.NotFound
+        assert sign_in(original, "a", now, now + 100, "Linux")?
+        assert sign_in(original, "b", now, now + 100, "Android")?
+        assert change_account("a", .Access { id: original.id, disabled: true })? == .Forbidden
+        assert change_account("a", .Password { previous: "first", hash: "second" })? == .Changed
+        assert !sign_in(original, "late", now, now + 100, "Linux")?
+        assert change_account("b", .Add { username: "other", hash: "third" })? == .Unauthorized
+        assert change_account("a", .Password { previous: "first", hash: "late" })? == .Conflict
+        assert (credentials("owner")? ?? fail sql.Error.NotFound).password_hash == "second"
+        assert credentials("other")? is .None
+        assert session("a", now)? is .Some(_)
+        assert session("b", now)? is .None
+        assert session("late", now)? is .None
+    }
+}
+
+test "device last seen updates are throttled and a stale stream disappears" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        assert create_user("owner", "hash")?
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        create_session(1, "token", now, now + 100)?
+        let _ = sql"INSERT INTO media(identity, path, title) VALUES ('first', 'Orbit.mp4', 'Orbit')".exec()?
+        assert set_position(1, 1, 1000, writer: "token", sequence: 1, playing: true)?
+        assert session("token", now + 19)? is .Some(_)
+        let before = settings("token", now + 19)? ?? fail sql.Error.NotFound
+        assert before.devices[0].seen == now && before.devices[0].playing == "Orbit"
+        assert (settings("token", now + 20)? ?? fail sql.Error.NotFound).devices[0].playing.is_empty()
+        assert set_position(1, 1, 2000, writer: "token", sequence: 3)?
+        assert set_position(1, 1, 1000, writer: "token", sequence: 2, playing: true)?
+        assert (settings("token", now)? ?? fail sql.Error.NotFound).devices[0].playing.is_empty()
+        assert session("token", now + 30)? is .Some(_)
+        let after = settings("token", now + 30)? ?? fail sql.Error.NotFound
+        assert after.devices[0].seen == now + 30
+    }
+}

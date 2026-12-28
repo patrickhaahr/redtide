@@ -1,0 +1,58 @@
+namespace redtide
+
+test "sidecars stay beside the selected movie and skip links, lookalikes and oversized files" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-sidecars")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        std.sys.Fs.make_dir_all("$root/År")?
+        let path = "År/Tide %20 #1.2025.mkv"
+        let base = "$root/År/Tide %20 #1.2025"
+        std.sys.write_text("$root/$path", "movie")?
+        std.sys.write_text("$base.srt", "1\n00:00:00,100 --> 00:00:00,900\nDefault\n")?
+        std.sys.write_text("$base.en.Forced.SRT", "1\n00:00:01,100 --> 00:00:01,900\nForced\n")?
+        std.sys.write_text("$base.pt-BR.srt", "1\n00:00:03,100 --> 00:00:03,900\nRegional\n")?
+        std.sys.write_text("$base.part.srt", "partial")?
+        std.sys.write_text("$base 2.srt", "other")?
+        std.sys.write_text("$root/private.srt", "private")?
+        std.sys.Fs.symlink("$root/private.srt", "$base.da.srt")?
+        let huge = std.sys.Fs.open("$base.fr.srt", .CreateNew)?
+        defer std.sys.Fs.close_quiet(move huge)
+        std.sys.Fs.truncate(huge, previews.CAPTION_LIMIT + 1)?
+        let files = sidecars(root, path)
+        assert files.len() == 3
+        assert files[0].track.id == 10001 && files[0].track.language == "en" && files[0].track.forced
+        assert files[1].track.id == 10002 && files[1].track.language == "pt-br" && !files[1].track.forced
+        assert files[2].track.id == 10003 && files[2].track.language.is_empty() && files[2].track.external
+        let rx = std.bytes.Bytes.new()
+        rx.push_str("GET /api/subtitle/1/10001 HTTP/1.1\r\nHost: local\r\n\r\n")
+        let scan: u64 = 0
+        let .Whole { req } = http.next_request(rx.view_of(), mut scan, 0) else { assert false; return }
+        let movie = std.sys.Fs.open("$root/$path", .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move movie)
+        let reply = subtitle(http.Request.from_wire(req, move rx), movie, root, path, 10001)
+        let res = match move reply {
+            .Static(value) => value.into_response(65536)
+            .Convert { file, .. } => {
+                std.sys.Fs.close_quiet(move file)
+                assert false
+                return
+            }
+        }
+        assert res.status == 200 && res.content_type == "text/vtt; charset=utf-8"
+        assert res.header("Cache-Control") == .Some("private, no-store")
+        assert std.bytes.to_str(res.body.as_bytes())? == "WEBVTT\n\n00:01.100 --> 00:01.900\nForced\n"
+    }
+}
+
+test "only canonical playback heights are accepted across the SD to 4K range" {
+    for height in 0..2161 {
+        let allowed = height == 0 || height == 480 || height == 720 || height == 1080
+        let parsed = resource("/api/play/1/500/2/$height")
+        assert parsed.is_some() == allowed
+        if parsed is .Some((id, kind)) {
+            assert id == 1 && kind is .Video { start_ms: 500, audio: 2, height: h } && h.to_u64() == height
+        }
+        assert resource("/api/play/1/500/2/0$height").is_none()
+    }
+}

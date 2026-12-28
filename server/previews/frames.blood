@@ -3,12 +3,18 @@ namespace previews
 @derive(std.Json, Copy)
 priv struct Disposition {
     attached_pic: u32
+    @std.Json(rename: "default")
+    preferred: u32 = 0
+    forced: u32 = 0
 }
 
 @derive(std.Json)
 priv struct Tags {
     @std.Json(rename: "DURATION")
     duration: str = ""
+    language: str = ""
+    title: str = ""
+    handler_name: str = ""
 }
 
 @derive(std.Json)
@@ -16,6 +22,9 @@ priv struct Stream {
     codec_type: str
     codec_name: str = ""
     pix_fmt: str = ""
+    width: u32 = 0
+    height: u32 = 0
+    channels: u32 = 0
     duration: str = ""
     start_time: str = ""
     tags: Tags = Tags {}
@@ -26,13 +35,21 @@ priv struct Stream {
 priv struct Container {
     format_name: str
     start_time: str = ""
-    duration: str
+    duration: str = ""
 }
 
 @derive(std.Json)
 priv struct Probe {
     streams: Vec<Stream>
     format: Container
+}
+
+@derive(Copy)
+pub struct Streams {
+    pub audio: u32
+    pub copy_audio: bool
+    pub copy_video: bool
+    pub height: u32
 }
 
 priv fn tagged_end(value: str) -> Option<f64> {
@@ -53,30 +70,85 @@ priv fn track_end(track: Stream, start: f64, fallback: f64) -> f64 {
         tagged_end(track.tags.duration) ?? return fallback
     }
     let elapsed = end - start
-    if elapsed >= 0.001 && elapsed <= fallback { elapsed } else { fallback }
+    if elapsed >= 0.001 && elapsed < 1.0e12 && (fallback == 0.0 || elapsed <= fallback) { elapsed } else { fallback }
 }
 
-priv fn movie_info(bytes: [u8], mp4: bool) -> Option<protocol.Info> {
-    let probe = std.json.decode_bytes<Probe>(bytes) ?? return .None
-    let seconds = std.num.parse_f64(probe.format.duration) ?? return .None
-    if !(seconds >= 0.001 && seconds < 1.0e12) { return .None }
-    let direct = mp4 && probe.format.format_name.starts_with("mov,mp4,")
-    let start = std.num.parse_f64(probe.format.start_time) ?? 0.0
-    let video_end: f64 = 0.0
-    let audio_end: f64 = 0.0
-    for track in probe.streams {
-        if track.codec_type == "video" && track.disposition.attached_pic == 0 {
-            if track.codec_name.is_empty() || track.pix_fmt.is_empty() { return .None }
-            if video_end == 0.0 { video_end = track_end(track, start, seconds) }
-            direct = direct && track.codec_name == "h264" && track.pix_fmt == "yuv420p"
-        } else if track.codec_type == "audio" {
-            if audio_end == 0.0 { audio_end = track_end(track, start, seconds) }
-            direct = direct && track.codec_name == "aac"
+priv fn milliseconds(seconds: f64) -> u64 {
+    (seconds * 1000.0 + 0.5).to_u64()
+}
+
+priv fn metadata(track: Stream, id: u32, web: bool) -> protocol.Track {
+    let title = if !track.tags.title.is_empty() { track.tags.title.clone() } else {
+        match track.tags.handler_name {
+            "SoundHandler" | "SubtitleHandler" => ""
+            _ => track.tags.handler_name.clone()
         }
     }
-    if video_end == 0.0 { return .None }
-    if !direct { seconds = std.num.max(video_end, audio_end) }
-    .Some(protocol.Info { duration_ms: (seconds * 1000.0 + 0.5).to_u64(), direct })
+    protocol.Track {
+        id, web, title: move title, language: track.tags.language.clone(), codec: track.codec_name.clone()
+        preferred: track.disposition.preferred != 0, forced: track.disposition.forced != 0
+    }
+}
+
+priv fn movie_info(bytes: [u8], mp4: bool, audio: u32) -> Option<(protocol.Info, Streams)> {
+    let probe = std.json.decode_bytes<Probe>(bytes) ?? return .None
+    let start = std.num.parse_f64(probe.format.start_time) ?? 0.0
+    let seconds = std.num.parse_f64(probe.format.duration) ?? 0.0
+    if seconds == 0.0 {
+        for track in probe.streams {
+            if track.codec_type == "audio" || (track.codec_type == "video" && track.disposition.attached_pic == 0) {
+                seconds = std.num.max(seconds, track_end(track, start, 0.0))
+            }
+        }
+    }
+    if !(seconds >= 0.001 && seconds < 1.0e12) { return .None }
+    let direct = mp4 && probe.format.format_name.starts_with("mov,mp4,")
+    let info = protocol.Info { duration_ms: 0, direct, matroska: probe.format.format_name.starts_with("matroska") }
+    let streams = Streams { audio: 0, copy_video: false, copy_audio: false, height: 0 }
+    let video_ms = 0u64
+    let preferred = false
+    for track in probe.streams {
+        if track.codec_type == "video" && track.disposition.attached_pic == 0 {
+            if track.codec_name.is_empty() || track.pix_fmt.is_empty() || track.width == 0 || track.height == 0 { return .None }
+            let web = track.codec_name == "h264" && track.pix_fmt == "yuv420p"
+            if video_ms == 0 {
+                video_ms = milliseconds(track_end(track, start, seconds))
+                info.width = track.width
+                info.height = track.height
+                info.video_codec = track.codec_name.clone()
+                streams.height = track.height
+                streams.copy_video = web
+            }
+            info.direct = info.direct && web
+        } else if track.codec_type == "audio" {
+            let web = track.codec_name == "aac" && track.channels >= 1 && track.channels <= 2
+            let id = info.audio.len().to_u32() + 1
+            let item = metadata(track, id, web)
+            item.duration_ms = milliseconds(track_end(track, start, seconds))
+            if id == audio || (audio == 0 && (id == 1 || (!preferred && item.preferred))) {
+                streams.audio = id
+                streams.copy_audio = web
+                preferred = item.preferred
+            }
+            info.direct = info.direct && web
+            info.audio.push(move item)
+        } else if track.codec_type == "subtitle" {
+            let web = match track.codec_name {
+                "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text" => true
+                _ => false
+            }
+            let id = info.subtitles.len().to_u32() + 1
+            info.subtitles.push(metadata(track, id, web))
+        }
+    }
+    if video_ms == 0 || (audio != 0 && streams.audio == 0) { return .None }
+    info.stream_ms = video_ms
+    for i in 0..info.audio.len() {
+        info.audio[i].duration_ms = std.num.max(video_ms, info.audio[i].duration_ms)
+        if info.audio[i].id == streams.audio { info.stream_ms = info.audio[i].duration_ms }
+    }
+    info.duration_ms = if info.direct { milliseconds(seconds) } else { info.stream_ms }
+    .Some((move info, streams))
 }
 
 priv fn capture(program: str, move args: Vec<str>, timeout_ns: u64, limit: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
@@ -89,13 +161,24 @@ priv fn capture(program: str, move args: Vec<str>, timeout_ns: u64, limit: u64) 
     .Some(move result.stdout)
 }
 
-pub fn inspect(path: str, mp4: bool) -> Option<protocol.Info> needs { std.sys.Process } {
+priv fn probe(path: str, mp4: bool, audio: u32) -> Option<(protocol.Info, Streams)> needs { std.sys.Process } {
     let bytes = capture("ffprobe", [
         "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska",
-        "-show_entries", "stream=codec_type,codec_name,pix_fmt,start_time,duration:stream_tags=DURATION:stream_disposition=attached_pic:format=start_time,duration,format_name",
+        "-show_entries", "stream=codec_type,codec_name,pix_fmt,width,height,channels,start_time,duration:stream_tags=DURATION,language,title,handler_name:stream_disposition=attached_pic,default,forced:format=start_time,duration,format_name",
         "-of", "json", "-threads", "1", "-i", path.clone()
     ], 5_000_000_000, 65536) ?? return .None
-    movie_info(bytes.view_of(), mp4)
+    movie_info(bytes.view_of(), mp4, audio)
+}
+
+pub fn inspect(path: str, mp4: bool) -> Option<protocol.Info> needs { std.sys.Process } {
+    let (info, _) = probe(path, mp4, 0) ?? return .None
+    .Some(move info)
+}
+
+pub fn streams(path: str, audio: u32, start_ms: u64) -> Option<Streams> needs { std.sys.Process } {
+    let (info, selection) = probe(path, false, audio) ?? return .None
+    if start_ms >= info.stream_ms { return .None }
+    .Some(selection)
 }
 
 priv fn frame(path: str, seek_ms: u64) -> Option<Vec<u8>> needs { std.sys.Process } {

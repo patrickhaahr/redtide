@@ -1,0 +1,16 @@
+namespace protocol
+
+@derive(std.Json)
+pub struct PreferenceUpdate {
+    pub audio: Option<str> = .None
+    pub subtitle: Option<str> = .None
+    pub height: Option<u32> = .None
+    pub autoplay: Option<bool> = .None
+}
+
+pub fn apply_preferences(mut saved: Preferences, update: PreferenceUpdate) {
+    if update.audio is .Some(value) { saved.audio = value.clone() }
+    if update.subtitle is .Some(value) { saved.subtitle = value.clone() }
+    if update.height is .Some(value) { saved.height = value }
+    if update.autoplay is .Some(value) { saved.autoplay = value }
+}

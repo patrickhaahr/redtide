@@ -1,0 +1,82 @@
+namespace redtide
+
+priv struct Maintenance {
+    scanning: std.sync.Atomic<bool>
+    last_scan: std.sync.Atomic<i64>
+    last_backup: std.sync.Atomic<i64>
+}
+
+priv fn maintenance() -> Maintenance {
+    Maintenance {
+        scanning: std.sync.Atomic.new(false)
+        last_scan: std.sync.Atomic.new(0i64)
+        last_backup: std.sync.Atomic.new(0i64)
+    }
+}
+
+priv fn wall_seconds() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000
+}
+
+priv fn scan_library(state: Maintenance) -> bool needs { sql.Db, std.sys.Fs, std.sys.Clock } {
+    let ok = (try catalog.scan_folders()) is .Ok(_)
+    let now = wall_seconds()
+    state.last_scan.store(if ok { now } else { -now }, .Release)
+    ok
+}
+
+priv fn indexing(state: Maintenance) needs { sql.Db, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    while !std.tasks.scope_cancelled() {
+        if !state.scanning.swap(true, .AcqRel) {
+            let _ = scan_library(state)
+            state.scanning.store(false, .Release)
+        }
+        std.tasks.sleep(std.time.millis(300000)) ?? break
+    }
+}
+
+priv fn backup(db: str, state: Maintenance, manual: bool) -> bool
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
+    let path = storage.backup(db, manual) ?? {
+        state.last_backup.store(-wall_seconds(), .Release)
+        return false
+    }
+    let file = std.sys.Fs.stat(path) ?? return false
+    state.last_backup.store(file.modified.ns / 1_000_000_000, .Release)
+    true
+}
+
+priv fn snapshots(db: str, state: Maintenance)
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    for _ in 0..300u64 {
+        if state.last_scan.load(.Acquire) != 0 || std.tasks.scope_cancelled() { break }
+        std.tasks.sleep(std.time.millis(100)) ?? return
+    }
+    while !std.tasks.scope_cancelled() {
+        let saved = backup(db, state, false)
+        std.tasks.sleep(std.time.millis(if saved { 3600000 } else { 60000 })) ?? break
+    }
+}
+
+priv fn size(path: str) -> u64 needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(path) ?? return 0
+    stat.len
+}
+
+priv fn activity(db: str, state: Maintenance) -> media.Transfer needs { sql.Db, std.sys.Fs } fails { sql.Error } {
+    let scan = state.last_scan.load(.Acquire)
+    let saved = state.last_backup.load(.Acquire)
+    let folders = storage.folders()?
+    let data = protocol.Activity {
+        folders: folders.map { f =>
+            protocol.Folder { root: f.root.clone(), enabled: f.enabled, online: f.online, files: f.files, bytes: f.bytes }
+        }
+        scanning: state.scanning.load(.Acquire)
+        last_scan: std.num.max(0i64, scan)
+        last_backup: std.num.max(0i64, saved)
+        database_bytes: size(db) + size("${db}-wal")
+        scan_failed: scan < 0
+        backup_failed: saved < 0
+    }
+    response(http.Response.json(200, data))
+}

@@ -1,0 +1,118 @@
+namespace media
+
+priv fn ffmpeg(move args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = move args
+    cmd.timeout_ns = 10_000_000_000
+    let output = std.sys.Process.run(cmd)?
+    move output.stdout
+}
+
+priv fn packets(path: str, stream: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    ffmpeg(["-v", "error", "-i", path.clone(), "-map", stream.clone(), "-c", "copy", "-f", "crc", "pipe:1"])?
+}
+
+priv fn render(input: str, output: str, start_ms: u64, audio: u32, height: u32) -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(input, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    let data = std.bytes.Bytes.new()
+    let result = start(file, start_ms, audio, height, mut data)?
+    let child = move result ?? return false
+    defer child.abort()
+    while child.read_stdout_within(mut data, 5_000_000_000)? != 0 {
+        if data.len() > 8_388_608 { return false }
+    }
+    if child.wait_within(1_000_000_000)? != .Some(.Code { code: 0 }) { return false }
+    std.sys.Fs.write_atomic(output, data.view_of())?
+    true
+}
+
+test "fragmented MP4 copies compatible packets, maps one audio track and seeks inside a GOP" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-remux")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let source = "${temp.path()}/Mixed.mkv"
+        let output = "${temp.path()}/Playback.mp4"
+        let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=8:d=2",
+            "-f", "lavfi", "-i", "sine=f=430:d=2", "-f", "lavfi", "-i", "sine=f=880:d=2",
+            "-map", "0", "-map", "1", "-map", "2", "-threads", "2", "-c:v", "libx264", "-g", "48",
+            "-c:a:0", "ac3", "-c:a:1", "aac", "-disposition:a:0", "0", "-disposition:a:1", "default", source.clone()])?
+        let video = packets(source, "0:V:0")?
+        let preferred = packets(source, "0:a:1")?
+        assert render(source, output, 0, 0, 0)?
+        assert packets(output, "0:V:0")? == video && packets(output, "0:a:0")? == preferred
+        assert render(source, output, 0, 1, 1080)?
+        assert packets(output, "0:V:0")? == video && packets(output, "0:a:0")? != preferred
+        assert previews.inspect(output, true) is .Some(a) && a.direct && a.audio.len() == 1
+        assert render(source, output, 0, 2, 720)?
+        assert packets(output, "0:a:0")? == preferred
+        assert previews.inspect(output, true) is .Some(b) && b.direct && b.width == 1280 && b.height == 720
+        assert render(source, output, 750, 2, 0)?
+        let seek = previews.inspect(output, true) ?? { assert false; return }
+        assert seek.direct && seek.width == 1920 && seek.height == 1080
+        assert seek.duration_ms >= 1250 && seek.duration_ms < 1350
+        assert !render(source, output, 0, 3, 0)?
+        assert !render(source, output, 3000, 0, 0)?
+    }
+}
+
+test "alternate audio reports the selected remux runtime independently of the direct MP4" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-alternate-runtime")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let source = "${temp.path()}/Mixed.mp4"
+        let output = "${temp.path()}/Alternate.mp4"
+        let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5:d=4",
+            "-f", "lavfi", "-i", "sine=d=11", "-f", "lavfi", "-i", "sine=d=2",
+            "-map", "1", "-map", "2", "-map", "0", "-threads", "1", "-c:v", "libx264", "-c:a", "aac", source.clone()])?
+        let info = previews.inspect(source, true) ?? { assert false; return }
+        assert info.direct && info.duration_ms == 11000
+        assert render(source, output, 0, 2, 0)?
+        let converted = previews.inspect(output, true) ?? { assert false; return }
+        assert converted.duration_ms == 4000
+        assert info.audio[1].duration_ms == converted.duration_ms
+        assert info.stream_ms == 11000 && info.audio[0].duration_ms == info.stream_ms
+        assert previews.streams(source, 2, 3999).is_some()
+        assert previews.streams(source, 2, 4000).is_none()
+        assert previews.streams(source, 0, 4000).is_some()
+    }
+}
+
+test "software fallback converts silent FFV1 at source resolution and all quality caps" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-software")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let source = "${temp.path()}/Silent.mkv"
+        let output = "${temp.path()}/Playback.mp4"
+        let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "color=c=red:s=2048x1152:r=4:d=1",
+            "-threads", "2", "-c:v", "ffv1", source.clone()])?
+        for cap in [0u32, 1080u32, 720u32, 480u32] {
+            assert render(source, output, 0, 0, cap)?
+            let info = previews.inspect(output, true) ?? { assert false; return }
+            assert info.direct && info.video_codec == "h264" && info.audio.is_empty()
+            assert info.height == (if cap == 0 { 1152 } else { cap })
+            assert info.width % 2 == 0 && info.width == (info.height * 16 + 9) / 18 * 2
+        }
+        assert !render(source, output, 0, 1, 0)?
+    }
+}
+
+test "seeking into a rotated recording preserves the display matrix and coded resolution" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-rotation")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let source = "${temp.path()}/Phone.mp4"
+        let rotated = "${temp.path()}/Rotated.mp4"
+        let output = "${temp.path()}/Playback.mp4"
+        let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=10:d=1",
+            "-threads", "1", "-c:v", "libx264", source.clone()])?
+        let _ = ffmpeg(["-v", "error", "-display_rotation", "90", "-i", source.clone(), "-c", "copy", rotated.clone()])?
+        assert render(rotated, output, 300, 0, 720)?
+        assert previews.inspect(output, true) is .Some(info) && info.width == 640 && info.height == 360
+        let cmd = std.sys.command("ffprobe")
+        cmd.args = ["-v", "error", "-show_entries", "stream_side_data=rotation", "-of", "csv=p=0", output.clone()]
+        cmd.timeout_ns = 5_000_000_000
+        assert std.sys.Process.run(cmd)?.stdout.trim() == "90"
+    }
+}

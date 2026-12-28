@@ -4,23 +4,72 @@ pub fn descriptor(file: std.os.Fd) -> str needs { std.sys.Process } {
     "/proc/${std.sys.Process.pid()}/fd/${file.borrow().raw_fd()}"
 }
 
-priv fn encode(file: std.os.Fd, start_ms: u64) -> std.sys.IoChild
-    needs { std.sys.Process } fails { std.sys.IoError } {
+@derive(Copy)
+priv enum Encoder {
+    Copy
+    Vaapi
+    Software
+}
+
+priv fn video_args(mut args: Vec<str>, encoder: Encoder, height: u32) {
+    if encoder is .Copy {
+        args.append_move(["-c:v", "copy"])
+        return
+    }
+    let rate: u32 = if height <= 480 { 3 } else if height <= 720 { 5 } else if height <= 1080 { 10 } else { 35 }
+    let size = "w=-2:h=${height - height % 2}"
+    if encoder is .Vaapi {
+        args.append_move(["-vf", "scale_vaapi=$size:format=nv12", "-c:v", "h264_vaapi", "-bf", "0", "-b:v", "${rate * 700}k"])
+    } else {
+        args.append_move(["-vf", "scale=$size", "-c:v", "libx264", "-threads", "4", "-preset", "veryfast",
+            "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-crf", "21"])
+    }
+    args.append_move(["-maxrate", "${rate}M", "-bufsize", "${rate * 2}M", "-g", "48"])
+}
+
+priv fn encode(path: str, streams: previews.Streams, start_ms: u64, height: u32, encoder: Encoder)
+    -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("ffmpeg")
     cmd.args = [
         "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska",
-        "-readrate", "1.25", "-readrate_initial_burst", "14", "-threads", "4", "-filter_threads", "2",
-        "-ss", "${start_ms}ms", "-i", descriptor(file), "-map", "0:V:0", "-map", "0:a:0?",
-        "-map_metadata", "-1", "-map_chapters", "-1",
-        "-vf", "scale=w='min(iw,1280)':h='min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
-        "-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-tune", "zerolatency",
-        "-pix_fmt", "yuv420p", "-crf", "21", "-maxrate", "5M", "-bufsize", "10M", "-g", "48",
-        "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-        "-movflags", "empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "750000", "-f", "mp4", "pipe:1"
+        "-readrate", "2.5", "-readrate_initial_burst", "14", "-threads", "4", "-filter_threads", "2", "-noautorotate"
     ]
+    if encoder is .Vaapi { cmd.args.append_move(["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"]) }
+    if start_ms != 0 { cmd.args.append_move(["-ss", "${start_ms}ms"]) }
+    cmd.args.append_move(["-i", path.clone(), "-map", "0:V:0", "-map_metadata", "-1", "-map_chapters", "-1"])
+    video_args(mut cmd.args, encoder, height)
+    if streams.audio != 0 {
+        cmd.args.append_move(["-map", "0:a:${streams.audio - 1}"])
+        if streams.copy_audio && start_ms == 0 {
+            cmd.args.append_move(["-c:a", "copy"])
+        } else {
+            cmd.args.append_move(["-c:a", "aac", "-b:a", "160k", "-ac", "2"])
+        }
+    }
+    cmd.args.append_move(["-abort_on", "empty_output", "-movflags", "delay_moov+default_base_moof+frag_keyframe",
+        "-frag_duration", "750000", "-f", "mp4", "pipe:1"])
     std.sys.spawn_io(cmd, std.sys.SpawnOptions {
         stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true
     })?
+}
+
+priv fn start(file: std.os.Fd, start_ms: u64, audio: u32, height: u32, mut block: std.bytes.Bytes)
+    -> Option<std.sys.IoChild> needs { std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let deadline = std.sys.Clock.now().saturating_add(15_000_000_000)
+    let path = descriptor(file)
+    let streams = previews.streams(path, audio, start_ms) ?? return .None
+    let target = if height == 0 { streams.height } else { std.num.min(height, streams.height) }
+    let copy = streams.copy_video && start_ms == 0 && target == streams.height
+    let encoder: Encoder = if copy { .Copy } else { .Vaapi }
+    loop {
+        let child = encode(path, streams, start_ms, target, encoder)?
+        let remaining = deadline.saturating_sub(std.sys.Clock.now())
+        let timeout = if encoder is .Software { remaining } else { std.num.min(remaining, 5_000_000_000) }
+        if (child.read_stdout_within(mut block, timeout) ?? 0) > 0 { return .Some(move child) }
+        child.abort()
+        if encoder is .Software { return .None }
+        encoder = .Software
+    }
 }
 
 fn conversion_head(mut wire: std.bytes.Bytes) -> http.ResponseWriter needs { std.sys.Clock } {
@@ -32,16 +81,16 @@ fn conversion_head(mut wire: std.bytes.Bytes) -> http.ResponseWriter needs { std
     move writer
 }
 
-fn convert(mut peer: http.Socket, file: std.os.Fd, start_ms: u64)
+fn convert(mut peer: http.Socket, file: std.os.Fd, start_ms: u64, audio: u32, height: u32)
     needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
-    let child = encode(file, start_ms) ?? {
+    let block = std.bytes.Bytes.with_capacity(CHUNK_SIZE)
+    let result = start(file, start_ms, audio, height, mut block) ?? {
         return deliver(mut peer, .Reply(http.Response.status(503)), false)
     }
-    defer child.abort()
-    let block = std.bytes.Bytes.with_capacity(CHUNK_SIZE)
-    if (child.read_stdout_within(mut block, 15_000_000_000) ?? 0) == 0 {
+    let child = move result ?? {
         return deliver(mut peer, .Reply(http.Response.status(422)), false)
     }
+    defer child.abort()
     let wire = std.bytes.Bytes.with_capacity(CHUNK_SIZE + 512)
     let writer = conversion_head(mut wire)
     let chunks = writer.begin_chunks(mut wire)

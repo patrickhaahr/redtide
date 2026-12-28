@@ -13,3 +13,4 @@ out/
 *.db-*
 *.db.lock
 *.db.v*.bak*
+*.backups/

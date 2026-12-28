@@ -1,0 +1,79 @@
+namespace storage
+
+priv fn folder_migration() -> sql.Migration {
+    sql.Migration {
+        version: 5
+        name: "folders"
+        up: """
+            CREATE TABLE folders (
+                id INTEGER PRIMARY KEY,
+                root TEXT NOT NULL UNIQUE,
+                ordinal INTEGER,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                online INTEGER NOT NULL DEFAULT 0,
+                marked INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO folders(id, root, ordinal, online, marked)
+                SELECT 1, '', 0, 1, EXISTS(SELECT 1 FROM library);
+            DROP TABLE library;
+            ALTER TABLE media ADD COLUMN folder_id INTEGER REFERENCES folders(id);
+            ALTER TABLE media ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;
+            CREATE INDEX media_folder ON media(folder_id) WHERE path IS NOT NULL;
+            CREATE VIEW library AS
+                SELECT m.*, f.id AS folder, f.root, f.online,
+                       CASE WHEN m.folder_id IS NULL THEN m.path
+                            ELSE substr(m.path, length('/' || f.id || '/') + 1) END AS relative_path
+                FROM media m JOIN folders f ON f.id = coalesce(m.folder_id, 1)
+                WHERE f.ordinal IS NOT NULL AND f.enabled AND m.path IS NOT NULL;
+        """
+    }
+}
+
+@derive(sql.Row)
+pub struct Folder {
+    pub id: i64
+    pub root: str
+    pub enabled: bool
+    pub online: bool
+    pub files: u64
+    pub bytes: u64
+}
+
+pub fn configure_folders(roots: [str]) needs { sql.Db } fails { sql.Error } {
+    if roots.len == 0 { fail sql.Error.Usage }
+    sql.tx_write() { mut tx =>
+        if roots.len > 1 && tx.scalar<bool>(sql"""
+            SELECT EXISTS(
+                SELECT 1 FROM folders WHERE id = 1 AND root = ''
+                AND (marked OR EXISTS(SELECT 1 FROM media))
+            )
+        """)? { fail sql.Error.Usage }
+        let _ = tx.exec(sql"UPDATE folders SET ordinal = NULL, online = 0")?
+        let _ = tx.exec(sql"UPDATE folders SET root = ${roots[0]} WHERE id = 1 AND root = ''")?
+        for i in 0..roots.len {
+            let _ = tx.exec(sql"""
+                INSERT INTO folders(root, ordinal) VALUES (${roots[i]}, $i)
+                ON CONFLICT(root) DO UPDATE SET ordinal = excluded.ordinal
+            """)?
+        }
+    }?
+}
+
+pub fn folders() -> Vec<Folder> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT f.id, f.root, f.enabled, f.online, count(m.id) AS files, coalesce(sum(m.bytes), 0) AS bytes
+        FROM folders f LEFT JOIN media m ON coalesce(m.folder_id, 1) = f.id AND m.path IS NOT NULL
+        WHERE f.ordinal IS NOT NULL AND f.root != '' GROUP BY f.id ORDER BY f.ordinal
+    """.query_as<Folder>()?
+}
+
+pub fn enable_folder(root: str, enabled: bool) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"""
+        UPDATE folders SET enabled = $enabled, online = online AND $enabled
+        WHERE root = $root AND ordinal IS NOT NULL AND root != ''
+    """.exec()? == 1
+}
+
+pub fn offline(folder: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE folders SET online = 0 WHERE id = $folder".exec()?
+}

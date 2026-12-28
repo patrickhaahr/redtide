@@ -1,0 +1,34 @@
+namespace previews
+
+test "a pinned movie or local JPEG yields a bounded portrait and backdrop after its name is replaced" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-artwork")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let movie = "$root/film.mp4"
+        let still = "$root/film-poster.jpg"
+        fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=8:d=2",
+            "-threads", "1", "-c:v", "libx264", movie.clone()])?
+        fixture(["-v", "error", "-f", "lavfi", "-i", "color=c=red:s=360x540", "-frames:v", "1",
+            "-threads", "1", still.clone()])?
+        for source in [Source.Jpeg, Source.Video] {
+            let path = if source is .Jpeg { still } else { movie }
+            let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let descriptor = "/proc/${std.sys.Process.pid()}/fd/${fd.borrow().raw_fd()}"
+            std.sys.Fs.rename(path, "$path.old")?
+            std.sys.write_text(path, "invalid")?
+            for poster in [true, false] {
+                let bytes = artwork(descriptor, poster, source) ?? { assert false; return }
+                assert bytes.len() <= 2_097_152
+                let output = "$root/output.jpg"
+                std.sys.Fs.write(output, bytes)?
+                let probe = capture("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height",
+                    "-of", "csv=p=0", output.clone()], 5_000_000_000, 1024) ?? { assert false; return }
+                let width = if poster { 480u64 } else { 1280u64 }
+                assert std.bytes.to_str(probe.view_of())? == "mjpeg,$width,720\n"
+            }
+            assert artwork(path, true, source).is_none()
+        }
+    }
+}

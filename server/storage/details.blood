@@ -1,0 +1,23 @@
+namespace storage
+
+priv fn details_migration() -> sql.Migration {
+    sql.Migration {
+        version: 7
+        name: "local_details"
+        up: "ALTER TABLE media ADD COLUMN details TEXT NOT NULL DEFAULT '';"
+    }
+}
+
+@derive(std.Json)
+pub struct Details {
+    pub title: str = ""
+    pub series: str = ""
+    pub description: str = ""
+    pub released: str = ""
+    pub year: u32 = 0
+}
+
+priv fn read_details(raw: str) -> Details {
+    if raw.is_empty() { return Details {} }
+    std.json.decode<Details>(raw) ?? Details {}
+}

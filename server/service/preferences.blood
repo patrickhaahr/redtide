@@ -1,0 +1,27 @@
+namespace redtide
+
+priv fn preferences(req: http.Request, digest: str, now: i64) -> media.Transfer needs { sql.Db } fails { sql.Error } {
+    let path = std.bytes.to_str(req.path()) ?? return status(400)
+    let update = if path == "/api/preferences" {
+        let prefs = req.json<protocol.Preferences>() ?? return status(400)
+        protocol.PreferenceUpdate {
+            audio: .Some(prefs.audio), subtitle: .Some(prefs.subtitle)
+            height: .Some(prefs.height), autoplay: .Some(prefs.autoplay)
+        }
+    } else {
+        let fields = req.json<protocol.PreferenceUpdate>() ?? return status(400)
+        match path {
+            "/api/preferences/audio" => protocol.PreferenceUpdate { audio: .Some(fields.audio ?? return status(400)) }
+            "/api/preferences/subtitle" => protocol.PreferenceUpdate { subtitle: .Some(fields.subtitle ?? return status(400)) }
+            "/api/preferences/height" => protocol.PreferenceUpdate { height: .Some(fields.height ?? return status(400)) }
+            "/api/preferences/autoplay" => protocol.PreferenceUpdate { autoplay: .Some(fields.autoplay ?? return status(400)) }
+            _ => return status(404)
+        }
+    }
+    if update.audio is .Some(value) && value.len > 64 { return status(400) }
+    if update.subtitle is .Some(value) && value.len > 64 { return status(400) }
+    let h = update.height ?? 0
+    if h != 0 && h != 480 && h != 720 && h != 1080 { return status(400) }
+    if !storage.set_preferences(digest, update, now)? { return status(401) }
+    response(http.Response.no_content())
+}

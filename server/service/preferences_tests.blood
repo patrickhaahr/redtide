@@ -1,0 +1,68 @@
+namespace redtide
+
+priv fn library_preferences(token: str) -> protocol.Preferences needs { media.Routes, std.sys.Fs } fails { sql.Error } {
+    let reply = api("GET /api/library", token)
+    assert reply.status == 200
+    let .Text(body) = reply.body else { fail sql.Error.Decode }
+    let library = std.json.decode<protocol.Library>(body) ?? fail sql.Error.Decode
+    library.preferences
+}
+
+priv fn save_on_two_devices() needs { media.Routes, std.sys.Fs, std.tasks.Tasks } fails { sql.Error } {
+    let phone = sign_in("viewer")
+    let laptop = sign_in("viewer")
+    let other = sign_in("guest")
+    let original = std.json.encode(protocol.Preferences { audio: "en", subtitle: "fr", height: 480 })
+    assert api("PUT /api/preferences", phone, original).status == 204
+    let first = library_preferences(phone)?
+    let second = library_preferences(laptop)?
+    first.audio = "da"
+    second.subtitle = "-"
+    assert api("PUT /api/preferences/audio", phone, std.json.encode(first)).status == 204
+    assert api("PUT /api/preferences/subtitle", laptop, std.json.encode(second)).status == 204
+    let combined = library_preferences(phone)?
+    assert combined.audio == "da" && combined.subtitle == "-"
+    assert combined.autoplay && combined.height == 480
+    first.autoplay = false
+    second.height = 720
+    scope {
+        let update = fork { api("PUT /api/preferences/autoplay", phone, std.json.encode(first)).status }
+        let height = api("PUT /api/preferences/height", laptop, std.json.encode(second)).status
+        let autoplay = std.tasks.Task.join_ok(move update)
+        assert autoplay == 204 && height == 204
+    }
+    let current = library_preferences(laptop)?
+    assert !current.autoplay && current.height == 720 && current.audio == "da" && current.subtitle == "-"
+    assert library_preferences(other)?.audio.is_empty()
+    let invalid = std.json.encode(protocol.Preferences { subtitle: "x".repeat(65) })
+    assert api("PUT /api/preferences", laptop, invalid).status == 400
+    assert api("PUT /api/preferences/subtitle", laptop, invalid).status == 400
+    assert api("PUT /api/preferences/height", laptop, "{\"height\":123}").status == 400
+    assert api("PUT /api/preferences/audio", phone, "{}").status == 400
+    assert api("PUT /api/preferences/unknown", phone, original).status == 404
+    assert api("PUT /api/preferences/audio", phone, "{\"audio\":\"sv\"}").status == 204
+    assert api("POST /api/logout", phone).status == 204
+    assert api("PUT /api/preferences/audio", phone, original).status == 401
+    let latest = library_preferences(laptop)?
+    assert latest.audio == "sv" && !latest.autoplay && latest.height == 720 && latest.subtitle == "-"
+}
+
+priv fn edit_preferences(hash: str, state: view Maintenance)
+    needs { std.sys.Fs, std.sys.Clock, sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Process, std.tasks.Tasks }
+    fails { sql.Error } {
+    provide { Server("library.db", ".art", hash, state) } {
+        save_on_two_devices()?
+    }
+}
+
+test "two devices save independent preferences without restoring stale fields" {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv, credentials.Sodium, std.sys.SystemProcess, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        credentials.init()?
+        storage.migrate("library.db")?
+        let hash = credentials.hash("pass")?
+        assert storage.create_user("viewer", hash)?
+        assert storage.create_user("guest", hash)?
+        let state = maintenance()
+        edit_preferences(hash, state)?
+    }
+}

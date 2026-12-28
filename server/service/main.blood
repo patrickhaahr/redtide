@@ -6,7 +6,9 @@ priv extern service Permissions {
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Usage: redtide-server user-add DATABASE USERNAME")
-    std.sys.Stdio.eprintln("       redtide-server serve DATABASE LIBRARY [PORT]")
+    std.sys.Stdio.eprintln("       redtide-server serve DATABASE LIBRARY [LIBRARY ...] [PORT]")
+    std.sys.Stdio.eprintln("       redtide-server restore NEW_DATABASE BACKUP")
+    std.sys.Stdio.eprintln("       redtide-server upgrade DATABASE OWNER ORIGINAL_LIBRARY")
     2
 }
 
@@ -32,17 +34,32 @@ priv fn add_user(name: str) -> u8
     0
 }
 
-priv fn run(args: [str], scanning: view std.sync.Atomic<bool>) -> u8
+priv fn upgrade_required() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Choose the existing owner and original folder with redtide-server upgrade DATABASE OWNER ORIGINAL_LIBRARY.")
+    1
+}
+
+priv fn uninitialized() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("No initialized Redtide database. Check its location or restore a backup. Use user-add to start a new library.")
+    1
+}
+
+priv fn run(args: [str], state: view Maintenance) -> u8
     needs { std.sys.Host, credentials.Sodium, std.tasks.Tasks }
     fails { sql.Error, credentials.Error, std.sys.IoError } {
-    if args.len < 3 || args.len > 4 { return usage() }
+    if args.len < 3 { return usage() }
     let create = args[0] == "user-add" && args.len == 3
-    if !create && args[0] != "serve" { return usage() }
-    if create && !valid_name(args[2]) {
+    let restore = args[0] == "restore" && args.len == 3
+    let upgrade = args[0] == "upgrade" && args.len == 4
+    if !create && !restore && !upgrade && args[0] != "serve" { return usage() }
+    if (create || upgrade) && !valid_name(args[2]) {
         std.sys.Stdio.eprintln("Choose 1 to 64 letters, digits, periods, underscores or hyphens.")
         return 2
     }
-    let port = if args.len == 4 { std.num.parse_u64(args[3]) ?? 0 } else { 8787u64 }
+    let last = args.len - 1
+    let number: Option<u64> = try std.num.parse_u64(args[last])
+    let explicit = args[0] == "serve" && args.len > 3 && number.is_some()
+    let port = if explicit { number ?? 0 } else { 8787u64 }
     if port == 0 || port > 65535 { return usage() }
     credentials.init()?
     let db = args[1]
@@ -52,8 +69,30 @@ priv fn run(args: [str], scanning: view std.sync.Atomic<bool>) -> u8
         std.sys.Stdio.eprintln("Could not lock $db. Stop any other Redtide server using it.")
         return 1
     }
-    if create {
+    if restore {
+        storage.restore(args[2], db)?
+        std.sys.Stdio.eprintln("Restored $db")
+        return 0
+    }
+    if !create {
+        let file = std.sys.Fs.stat(db) ?? return uninitialized()
+        if !(file.kind is .File) || file.len == 0 { return uninitialized() }
+    }
+    if create || upgrade {
         provide { sql.sqlite.Open(db, .{}) } {
+            let installed = storage.installation()?
+            if upgrade {
+                if !(installed is .Legacy { .. } | .NeedsOwner) || !storage.known_user(args[2])? {
+                    std.sys.Stdio.eprintln("Upgrade requires a legacy database and an existing owner username.")
+                    return 1
+                }
+                storage.migrate(db)?
+                catalog.prepare_folders(args[3..4])?
+                if !storage.assign_owner(args[2])? { return upgrade_required() }
+                std.sys.Stdio.eprintln("Upgraded $db. Sign in again as ${args[2]}.")
+                return 0
+            }
+            if installed is .Legacy { single: false } | .NeedsOwner { return upgrade_required() }
             storage.migrate(db)?
             return add_user(args[2])?
         }
@@ -61,13 +100,28 @@ priv fn run(args: [str], scanning: view std.sync.Atomic<bool>) -> u8
     let listener = http.listen(port.to_u16())?
     defer std.sys.Net.close(move listener) ?? ()
     provide { sql.sqlite.Open(db, readers: 2, busy_ms: 5000) } {
+        let end = if explicit { last } else { args.len }
+        match storage.installation()? {
+            .Empty => return uninitialized()
+            .Legacy { single } if !single || end != 3 => return upgrade_required()
+            .NeedsOwner => return upgrade_required()
+            _ => {}
+        }
         storage.migrate(db)?
-        let root = args[2]
-        catalog.scan(root)?
+        catalog.prepare_folders(args[2..end]) catch {
+            sql.Error.Usage => return upgrade_required()
+            err => fail err
+        }
         let dummy = credentials.hash(credentials.token())?
-        provide { Server(root, "${db}.art", dummy, scanning) } {
+        provide { Server(db, "${db}.art", dummy, state) } {
             std.sys.Stdio.eprintln("Redtide on http://127.0.0.1:$port")
-            media.serve(listener)
+            scope {
+                let scan = fork { indexing(state) }
+                let copies = fork { snapshots(db, state) }
+                media.serve(listener)
+                std.tasks.Task.join_ok(move scan)
+                std.tasks.Task.join_ok(move copies)
+            }
         }
     }
     0
@@ -77,9 +131,8 @@ pub fn main() -> u8 {
     provide { Permissions, std.sys.Host, credentials.Sodium, std.tasks.PoolTasks } {
         let _ = Permissions.mask(0o077u32)
         let args = std.os.args()
-        let scanning = std.sync.Atomic.new(false)
-        defer { let _ = std.sync.Atomic.into_inner(move scanning) }
-        run(args.view_of(), scanning) catch {
+        let state = maintenance()
+        run(args.view_of(), state) catch {
             std.sys.IoError { kind, path, .. } => {
                 std.sys.Stdio.eprintln("I/O error ($kind) $path")
                 1

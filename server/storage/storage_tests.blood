@@ -141,6 +141,12 @@ test "only unexpired unrevoked sessions identify a user" {
     }
 }
 
+priv fn check_legacy(id: i64) needs { sql.Db } fails { sql.Error } {
+    assert sql"SELECT password_hash FROM users WHERE username = 'rhea'".scalar<str>()? == "hash"
+    assert sql"SELECT position_ms FROM progress WHERE user_id = 1 AND media_id = $id".scalar<i64>()? == 90500
+    assert sql"SELECT count(*) FROM progress WHERE user_id = 2".scalar<i64>()? == 0
+}
+
 test "file upgrade backs up the latest WAL commits and rolls back a failed migration" {
     provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
         let dir = std.r#test.TempDir.with_prefix("redtide-storage")?
@@ -155,25 +161,34 @@ test "file upgrade backs up the latest WAL commits and rolls back a failed migra
             let source = std.sys.Fs.open(db, .ReadWriteNoFollow)?
             defer std.sys.Fs.close_quiet(move source)
             std.sys.set_file_mode(source, 0o644u32)?
-            let media_id = populate()?
+            let _ = sql"INSERT INTO users(username, password_hash) VALUES ('rhea', 'hash'), ('jules', 'another')".exec()?
+            let _ = sql"INSERT INTO media(identity, path, title) VALUES ('first', 'Orbit.mp4', 'Orbit')".exec()?
+            let media_id = sql"SELECT id FROM media WHERE identity = 'first'".scalar<i64>()?
+            let _ = sql"INSERT INTO progress(user_id, media_id, position_ms) VALUES (1, $media_id, 90500)".exec()?
             apply(db, v1)?
             assert !std.sys.Fs.exists(backup)?
             std.sys.Fs.create_dir(backup)?
             let blocked: Option<()> = try migrate(db)
             assert blocked is .None
             assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 1
-            check_library(media_id)?
+            check_legacy(media_id)?
             std.sys.Fs.remove_tree(backup)?
-            let owner = credentials("rhea")? ?? fail sql.Error.NotFound
-            create_session(owner.id, WRITER, now, now + 60)?
+            let _ = sql"INSERT INTO sessions(user_id, digest, expires) VALUES (1, $WRITER, ${now + 60})".exec()?
             migrate(db)?
+            assert installation()? is .NeedsOwner
+            assert assign_owner("rhea")?
+            assert session(WRITER, now)? is .None
+            create_session(1, WRITER, now, now + 60)?
+            let owner = session(WRITER, now)? ?? fail sql.Error.NotFound
+            assert owner.admin
             check_library(media_id)?
             assert std.sys.Fs.exists(backup)?
             assert (std.sys.Fs.stat(backup)?.mode & 0o777u16) == 0o600u16
-            let v4 = sql.Migration { version: 4, name: "invalid", up: "DELETE FROM progress; INSERT INTO missing VALUES(1)" }
-            let failed: Option<()> = try apply(db, [v4])
+            let latest = migrations[migrations.len() - 1].version
+            let invalid = sql.Migration { version: latest + 1, name: "invalid", up: "DELETE FROM progress; INSERT INTO missing VALUES(1)" }
+            let failed: Option<()> = try apply(db, [invalid])
             assert failed is .None
-            assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 3
+            assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == latest
             check_library(media_id)?
             let downgrade: Option<()> = try apply(db, v1)
             assert downgrade is .None
@@ -188,9 +203,33 @@ test "file upgrade backs up the latest WAL commits and rolls back a failed migra
         }
         provide { sql.sqlite.Open(backup, readers: 2) } {
             assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 1
-            check_library(id)?
-            assert session(WRITER, now)? is .Some(_)
+            check_legacy(id)?
+            assert sql"SELECT user_id FROM sessions WHERE digest = $WRITER AND expires > $now".scalar<i64>()? == 1
         }
+    }
+}
+
+test "two tabs share watch history while ordering their own saves and device updates" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let one = populate()?
+        let second = File { path: "Two.mp4", title: "Two", identity: "second" }
+        rescan([film(), second])?
+        let two = list(1)?[1].id
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        create_session(1, WRITER, now, now + 60)?
+        assert set_position(1, one, 45000, writer: WRITER, instance: "a", sequence: 10, playing: true)?
+        assert set_position(1, one, 0, writer: WRITER, instance: "b", sequence: 10, watched: true)?
+        assert list(1)?[0].watched
+        assert set_position(1, two, 2000, writer: WRITER, instance: "a", sequence: 12, playing: true)?
+        assert set_position(1, one, 42000, writer: WRITER, instance: "a", sequence: 11)?
+        assert sql"SELECT media_id FROM devices".scalar<i64>()? == two
+        assert set_position(1, one, 0, writer: WRITER, instance: "b", sequence: 13, watched: true)?
+        assert sql"SELECT media_id FROM devices".scalar<i64>()? == two
+        assert set_position(1, two, 3000, writer: WRITER, instance: "a", sequence: 13)?
+        assert sql"SELECT media_id IS NULL FROM devices".scalar<bool>()?
+        assert set_position(1, two, 8000, writer: WRITER, instance: "a", sequence: 12, playing: true)?
+        assert list(1)?[1].position_ms == 3000 && list(1)?[0].watched
     }
 }
 

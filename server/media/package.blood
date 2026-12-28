@@ -1,7 +1,9 @@
 Package {
     name: "media"
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Env]
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "previews", caps: [.Process] }
     ]
 }

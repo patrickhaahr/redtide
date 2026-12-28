@@ -39,8 +39,8 @@ priv fn position(token: str) -> u64 needs { media.Routes, std.sys.Fs } {
     data.items[0].position_ms
 }
 
-priv fn exercise(root: str, scanning: view std.sync.Atomic<bool>)
-    needs { std.sys.Fs, std.sys.Clock, sql.Db, credentials.Sodium, std.sys.Process } fails { sql.Error, credentials.Error, std.sys.IoError } {
+priv fn exercise(root: str, scanning: view Maintenance)
+    needs { std.sys.Fs, std.sys.Clock, sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Process } fails { sql.Error, credentials.Error, std.sys.IoError } {
     let hash = credentials.hash("pass")?
     assert storage.create_user("ria", hash)?
     assert storage.create_user("max", hash)?
@@ -59,6 +59,12 @@ priv fn exercise(root: str, scanning: view std.sync.Atomic<bool>)
         let a = sign_in("RIA")
         let b = sign_in("max")
         assert a != b && a.len == 64 && b.len == 64
+        let old_browser = sign_in("ria")
+        let pending = credentials.digest(old_browser)?
+        let marker = "redtide_logout=${pending[0..32]}"
+        assert api("GET /api/library", "$b; $marker").status == 200
+        assert api("GET /api/library", "$old_browser; $marker").status == 401
+        assert api("GET /api/session", old_browser).status == 401
         let progress = std.json.encode(protocol.Progress { position_ms: 90000 })
         assert api("PUT /api/progress/1", a, progress, "Origin: http://other\r\n").status == 403
         let tag = credentials.digest(a)?
@@ -103,8 +109,7 @@ test "authenticated routes isolate progress, police media IDs and revoke stream 
     provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv, sql.sqlite.Memory, credentials.Sodium, std.sys.SystemProcess } {
         credentials.init()?
         storage.migrate("library.db")?
-        let scanning = std.sync.Atomic.new(false)
-        defer { let _ = std.sync.Atomic.into_inner(move scanning) }
+        let scanning = maintenance()
         let dir = std.r#test.TempDir.with_prefix("redtide-api")?
         defer std.r#test.TempDir.close_quiet(move dir)
         exercise(dir.path(), scanning)?

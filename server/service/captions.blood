@@ -1,0 +1,78 @@
+namespace redtide
+
+priv const FIRST_SIDECAR: u32 = 10001
+
+priv struct Sidecar {
+    path: str
+    track: protocol.Track
+}
+
+priv fn sidecar_track(suffix: str, id: u32) -> Option<protocol.Track> {
+    let parts = std.text.ascii_lower_str(suffix).split(".")
+    if parts.len() > 3 || parts[parts.len() - 1] != "srt" { return .None }
+    let track = protocol.Track { id, codec: "subrip", external: true }
+    for i in 0..parts.len() - 1 {
+        let part = parts[i]
+        if part == "forced" && !track.forced {
+            track.forced = true
+            continue
+        }
+        let tags = part.split("-")
+        if !track.language.is_empty() || tags.len() > 2 || tags[0].len < 2 || tags[0].len > 3 { return .None }
+        for tag in tags {
+            if tag.len < 2 || tag.len > 4 { return .None }
+            for j in 0..tag.len {
+                if !std.text.is_ascii_alpha(tag.byte(j)) { return .None }
+            }
+        }
+        track.language = part.clone()
+    }
+    .Some(move track)
+}
+
+priv fn sidecars(root: str, path: str) -> Vec<Sidecar> needs { std.sys.Fs } {
+    let dir = std.path.parent(path) ?? return []
+    let name = std.path.file_name(path) ?? return []
+    let stem = std.path.with_extension(name, "") ?? return []
+    let prefix = "$stem."
+    let files = std.sys.Fs.list(std.path.join(root, dir)) ?? return []
+    let found: Vec<Sidecar> = []
+    for item in files {
+        if item.hidden || !(item.kind is .File) { continue }
+        let suffix = item.name.strip_prefix(prefix) ?? continue
+        let track = sidecar_track(suffix, FIRST_SIDECAR + found.len().to_u32()) ?? continue
+        let relative = std.path.join(dir, item.name)
+        let stat = std.sys.Fs.stat(std.path.join(root, relative)) ?? continue
+        if !(stat.kind is .File) || stat.len == 0 || stat.len > previews.CAPTION_LIMIT { continue }
+        found.push(Sidecar { path: move relative, track: move track })
+        if found.len() == 128 { break }
+    }
+    move found
+}
+
+priv fn captions(file: std.os.Fd, sid: u32, external: bool) -> media.Transfer needs { std.sys.Process } {
+    let bytes = previews.webvtt(media.descriptor(file), sid, external) ?? return status(422)
+    response(http.Response.bytes(200, move bytes).with_content_type("text/vtt; charset=utf-8"))
+}
+
+priv fn subtitle(req: http.Request, file: std.os.Fd, root: str, path: str, sid: u32)
+    -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
+    if sid < FIRST_SIDECAR {
+        let data = previews.inspect(media.descriptor(file), false) ?? return status(422)
+        if sid == 0 || sid.to_u64() > data.subtitles.len() { return status(404) }
+        if !data.subtitles[sid.to_u64() - 1].web { return status(422) }
+        return captions(file, sid, false)
+    }
+    let files = sidecars(root, path)
+    let index = (sid - FIRST_SIDECAR).to_u64()
+    if index >= files.len() { return status(404) }
+    match move media.open(req, root, files[index].path) {
+        .Reply(value) => .Static(.Reply(move value))
+        .File { file: sidecar, .. } => {
+            defer std.sys.Fs.close_quiet(move sidecar)
+            let size = std.sys.Fs.size(sidecar) ?? return status(422)
+            if size == 0 || size > previews.CAPTION_LIMIT { return status(422) }
+            captions(sidecar, 1, true)
+        }
+    }
+}

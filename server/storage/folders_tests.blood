@@ -1,0 +1,89 @@
+namespace storage
+
+test "a failed first batch retains the marker requirement for the next scan" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        configure_folders(["/share"])?
+        let file = File { path: "movies/Orbit.mp4", identity: "one", title: "Orbit" }
+        let duplicate = File { path: "movies/Orbit.mp4", identity: "two", title: "Orbit" }
+        let failed: Option<()> = try sync(snapshot()?, [file, duplicate], true)
+        assert failed is .None && snapshot()?.marked
+        assert !folders()?[0].online && list(1)?.is_empty()
+    }
+}
+
+test "a v3 catalog requires one original root when it has a marker or legacy media" {
+    for marked in [false, true] {
+        for indexed in [false, true] {
+            provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+                let changes = schema()
+                let _ = sql.migrate(changes.view_of()[0..3])?
+                if marked { let _ = sql"INSERT INTO library(marked) VALUES (1)".exec()? }
+                if indexed {
+                    let _ = sql"INSERT INTO media(identity, path, title) VALUES ('old', NULL, 'Missing')".exec()?
+                }
+                let _ = sql.migrate(changes.view_of())?
+                let configured = try configure_folders(["/local", "/share"])
+                if marked || indexed {
+                    assert configured is .Err(.Usage)
+                    assert snapshot()?.root.is_empty() && folders()?.is_empty()
+                    configure_folders(["/share"])?
+                    configure_folders(["/local", "/share"])?
+                    assert snapshot()?.root == "/share"
+                } else {
+                    assert configured is .Ok(_) && snapshot()?.root == "/local"
+                }
+                assert folders()?.len() == 2 && snapshot()?.marked == marked
+            }
+        }
+    }
+}
+
+test "a marked v3 library binds only to its original root and keeps IDs and per-user history through reindexing" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let changes = schema()
+        let _ = sql.migrate(changes.view_of()[0..3])?
+        let _ = sql"INSERT INTO users VALUES (1, 'one', 'hash'), (2, 'two', 'hash')".exec()?
+        let _ = sql"INSERT INTO library(marked) VALUES (1)".exec()?
+        let _ = sql"INSERT INTO media(id, identity, path, title) VALUES (19, 'old', 'movies/Orbit.mp4', 'Orbit')".exec()?
+        let _ = sql"INSERT INTO progress VALUES (1, 19, 8000), (2, 19, 31000)".exec()?
+        let _ = sql.migrate(changes.view_of())?
+        assert (try configure_folders(["/home", "/share"])) is .Err(.Usage)
+        configure_folders(["/share"])?
+        configure_folders(["/home", "/share"])?
+        let original = snapshot()?
+        assert original.marked && original.files[0].id == 19 && original.files[0].path == "movies/Orbit.mp4"
+        assert !list(1)?[0].available && list(2)?[0].position_ms == 31000
+        let movie = File { path: "movies/Orbit.mp4", identity: "old", title: "Orbit", bytes: 42 }
+        sync(original, [movie], true)?
+        let stored = find(19)? ?? fail sql.Error.NotFound
+        assert stored.online && stored.root == "/share" && stored.bytes == 42 && stored.path == "movies/Orbit.mp4"
+        assert list(1)?[0].position_ms == 8000 && !list(1)?[0].watched && list(1)?[0].updated_at == 0
+        assert list(2)?[0].position_ms == 31000
+        assert sql"SELECT count(*) FROM media".scalar<u64>()? == 1
+    }
+}
+
+test "session ordering protects watched timestamps and the device heartbeat together" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        assert create_user("one", "hash")? && create_user("two", "hash")?
+        let viewer = credentials("one")? ?? fail sql.Error.NotFound
+        assert sign_in(viewer, "device", 0, 60, "Linux")?
+        sync(snapshot()?, [File { path: "Orbit.mp4", title: "Orbit", identity: "first" }], false)?
+        let id = list(viewer.id)?[0].id
+        std.sys.Clock.Test.advance(std.time.seconds(9))
+        assert set_position(viewer.id, id, 1000, writer: "device", sequence: 1, playing: true)?
+        assert sql"SELECT media_id FROM devices WHERE played = 9".scalar<i64>()? == id
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        assert set_position(viewer.id, id, 0, writer: "device", sequence: 3, watched: true)?
+        std.sys.Clock.Test.advance(std.time.seconds(5))
+        assert set_position(viewer.id, id, 2000, writer: "device", sequence: 2, playing: true)?
+        let movie = list(viewer.id)?[0]
+        assert movie.watched && movie.position_ms == 0 && movie.updated_at == 11
+        assert sql"SELECT media_id IS NULL AND played = 11 FROM devices".scalar<bool>()?
+        assert !list(2)?[0].watched && list(2)?[0].updated_at == 0
+        assert set_position(viewer.id, id, 0, writer: "device", sequence: 4)?
+        assert !list(viewer.id)?[0].watched && list(viewer.id)?[0].updated_at == 16
+    }
+}

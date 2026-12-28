@@ -1,0 +1,12 @@
+namespace previews
+
+pub const CAPTION_LIMIT: u64 = 4 * 1024 * 1024
+
+pub fn webvtt(path: str, sid: u32, external: bool) -> Option<Vec<u8>> needs { std.sys.Process } {
+    if sid == 0 { return .None }
+    let formats = if external { "srt" } else { "mov,matroska" }
+    capture("ffmpeg", [
+        "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-format_whitelist", formats,
+        "-max_alloc", "134217728", "-threads", "1", "-i", path.clone(), "-map", "0:s:${sid - 1}", "-f", "webvtt", "pipe:1"
+    ], 30_000_000_000, CAPTION_LIMIT)
+}

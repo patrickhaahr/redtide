@@ -19,6 +19,9 @@ test "H264 AAC MP4 through an open descriptor yields duration and a 384x216 JPEG
         let movie = "/proc/${std.sys.Process.pid()}/fd/${fd.borrow().raw_fd()}"
         let info = inspect(movie, true) ?? { assert false; return }
         assert info.direct && info.duration_ms == 1000
+        assert info.width == 160 && info.height == 120 && info.video_codec == "h264"
+        assert info.audio.len() == 1 && info.audio[0].web && info.audio[0].codec == "aac"
+        assert info.subtitles.is_empty()
         assert inspect(movie, false) is .Some(other) && !other.direct
         let image = thumbnail(movie, info.duration_ms) ?? { assert false; return }
         let jpeg = "${temp.path()}/frame.jpg"
@@ -26,6 +29,36 @@ test "H264 AAC MP4 through an open descriptor yields duration and a 384x216 JPEG
         let dimensions = capture("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height",
             "-of", "csv=p=0", jpeg.clone()], 5_000_000_000, 1024) ?? { assert false; return }
         assert std.bytes.to_str(dimensions.view_of())? == "mjpeg,384,216\n"
+    }
+}
+
+test "Matroska tracks retain independent ordinals, labels and default dispositions" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-languages")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/Mixed.mkv"
+        let cues = "${temp.path()}/Caption.srt"
+        std.sys.write_text(cues, "1\n00:00:00,000 --> 00:00:06,000\nEnd\n")?
+        fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=5:d=1",
+            "-f", "lavfi", "-i", "sine=d=2", "-f", "lavfi", "-i", "sine=d=3", "-i", cues.clone(),
+            "-map", "0", "-map", "1", "-map", "3", "-map", "2", "-map", "3",
+            "-threads", "1", "-c:v", "libx264", "-c:a:0", "aac", "-c:a:1", "ac3", "-c:s", "srt",
+            "-disposition:a:0", "0", "-disposition:a:1", "default", "-disposition:s:0", "forced",
+            "-metadata:s:a:1", "language=dan", "-metadata:s:a:1", "title=Dansk",
+            "-metadata:s:s:0", "language=eng", "-metadata:s:s:0", "title=English", path.clone()])?
+        let info = inspect(path, false) ?? { assert false; return }
+        assert !info.direct && info.width == 160 && info.height == 90 && info.video_codec == "h264"
+        assert info.duration_ms >= 3000 && info.duration_ms < 3100
+        assert info.matroska && info.stream_ms == info.duration_ms
+        assert info.audio[0].duration_ms >= 2000 && info.audio[0].duration_ms < 2100
+        assert info.audio[1].duration_ms == info.stream_ms
+        assert info.audio.len() == 2 && info.subtitles.len() == 2
+        assert info.audio[0].id == 1 && !info.audio[0].preferred && info.audio[0].web
+        assert info.audio[1].id == 2 && info.audio[1].preferred && !info.audio[1].web
+        assert info.audio[1].language == "dan" && info.audio[1].title == "Dansk" && info.audio[1].codec == "ac3"
+        assert info.subtitles[0].id == 1 && info.subtitles[0].forced && info.subtitles[0].web
+        assert info.subtitles[0].language == "eng" && info.subtitles[0].title == "English"
+        assert info.subtitles[1].id == 2 && !info.subtitles[1].external && info.subtitles[1].codec == "subrip"
     }
 }
 
@@ -50,7 +83,7 @@ test "a late subtitle cue does not extend converted video past clean EOF" {
         fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5:d=2", "-i", cues.clone(),
             "-threads", "1", "-c:v", "libx264", "-c:s", "srt", path.clone()])?
         let info = inspect(path, false) ?? { assert false; return }
-        assert !info.direct && info.duration_ms == 2000
+        assert !info.direct && info.duration_ms == 2000 && info.stream_ms == 2000
     }
 }
 
@@ -62,7 +95,9 @@ test "only conversion ignores the longer second audio track" {
         fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5:d=2",
             "-f", "lavfi", "-i", "sine=d=3", "-f", "lavfi", "-i", "sine=d=8",
             "-map", "0", "-map", "1", "-map", "2", "-threads", "1", "-c:v", "libx264", "-c:a", "aac", path.clone()])?
-        assert inspect(path, true) is .Some(a) && a.direct && a.duration_ms == 8000
+        let info = inspect(path, true) ?? { assert false; return }
+        assert info.direct && !info.matroska && info.duration_ms == 8000
+        assert info.stream_ms == 3000 && info.audio[0].duration_ms == 3000 && info.audio[1].duration_ms == 8000
         assert inspect(path, false) is .Some(b) && !b.direct && b.duration_ms == 3000
     }
 }

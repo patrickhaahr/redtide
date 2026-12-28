@@ -1,0 +1,144 @@
+namespace catalog
+
+priv struct Sidecars {
+    entries: Map<str, storage.Details> = Map.new()
+}
+
+priv fn nfo_field(mut details: storage.Details, tag: str, value: str) {
+    if value.is_empty() { return }
+    match tag {
+        "title" => details.title = std.text.join(value[0..value.floor_char_boundary(512)].split_whitespace(), " ")
+        "plot" | "description" | "outline" => {
+            if tag == "plot" || details.description.is_empty() {
+                details.description = std.text.join(value[0..value.floor_char_boundary(4096)].split_whitespace(), " ")
+            }
+        }
+        "premiered" | "aired" | "releasedate" => {
+            let date = std.time.parse_date(value) ?? return
+            if date.year < 1888 || date.year > 2100 { return }
+            details.released = value.clone()
+            details.year = date.year.to_u32()
+        }
+        "year" => {
+            let year = std.num.parse_u32(value) ?? return
+            if year >= 1888 && year <= 2100 && details.year == 0 { details.year = year }
+        }
+        _ => ()
+    }
+}
+
+priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
+    let scanner = xml.Scanner.with_options(xml.Options { max_attributes: 64 })
+    scanner.push(bytes)
+    scanner.finish()
+    let tags: Vec<str> = []
+    let value = ""
+    let closed = false
+    let result = storage.Details {}
+    loop {
+        let token = match scanner.next() ?? return .None {
+            .Token { token } => token
+            .NeedMore => return .None
+            .Eof => break
+        }
+        match token.kind {
+            .StartTag => {
+                if closed || tags.len() >= 32 { return .None }
+                let name = std.bytes.to_str(token.qualified(bytes)) ?? return .None
+                if tags.is_empty() && name != "movie" && name != "tvshow" && name != "episodedetails" { return .None }
+                tags.push(name.clone())
+                if tags.len() == 2 { value = "" }
+            }
+            .EndTag => {
+                let name = tags.pop() ?? return .None
+                if !std.bytes.eq(token.qualified(bytes), name) { return .None }
+                if tags.len() == 1 { nfo_field(mut result, name, value.trim()) }
+                if tags.is_empty() { closed = true }
+            }
+            .Text | .Cdata => {
+                if tags.len() < 2 || value.len >= 8192 { continue }
+                if token.kind is .Text {
+                    value.push(xml.decode(token.content(bytes)))
+                } else {
+                    value.push(std.bytes.to_str(token.content(bytes)) ?? return .None)
+                }
+            }
+            .Declaration => return .None
+            .EmptyTag | .Comment | .Pi => ()
+        }
+    }
+    if !closed { return .None }
+    .Some(move result)
+}
+
+priv fn index_nfo(mut files: Sidecars, folder: std.os.Fd, dir: str, name: str) needs { std.sys.Fs } {
+    if name.contains("/") || !name.ends_with(".nfo") { return }
+    let path = "/proc/self/fd/${folder.borrow().raw_fd()}/$name"
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 262144) ?? return
+    let data = parse_nfo(bytes.view_of()) ?? return
+    files.entries.insert(std.path.join(dir, name), move data)
+}
+
+priv fn inherit_details(mut result: storage.Details, source: storage.Details, series: bool) {
+    if series { result.series = source.title.clone() }
+    else if result.title.is_empty() { result.title = source.title.clone() }
+    if result.description.is_empty() { result.description = source.description.clone() }
+    if result.year == 0 {
+        result.year = source.year
+        result.released = source.released.clone()
+    }
+}
+
+priv fn local_details(files: Sidecars, path: str) -> str {
+    if files.entries.is_empty() { return "" }
+    let dir = std.path.parent(path) ?? return ""
+    let result = storage.Details {}
+    if files.entries.get_view(std.path.with_extension(path, "nfo") ?? return "") is .Some(data) {
+        inherit_details(mut result, data, false)
+    }
+    if files.entries.get_view(std.path.join(dir, "movie.nfo")) is .Some(data) {
+        inherit_details(mut result, data, false)
+    }
+    loop {
+        if files.entries.get_view(std.path.join(dir, "tvshow.nfo")) is .Some(data) {
+            inherit_details(mut result, data, true)
+            break
+        }
+        dir = std.path.parent(dir) ?? break
+    }
+    if result.title.is_empty() && result.series.is_empty() && result.description.is_empty() && result.year == 0 { return "" }
+    std.json.encode(result)
+}
+
+priv fn jpeg(folder: std.os.Fd, name: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    let path = "/proc/self/fd/${folder.borrow().raw_fd()}/$name"
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
+    if (try std.sys.Fs.stat_fd(file)) is .Ok(stat) && stat.kind is .File && stat.len >= 3 && stat.len <= 16_777_216
+        && (try std.sys.Fs.read_exact_at(file, 0, 3)) is .Ok(header) && std.bytes.eq(header.view_of(), b"\xff\xd8\xff") {
+        return .Some(move file)
+    }
+    std.sys.Fs.close_quiet(move file)
+    .None
+}
+
+pub fn cover(root: str, path: str, poster: bool) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    if !std.path.is_normalized(path) || path.starts_with("/") || path.starts_with("../") { return .None }
+    let stem = std.path.with_extension(std.path.file_name(path) ?? return .None, "") ?? return .None
+    let role = if poster { "poster" } else { "fanart" }
+    let dir = std.path.parent(path) ?? return .None
+    let first = true
+    loop {
+        let folder = open_dir(root, dir) ?? return .None
+        defer std.sys.Fs.close_quiet(move folder)
+        if first {
+            for name in ["$stem-$role.jpg", "$stem.$role.jpg"] {
+                if move jpeg(folder, name) is .Some(file) { return .Some(move file) }
+            }
+            if poster && move jpeg(folder, "$stem.jpg") is .Some(file) { return .Some(move file) }
+            first = false
+        }
+        if move jpeg(folder, "$role.jpg") is .Some(file) { return .Some(move file) }
+        dir = std.path.parent(dir) ?? return .None
+        if dir.is_empty() || dir == "movies" || dir == "shows" { return .None }
+    }
+}

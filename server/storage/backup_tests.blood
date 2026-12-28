@@ -1,0 +1,226 @@
+namespace storage
+
+test "a cleanly closed pre-upgrade database can be backed up and restored across the upgrade" {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-upgrade")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db = std.path.join(std.r#test.TempDir.path(dir), "library.db")
+        let restored = "${db}.restored"
+        provide { sql.sqlite.Open(db, .{}) } {
+            let changes = schema()
+            apply(db, changes.view_of()[0..3])?
+            let _ = sql"INSERT INTO users VALUES (1, 'lena', 'hash')".exec()?
+            let _ = sql"INSERT INTO media(identity, path, title) VALUES ('first', 'Orbit.mp4', 'Orbit')".exec()?
+            let _ = sql"INSERT INTO progress VALUES (1, 1, 35000)".exec()?
+        }
+        assert !std.sys.Fs.exists("${db}-wal")?
+        provide { sql.sqlite.Open(db, readers: 2) } {
+            migrate(db)?
+            assert set_position(1, 1, 99000)?
+            restore("${db}.v3.bak", restored)?
+        }
+        provide { sql.sqlite.Open(restored, readers: 2) } {
+            assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == 3
+            migrate(restored)?
+            assert list(1)?[0].position_ms == 35000
+        }
+    }
+}
+
+test "daily and manual snapshots recover committed WAL data without replacing an existing database" {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-backup")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db = std.path.join(std.r#test.TempDir.path(dir), "library.db")
+        let original = "${db}.original"
+        let newer = "${db}.newer"
+        let id = provide { sql.sqlite.Open(db, readers: 2) } {
+            migrate(db)?
+            let media = populate()?
+            let user = credentials("rhea")? ?? fail sql.Error.NotFound
+            assert sign_in(user, WRITER, 1, 100, "Android")?
+            assert std.sys.Fs.stat("${db}-wal")?.len > 0
+            let path = backup(db, false)?
+            assert path == "${db}.backups/1970-01-01.sqlite"
+            assert (std.sys.Fs.stat("${db}.backups")?.mode & 0o777u16) == 0o700u16
+            assert (std.sys.Fs.stat(path)?.mode & 0o777u16) == 0o600u16
+            revoke(WRITER)?
+            assert set_position(user.id, media, 42000)?
+            assert backup(db, false)? == path
+            restore(path, original)?
+            assert backup(db, true)? == path
+            let blocked: Option<()> = try restore(path, original)
+            assert blocked is .None
+            let file = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+            defer std.sys.Fs.close_quiet(move file)
+            std.sys.set_file_mode(file, 0o400u32)?
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let sidecar = "$newer$suffix"
+                std.sys.write_text(sidecar, "old")?
+                let refused: Option<()> = try restore(path, newer)
+                assert refused is .None
+                assert !std.sys.Fs.exists(newer)? && std.sys.Fs.read_text(sidecar)? == "old"
+                std.sys.Fs.remove(sidecar)?
+            }
+            restore(path, newer)?
+            assert (std.sys.Fs.stat(path)?.mode & 0o777u16) == 0o400u16
+            media
+        }
+        assert (std.sys.Fs.stat(original)?.mode & 0o777u16) == 0o600u16
+        provide { sql.sqlite.Open(original, readers: 2) } {
+            migrate(original)?
+            check_library(id)?
+            assert session(WRITER, 2)?.is_none()
+            assert sql"SELECT count(*) FROM devices".scalar<i64>()? == 0
+        }
+        provide { sql.sqlite.Open(newer, readers: 2) } {
+            migrate(newer)?
+            let user = credentials("rhea")? ?? fail sql.Error.NotFound
+            assert list(user.id)?[0].position_ms == 42000
+        }
+    }
+}
+
+test "daily rotation retains the last seven dates through interruption and preserves other files" {
+    provide { std.sys.Clock.Test, std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-rotation")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db = std.path.join(std.r#test.TempDir.path(dir), "library.db")
+        let backups = "${db}.backups"
+        provide { sql.sqlite.Open(db, .{}) } {
+            migrate(db)?
+            let _ = populate()?
+            let dates: Vec<str> = [backup(db, false)?]
+            std.sys.write_text("$backups/manual.sqlite", "keep")?
+            std.sys.write_text("$backups/1970-02-31.sqlite", "keep")?
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                std.sys.write_text("$backups/.pending$suffix", "interrupted")?
+            }
+            for day in 1..11 {
+                std.sys.Clock.Test.advance(std.time.seconds(86400))
+                dates.push(backup(db, false)?)
+                for i in 0..dates.len() {
+                    assert std.sys.Fs.exists(dates[i])? == (i + 7 > day)
+                }
+            }
+            let oldest = "$backups/1969-12-31.sqlite"
+            let _ = std.sys.Fs.copy_file(dates[10], oldest)?
+            assert backup(db, false)? == dates[10]
+            assert !std.sys.Fs.exists(oldest)?
+            for i in 4..11 { assert std.sys.Fs.exists(dates[i])? }
+            assert std.sys.Fs.read_text("$backups/manual.sqlite")? == "keep"
+            assert std.sys.Fs.read_text("$backups/1970-02-31.sqlite")? == "keep"
+            assert !std.sys.Fs.exists("$backups/.pending")?
+            let lock = std.sys.Fs.lock_path("$backups/snapshot")?
+            let busy: Option<str> = try backup(db, true)
+            std.sys.Fs.Lock.release(move lock)
+            assert busy is .None
+            std.sys.write_text(dates[10], "corrupt")?
+            assert backup(db, false)? == dates[10]
+            verify_backup(dates[10])?
+        }
+    }
+}
+
+test "invalid snapshots never replace a good backup or publish a broken recovery" {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-recovery")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db = std.path.join(std.r#test.TempDir.path(dir), "library.db")
+        let restored = "${db}.restored"
+        let corrupt = "${db}.corrupt"
+        std.sys.write_text(corrupt, "damaged database")?
+        let invalid: Option<()> = try restore(corrupt, restored)
+        assert invalid is .None && !std.sys.Fs.exists(restored)?
+        std.sys.Fs.remove(corrupt)?
+        provide { sql.sqlite.Open(corrupt, .{}) } {
+            migrate(corrupt)?
+            sql.exec_script("DROP TABLE progress")?
+            assert sql.sqlite.Sqlite.pragma_str("integrity_check")? == "ok"
+        }
+        let incomplete: Option<()> = try restore(corrupt, restored)
+        assert incomplete is .None && !std.sys.Fs.exists(restored)?
+        let id = provide { sql.sqlite.Open(db, .{}) } {
+            migrate(db)?
+            let media = populate()?
+            let path = backup(db, false)?
+            let _ = sql"UPDATE schema_migrations SET checksum = 'corrupt' WHERE version = 1".exec()?
+            let failed: Option<str> = try backup(db, true)
+            assert failed is .None
+            restore(path, restored)?
+            media
+        }
+        provide { sql.sqlite.Open(restored, .{}) } {
+            migrate(restored)?
+            check_library(id)?
+        }
+    }
+}
+
+test "every recorded migration prefix round trips through a standalone snapshot" {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-versions")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db = std.path.join(std.r#test.TempDir.path(dir), "library.db")
+        let changes = schema()
+        for i in 0..changes.len() {
+            let path = provide { sql.sqlite.Open(db, readers: 2) } {
+                apply(db, changes.view_of()[0..(i + 1)])?
+                if i == 0 {
+                    let _ = sql"INSERT INTO users VALUES (1, 'lena', 'hash')".exec()?
+                    let _ = sql"INSERT INTO media(identity, path, title) VALUES ('first', 'Orbit.mp4', 'Orbit')".exec()?
+                    let _ = sql"INSERT INTO progress VALUES (1, 1, 35000)".exec()?
+                }
+                backup(db, true)?
+            }
+            let restored = "${db}.restored-$i"
+            restore(path, restored)?
+            provide { sql.sqlite.Open(restored, .{}) } {
+                assert sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? == changes[i].version
+                assert sql"SELECT position_ms FROM progress".scalar<i64>()? == 35000
+            }
+        }
+    }
+}
+
+test "changed columns, constraints and index definitions cannot replace a good snapshot or pass restore" {
+    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("redtide-drift")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let changes = schema()
+        for change in ["column", "constraint", "index"] {
+            let db = std.path.join(std.r#test.TempDir.path(dir), "$change.db")
+            let path = provide { sql.sqlite.Open(db, .{}) } {
+                migrate(db)?
+                let _ = populate()?
+                let saved = backup(db, false)?
+                let before = std.sys.Fs.stat(saved)?
+                match change {
+                    "column" => sql.exec_script("ALTER TABLE progress DROP COLUMN watched")?
+                    "constraint" => {
+                        let ddl = sql"SELECT sql FROM sqlite_schema WHERE name = 'progress'".scalar<str>()?
+                        let altered = std.text.replace(ddl, "position_ms >= 0", "position_ms >= -1")
+                        assert altered != ddl
+                        sql.exec_script("DROP TABLE progress; $altered")?
+                    }
+                    _ => sql.exec_script("DROP INDEX media_folder; CREATE INDEX media_folder ON media(title)")?
+                }
+                assert sql.sqlite.Sqlite.pragma_str("integrity_check")? == "ok"
+                for migration in changes {
+                    assert sql"SELECT checksum FROM schema_migrations WHERE version = ${migration.version}".scalar<str>()? == sql.Migration.checksum(migration.up)
+                }
+                let failed: Option<str> = try backup(db, true)
+                assert failed is .None
+                assert std.sys.Fs.stat(saved)? == before
+                move saved
+            }
+            let restored = "${db}.restored"
+            let invalid: Option<()> = try restore(db, restored)
+            assert invalid is .None && !std.sys.Fs.exists(restored)?
+            restore(path, restored)?
+            provide { sql.sqlite.Open(restored, .{}) } {
+                assert sql"SELECT position_ms FROM progress".scalar<i64>()? == 90500
+            }
+        }
+    }
+}

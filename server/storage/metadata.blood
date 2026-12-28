@@ -144,38 +144,45 @@ priv fn edition(title: str) -> Option<str> {
     .None
 }
 
+priv fn movie_extra(title: str) -> str {
+    let lower = title.ascii_lower_str()
+    if lower.ends_with("-other") { return " · Extra" }
+    if lower.ends_with("-trailer") { return " · Trailer" }
+    if lower.ends_with("-behindthescenes") { return " · Behind the scenes" }
+    ""
+}
+
 priv fn present(row: Video) -> protocol.Video {
+    let details = read_details(row.details)
     let parts = row.path.split("/")
-    let show = parts.len() >= 3 && parts[0] == "shows"
-    let movie = parts.len() >= 3 && parts[0] == "movies"
+    let show_folder = parts.len() >= 3 && parts[0] == "shows"
+    let show = show_folder || !details.series.is_empty()
+    let movie = !show && parts.len() >= 3 && parts[0] == "movies"
+    let extra = if movie { movie_extra(row.title) } else { "" }
     let tokens = words(row.title)
     let (title, year) = headline(tokens.view_of(), show)
     let result = protocol.Video {
         id: row.id, title: move title, year, position_ms: row.position_ms
+        watched: row.watched, updated_at: row.updated_at, available: row.available
+        series: move details.series, description: move details.description, released: move details.released
         format: std.text.ascii_lower_str(std.path.extension(row.path) ?? "")
     }
-    if show || movie {
+    if show_folder || movie {
         let (name, date) = headline(words(parts[1]).view_of())
-        if show {
-            result.series = move name
-            result.season = 1
-            for j in 2..(parts.len() - 1) {
-                if season_number(parts[j]) is .Some(value) { result.season = value }
-                if result.season == 0 { break }
-            }
-        } else if !name.is_empty() {
-            let lower = row.title.ascii_lower_str()
-            if lower.ends_with("-other") {
-                result.title = "$name · Extra"
-            } else if lower.ends_with("-trailer") {
-                result.title = "$name · Trailer"
-            } else if lower.ends_with("-behindthescenes") {
-                result.title = "$name · Behind the scenes"
-            } else if !result.title.starts_with("$name ") || year == 0 {
-                result.title = move name
-            }
+        if show_folder {
+            if result.series.is_empty() { result.series = move name }
+        } else if !name.is_empty() && (!extra.is_empty() || !result.title.starts_with("$name ") || year == 0) {
+            result.title = move name
         }
         if date != 0 { result.year = date }
+    }
+    if show {
+        result.season = 1
+        let start = if show_folder { 2u64 } else { 0u64 }
+        for j in start..(parts.len() - 1) {
+            if season_number(parts[j]) is .Some(value) { result.season = value }
+            if result.season == 0 { break }
+        }
     }
     let fallback: Option<u32> = if show { .Some(result.season) } else { .None }
     let collection = ""
@@ -203,7 +210,10 @@ priv fn present(row: Video) -> protocol.Video {
         && season > 0 && season_number(result.title).is_none() {
         result.title.push(" · Season $season")
     }
+    if !details.title.is_empty() { result.title = move details.title }
+    if details.year != 0 { result.year = details.year }
     if result.title.is_empty() { result.title = "Untitled" }
+    result.title.push(extra)
     if edition(row.title) is .Some(tag) { result.title.push(" · $tag") }
     move result
 }

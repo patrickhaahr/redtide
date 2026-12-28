@@ -1,0 +1,60 @@
+namespace protocol
+
+@derive(std.Json)
+pub struct Account {
+    pub id: i64
+    pub username: str
+    pub admin: bool
+    pub disabled: bool
+}
+
+@derive(std.Json)
+pub struct Device {
+    pub id: i64
+    pub username: str
+    pub device: str
+    pub created: i64
+    pub seen: i64
+    pub current: bool
+    pub playing: str
+}
+
+@derive(std.Json)
+pub struct Settings {
+    pub username: str
+    pub admin: bool
+    pub users: Vec<Account>
+    pub devices: Vec<Device>
+}
+
+@derive(std.Json)
+pub struct Password {
+    pub current: str = ""
+    pub password: str
+}
+
+@derive(std.Json)
+pub struct Folder {
+    pub root: str
+    pub enabled: bool
+    pub online: bool
+    pub files: u64
+    pub bytes: u64
+}
+
+@derive(std.Json)
+pub struct Activity {
+    pub folders: Vec<Folder>
+    pub scanning: bool
+    pub last_scan: i64
+    pub last_backup: i64
+    pub database_bytes: u64
+    pub backup_failed: bool
+    pub scan_failed: bool
+}
+
+@derive(std.Json)
+pub struct FolderToggle {
+    pub root: str
+    pub enabled: bool
+}

@@ -1,0 +1,25 @@
+namespace previews
+
+test "descriptor conversion keeps the selected ASS or SRT cue and its timing" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-cues")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/Movie.mkv"
+        let a = "${temp.path()}/A.srt"
+        let b = "${temp.path()}/B.srt"
+        std.sys.write_text(a, "1\n00:00:00,100 --> 00:00:00,700\nFirst cue\n")?
+        std.sys.write_text(b, "1\n00:00:00,300 --> 00:00:00,900\nSecond cue\n")?
+        fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5:d=1",
+            "-i", a.clone(), "-i", b.clone(), "-map", "0", "-map", "1", "-map", "2",
+            "-threads", "1", "-c:v", "libx264", "-c:s:0", "ass", "-c:s:1", "srt", path.clone()])?
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let movie = "/proc/${std.sys.Process.pid()}/fd/${fd.borrow().raw_fd()}"
+        let first = webvtt(movie, 1, false) ?? { assert false; return }
+        let second = webvtt(movie, 2, false) ?? { assert false; return }
+        assert std.bytes.to_str(first.view_of())? == "WEBVTT\n\n00:00.100 --> 00:00.700\nFirst cue\n"
+        assert std.bytes.to_str(second.view_of())? == "WEBVTT\n\n00:00.300 --> 00:00.900\nSecond cue\n"
+        assert webvtt(movie, 3, false).is_none()
+        assert webvtt(movie, 1, true).is_none()
+    }
+}

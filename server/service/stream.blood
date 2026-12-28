@@ -5,32 +5,68 @@ priv enum Resource {
     Original
     Info
     Artwork
-    Video(u64)
+    Poster
+    Backdrop
+    Subtitle(u32)
+    Video { start_ms: u64, audio: u32, height: u32 }
 }
 
 priv fn resource(path: str) -> Option<(i64, Resource)> {
     if item_id(path, "/api/media/") is .Some(id) { return .Some((id, .Original)) }
     if item_id(path, "/api/info/") is .Some(id) { return .Some((id, .Info)) }
     if item_id(path, "/api/art/") is .Some(id) { return .Some((id, .Artwork)) }
+    if item_id(path, "/api/poster/") is .Some(id) { return .Some((id, .Poster)) }
+    if item_id(path, "/api/backdrop/") is .Some(id) { return .Some((id, .Backdrop)) }
+    if (try path.strip_prefix("/api/subtitle/")) is .Ok(rest) {
+        let pair = rest.split_once("/") ?? return .None
+        let id = item_id(pair.before, "") ?? return .None
+        let sid = std.num.parse_u32(pair.after) ?? return .None
+        if sid == 0 || pair.after != "$sid" { return .None }
+        return .Some((id, .Subtitle(sid)))
+    }
     let raw = path.strip_prefix("/api/play/") ?? return .None
-    let pair = raw.split_once("/") ?? return .None
-    let id = item_id(pair.before, "") ?? return .None
-    let offset = std.num.parse_u64(pair.after) ?? return .None
-    if pair.after != "$offset" || offset > std.i64.MAX.to_u64() / 1000 { return .None }
-    .Some((id, .Video(offset)))
+    let parts = raw.split("/")
+    if parts.len() != 2 && parts.len() != 4 { return .None }
+    let id = item_id(parts[0], "") ?? return .None
+    let start_ms = std.num.parse_u64(parts[1]) ?? return .None
+    if parts[1] != "$start_ms" || start_ms > std.i64.MAX.to_u64() / 1000 { return .None }
+    let audio = 0u32
+    let height = 0u32
+    if parts.len() == 4 {
+        audio = std.num.parse_u32(parts[2]) ?? return .None
+        height = std.num.parse_u32(parts[3]) ?? return .None
+        if parts[2] != "$audio" || parts[3] != "$height" { return .None }
+        if height != 0 && height != 1080 && height != 720 && height != 480 { return .None }
+    }
+    .Some((id, .Video { start_ms, audio, height }))
 }
 
-priv fn artwork(req: http.Request, file: std.os.Fd, cache: str, item: storage.Stored)
-    -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
-    let name = "v2-${item.id}-${std.hash.xxh64(item.identity, 0)}.jpg"
+priv fn art_reply(req: http.Request, file: std.os.Fd, cache: str, identity: str, kind: Resource, source: previews.Source)
+    -> Option<media.Transfer> needs { std.sys.Fs, std.sys.Process } {
+    let style = if kind is .Poster { "poster" } else if kind is .Backdrop { "backdrop" } else { "frame" }
+    let name = "v3-${style}-${std.hash.xxh64(identity, 0)}.jpg"
     let path = std.path.join(cache, name)
     if std.sys.Fs.exists(path) ?? false {
-        return .Static(media.open(req, cache, name, "image/jpeg"))
+        return .Some(.Static(media.open(req, cache, name, "image/jpeg")))
     }
-    let bytes = previews.thumbnail(media.descriptor(file), 0) ?? return status(404)
+    let bytes = if kind is .Artwork {
+        previews.thumbnail(media.descriptor(file), 0) ?? return .None
+    } else {
+        previews.artwork(media.descriptor(file), kind is .Poster, source) ?? return .None
+    }
     std.sys.Fs.make_dir_all(cache) ?? ()
     std.sys.Fs.write_atomic(path, bytes.view_of()) ?? ()
-    response(http.Response.bytes(200, move bytes).with_content_type("image/jpeg"))
+    .Some(response(http.Response.bytes(200, move bytes).with_content_type("image/jpeg")))
+}
+
+priv fn artwork(req: http.Request, file: std.os.Fd, cache: str, item: storage.Stored, kind: Resource)
+    -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
+    if !(kind is .Artwork) && move catalog.cover(item.root, item.path, kind is .Poster) is .Some(cover) {
+        defer std.sys.Fs.close_quiet(move cover)
+        if (try catalog.fingerprint(cover, item.path)) is .Ok(key)
+            && move art_reply(req, cover, cache, key, kind, .Jpeg) is .Some(reply) { return move reply }
+    }
+    art_reply(req, file, cache, item.identity, kind, .Video) ?? return status(404)
 }
 
 priv fn serve_item(req: http.Request, root: str, cache: str, item: storage.Stored, kind: Resource)
@@ -47,15 +83,20 @@ priv fn serve_item(req: http.Request, root: str, cache: str, item: storage.Store
             }
             match kind {
                 .Original => .Static(.File { head, file: move file, offset, len })
-                .Video(start_ms) => .Convert { file: move file, start_ms }
+                .Video { start_ms, audio, height } => .Convert { file: move file, start_ms, audio, height }
                 .Info => {
                     defer std.sys.Fs.close_quiet(move file)
                     let data = previews.inspect(media.descriptor(file), mp4) ?? return status(422)
+                    for sidecar in move sidecars(root, item.path) { data.subtitles.push(move sidecar.track) }
                     response(http.Response.json(200, data))
                 }
-                .Artwork => {
+                .Subtitle(sid) => {
                     defer std.sys.Fs.close_quiet(move file)
-                    artwork(req, file, cache, item)
+                    subtitle(req, file, root, item.path, sid)
+                }
+                .Artwork | .Poster | .Backdrop => {
+                    defer std.sys.Fs.close_quiet(move file)
+                    artwork(req, file, cache, item, kind)
                 }
             }
         }

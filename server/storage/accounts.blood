@@ -1,5 +1,61 @@
 namespace storage
 
+priv fn account_migration() -> sql.Migration {
+    sql.Migration {
+        version: 4
+        name: "accounts"
+        up: """
+            ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0 CHECK (admin IN (0, 1));
+            ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1));
+            UPDATE users SET admin = 1 WHERE (SELECT count(*) FROM users) = 1;
+            DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE admin);
+            CREATE TABLE devices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                digest TEXT UNIQUE NOT NULL REFERENCES sessions(digest) ON DELETE CASCADE,
+                device TEXT NOT NULL,
+                created INTEGER NOT NULL,
+                seen INTEGER NOT NULL,
+                media_id INTEGER REFERENCES media(id) ON DELETE SET NULL,
+                played INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO devices(digest, device, created, seen)
+            SELECT digest, 'Unknown', expires - 604800, expires - 604800 FROM sessions;
+        """
+    }
+}
+
+@derive(Copy)
+pub enum Installation { Empty, Legacy { single: bool }, NeedsOwner, Ready }
+
+pub fn installation() -> Installation needs { sql.Db } fails { sql.Error } {
+    if !sql"SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'schema_migrations')".scalar<bool>()? {
+        return .Empty
+    }
+    let version = sql"SELECT coalesce(max(version), 0) FROM schema_migrations".scalar<i64>()?
+    if version == 0 { return .Empty }
+    let count = sql"SELECT count(*) FROM users".scalar<i64>()?
+    if count == 0 { return .Empty }
+    if version < 4 { return .Legacy { single: count == 1 } }
+    if !sql"SELECT EXISTS(SELECT 1 FROM users WHERE admin AND NOT disabled)".scalar<bool>()? { return .NeedsOwner }
+    .Ready
+}
+
+pub fn known_user(username: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT EXISTS(SELECT 1 FROM users WHERE username = $username)".scalar<bool>()?
+}
+
+pub fn assign_owner(username: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql.tx_write() { mut tx =>
+        let changed = tx.exec(sql"""
+            UPDATE users SET admin = 1 WHERE username = $username AND NOT disabled
+            AND NOT EXISTS(SELECT 1 FROM users WHERE admin AND username <> $username)
+        """)?
+        if changed != 1 { return false }
+        let _ = tx.exec(sql"DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = $username)")?
+        true
+    }?
+}
+
 @derive(sql.Row)
 pub struct Credentials {
     pub id: i64
@@ -10,34 +66,165 @@ pub struct Credentials {
 pub struct User {
     pub id: i64
     pub username: str
+    pub admin: bool
+    pub unidentified: bool
+    seen: i64
 }
 
 pub fn create_user(username: str, password_hash: str) -> bool needs { sql.Db } fails { sql.Error } {
-    sql"""
-        INSERT INTO users(username, password_hash) VALUES ($username, $password_hash)
-        ON CONFLICT(username) DO NOTHING
-    """.exec()? == 1
-}
-
-pub fn credentials(username: str) -> Option<Credentials> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, password_hash FROM users WHERE username = $username".query_opt<Credentials>()?
-}
-
-pub fn create_session(user_id: i64, digest: str, now: i64, expires: i64) needs { sql.Db } fails { sql.Error } {
     sql.tx_write() { mut tx =>
-        let _ = tx.exec(sql"DELETE FROM sessions WHERE expires <= $now")?
-        let _ = tx.exec(sql"INSERT INTO sessions(user_id, digest, expires) VALUES ($user_id, $digest, $expires)")?
+        let admin = tx.scalar<bool>(sql"SELECT NOT EXISTS(SELECT 1 FROM users)")?
+        tx.exec(sql"""
+            INSERT INTO users(username, password_hash, admin) VALUES ($username, $password_hash, $admin)
+            ON CONFLICT(username) DO NOTHING
+        """)? == 1
     }?
 }
 
-pub fn session(digest: str, now: i64) -> Option<User> needs { sql.Db } fails { sql.Error } {
+pub fn credentials(username: str) -> Option<Credentials> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, password_hash FROM users WHERE username = $username AND disabled = 0".query_opt<Credentials>()?
+}
+
+pub fn sign_in(user: Credentials, digest: str, now: i64, expires: i64, device: str) -> bool
+    needs { sql.Db } fails { sql.Error } {
+    sql.tx_write() { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM sessions WHERE expires <= $now")?
+        let inserted = tx.exec(sql"""
+            INSERT INTO sessions(user_id, digest, expires)
+            SELECT id, $digest, $expires FROM users
+            WHERE id = ${user.id} AND password_hash = ${user.password_hash} AND disabled = 0
+        """)?
+        if inserted == 0 { return false }
+        let _ = tx.exec(sql"""
+            INSERT INTO devices(digest, device, created, seen) VALUES ($digest, $device, $now, $now)
+        """)?
+        true
+    }?
+}
+
+priv fn identity(digest: str, now: i64) -> sql.Query {
     sql"""
-        SELECT users.id, users.username
-        FROM sessions JOIN users ON sessions.user_id = users.id
-        WHERE sessions.digest = $digest AND sessions.expires > $now
-    """.query_opt<User>()?
+        SELECT u.id, u.username, u.admin, d.device = 'Unknown' AS unidentified, d.seen
+        FROM sessions s JOIN users u ON u.id = s.user_id JOIN devices d ON d.digest = s.digest
+        WHERE s.digest = $digest AND s.expires > $now AND u.disabled = 0
+    """
+}
+
+pub fn identify(digest: str, device: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE devices SET device = $device WHERE digest = $digest AND device = 'Unknown'".exec()?
+}
+
+pub fn session(digest: str, now: i64) -> Option<User> needs { sql.Db } fails { sql.Error } {
+    let user = identity(digest, now).query_opt<User>()? ?? return .None
+    if user.seen <= now - 30 {
+        let touched = sql"UPDATE devices SET seen = $now WHERE digest = $digest AND seen <= $now - 30".exec()?
+        if touched == 0 { return identity(digest, now).query_opt<User>()? }
+    }
+    .Some(move user)
 }
 
 pub fn revoke(digest: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM sessions WHERE digest = $digest".exec()?
+}
+
+@derive(sql.Row)
+priv struct Account {
+    id: i64
+    username: str
+    admin: bool
+    disabled: bool
+}
+
+@derive(sql.Row)
+priv struct Device {
+    id: i64
+    username: str
+    device: str
+    created: i64
+    seen: i64
+    current: bool
+    playing: str
+}
+
+pub fn settings(digest: str, now: i64) -> Option<protocol.Settings> needs { sql.Db } fails { sql.Error } {
+    sql.tx() { mut tx =>
+        let user = tx.query_opt<User>(identity(digest, now))? ?? return .None
+        let users: Vec<protocol.Account> = []
+        if user.admin {
+            let rows = tx.query_as<Account>(sql"SELECT id, username, admin, disabled FROM users ORDER BY username")?
+            for row in move rows {
+                users.push(protocol.Account { id: row.id, username: move row.username, admin: row.admin, disabled: row.disabled })
+            }
+        }
+        let devices: Vec<protocol.Device> = []
+        let rows = tx.query_as<Device>(sql"""
+            SELECT d.id, u.username, d.device, d.created, d.seen, d.digest = $digest AS current,
+                   coalesce(m.title, '') AS playing
+            FROM devices d JOIN sessions s ON s.digest = d.digest JOIN users u ON u.id = s.user_id
+            LEFT JOIN library m ON m.id = d.media_id AND d.played > $now - 20 AND d.played <= $now
+            WHERE s.expires > $now AND u.disabled = 0 AND (${user.admin} OR u.id = ${user.id})
+            ORDER BY current DESC, d.seen DESC, d.id DESC
+        """)?
+        for row in move rows {
+            devices.push(protocol.Device {
+                id: row.id, username: move row.username, device: move row.device, created: row.created
+                seen: row.seen, current: row.current, playing: move row.playing
+            })
+        }
+        .Some(protocol.Settings { username: move user.username, admin: user.admin, users: move users, devices: move devices })
+    }?
+}
+
+pub enum AccountChange {
+    Add { username: str, hash: str }
+    Access { id: i64, disabled: bool }
+    Reset { id: i64, hash: str }
+    Password { previous: str, hash: str }
+    Revoke(i64)
+}
+
+@derive(Copy, Eq)
+pub enum AccountResult { Changed, Unauthorized, Forbidden, Missing, Conflict }
+
+pub fn change_account(digest: str, change: AccountChange) -> AccountResult
+    needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.tx_write() { mut tx =>
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        let user = tx.query_opt<User>(identity(digest, now))? ?? return .Unauthorized
+        match change {
+            .Add { username, hash } => {
+                if !user.admin { return .Forbidden }
+                let count = tx.exec(sql"""
+                    INSERT INTO users(username, password_hash) VALUES ($username, $hash)
+                    ON CONFLICT(username) DO NOTHING
+                """)?
+                if count == 0 { return .Conflict }
+            }
+            .Access { id, disabled } => {
+                if !user.admin || id == user.id { return .Forbidden }
+                if tx.exec(sql"UPDATE users SET disabled = $disabled WHERE id = $id")? == 0 { return .Missing }
+                if disabled { let _ = tx.exec(sql"DELETE FROM sessions WHERE user_id = $id")? }
+            }
+            .Reset { id, hash } => {
+                if !user.admin || id == user.id { return .Forbidden }
+                if tx.exec(sql"UPDATE users SET password_hash = $hash WHERE id = $id")? == 0 { return .Missing }
+                let _ = tx.exec(sql"DELETE FROM sessions WHERE user_id = $id")?
+            }
+            .Password { previous, hash } => {
+                let count = tx.exec(sql"""
+                    UPDATE users SET password_hash = $hash WHERE id = ${user.id} AND password_hash = $previous
+                """)?
+                if count == 0 { return .Conflict }
+                let _ = tx.exec(sql"DELETE FROM sessions WHERE user_id = ${user.id} AND digest != $digest")?
+            }
+            .Revoke(id) => {
+                let count = tx.exec(sql"""
+                    DELETE FROM sessions WHERE digest = (SELECT digest FROM devices WHERE id = $id)
+                    AND (${user.admin} OR user_id = ${user.id})
+                """)?
+                if count == 0 { return .Missing }
+            }
+        }
+        .Changed
+    }?
 }

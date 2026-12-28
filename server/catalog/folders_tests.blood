@@ -1,0 +1,191 @@
+namespace catalog
+
+test "a reordered first start cannot expose downloads from a share missing its marker" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-original")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/library.db"
+        let share = "${temp.path()}/share"
+        let local = "${temp.path()}/local"
+        for dir in ["movies", "shows", "downloads"] { std.sys.Fs.make_dir_all("$share/$dir")? }
+        std.sys.Fs.create_dir(local)?
+        std.sys.write_text("$local/Local.mp4", "local")?
+        std.sys.write_text("$share/.media-online", "")?
+        std.sys.write_text("$share/movies/Orbit.mp4", "film")?
+        std.sys.write_text("$share/downloads/Private.mp4", "private")?
+        let id = provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            let original = discover(share)?
+            storage.sync(storage.snapshot()?, original.files.view_of(), original.marked)?
+            let id = storage.list(1)?[0].id
+            assert storage.create_user("viewer", "hash")? && storage.set_position(1, id, 76000)?
+            id
+        }
+        std.sys.Fs.remove("$share/.media-online")?
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            let ambiguous: Option<()> = try prepare_folders([local.clone(), share.clone()])
+            scan_folders()?
+            for video in storage.list(1)? { assert video.title != "Private" }
+            assert ambiguous is .None && storage.folders()?.is_empty()
+            prepare_folders([share.clone()])?
+            assert !(storage.find(id)? ?? fail sql.Error.NotFound).online
+        }
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            prepare_folders([local, share.clone()])?
+            scan_folders()?
+            let folders = storage.folders()?
+            assert folders[0].online && !folders[1].online && folders[1].root == share
+            let offline = storage.list(1)?
+            assert offline.len() == 2 && offline[0].title == "Local"
+            assert offline[1].id == id && !offline[1].available && offline[1].position_ms == 76000
+            std.sys.write_text("$share/.media-online", "")?
+            scan_folders()?
+            let online = storage.list(1)?
+            assert online.len() == 2 && online[1].id == id && online[1].available && online[1].position_ms == 76000
+            assert (storage.find(id)? ?? fail sql.Error.NotFound).root == share
+        }
+    }
+}
+
+test "one unreadable video does not take a folder offline and is retried on rescan" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-access")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/library.db"
+        let root = "${temp.path()}/videos"
+        std.sys.Fs.create_dir(root)?
+        std.sys.write_text("$root/First.mp4", "first")?
+        let blocked = std.sys.Fs.open("$root/Second.mp4", .CreateNew)?
+        defer std.sys.Fs.close_quiet(move blocked)
+        std.sys.Fs.write_all(blocked, b"second")?
+        std.sys.set_file_mode(blocked, 0o000u32)?
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            prepare_folders([root])?
+            scan_folders()?
+            assert storage.folders()?[0].online && storage.list(1)?[0].title == "First"
+            std.sys.set_file_mode(blocked, 0o600u32)?
+            scan_folders()?
+            assert storage.list(1)?.len() == 2 && storage.folders()?[0].bytes == 11
+        }
+    }
+}
+
+test "a missing mount does not block other folders or lose history on reconnect" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-folders")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/library.db"
+        let root = "${temp.path()}/Étoile"
+        let local = "${temp.path()}/local"
+        std.sys.Fs.make_dir_all("$local/movies")?
+        std.sys.write_text("$local/movies/Orbit.mp4", "local")?
+        let remote_id = provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            prepare_folders([root.clone(), "$local/"])?
+            scan_folders()?
+            let first = storage.folders()?
+            assert first.len() == 2 && !first[0].online && first[0].files == 0
+            assert first[1].online && first[1].files == 1 && first[1].bytes == 5
+            let local_id = storage.list(1)?[0].id
+            std.sys.Fs.make_dir_all("$root/movies")?
+            std.sys.Fs.make_dir_all("$root/shows")?
+            std.sys.write_text("$root/.media-online", "")?
+            std.sys.write_text("$root/movies/Orbit.mp4", "remote")?
+            scan_folders()?
+            let mounted = storage.folders()?
+            assert mounted[0].online && mounted[0].files == 1 && mounted[0].bytes == 6
+            let films = storage.list(1)?
+            assert films.len() == 2
+            let id = storage.snapshot(mounted[0].id)?.files[0].id
+            assert id != local_id
+            let remote = storage.find(id)? ?? fail sql.Error.NotFound
+            let other = storage.find(local_id)? ?? fail sql.Error.NotFound
+            assert remote.path == other.path && remote.root == root && other.root == local
+            assert storage.create_user("viewer", "hash")?
+            assert storage.set_position(1, id, 42000)?
+            std.sys.Fs.remove("$root/.media-online")?
+            std.sys.write_text("$root/Unlisted.mkv", "unlisted")?
+            id
+        }
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            prepare_folders([local.clone(), root.clone()])?
+            assert !(storage.find(remote_id)? ?? fail sql.Error.NotFound).online
+            scan_folders()?
+            let offline = storage.folders()?
+            assert offline[0].online && !offline[1].online && offline[1].bytes == 6
+            let films = storage.list(1)?
+            assert films.len() == 2
+            for film in films {
+                if film.id == remote_id { assert !film.available && film.position_ms == 42000 }
+                else { assert film.available && film.position_ms == 0 }
+            }
+            std.sys.write_text("$root/.media-online", "")?
+            scan_folders()?
+            assert (storage.find(remote_id)? ?? fail sql.Error.NotFound).online
+            assert storage.list(1)?.len() == 2
+            assert storage.enable_folder(root, false)?
+            assert storage.find(remote_id)? is .None && !storage.set_position(1, remote_id, 0)?
+            assert storage.list(1)?.len() == 1
+            prepare_folders([root.clone(), local.clone()])?
+            scan_folders()?
+            assert !storage.folders()?[0].enabled && storage.find(remote_id)? is .None
+            assert storage.enable_folder(root, true)?
+            scan_folders()?
+            assert (storage.find(remote_id)? ?? fail sql.Error.NotFound).online
+            prepare_folders([local.clone()])?
+            assert storage.find(remote_id)? is .None && !storage.enable_folder(root, true)?
+            assert storage.folders()?.len() == 1 && storage.list(1)?.len() == 1
+        }
+    }
+}
+
+test "directory aliases cannot escape a root and moves across roots retain one identity" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-roots")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/library.db"
+        let a = "${temp.path()}/one"
+        let b = "${temp.path()}/two"
+        let alias = "${temp.path()}/alias"
+        std.sys.Fs.make_dir_all("$a/films")?
+        std.sys.Fs.create_dir(b)?
+        std.sys.write_text("$a/films/Orbit.mp4", "original")?
+        std.sys.Fs.symlink(a, alias)?
+        std.sys.Fs.symlink("$a/films", "$b/vault")?
+        std.sys.Fs.symlink("$a/films/Orbit.mp4", "$b/link.mp4")?
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            prepare_folders([a.clone(), b.clone(), "$alias/films"])?
+            scan_folders()?
+            let folders = storage.folders()?
+            assert folders[0].files == 1 && folders[1].files == 0 && !folders[2].online
+            let id = storage.list(1)?[0].id
+            let duplicate: Option<()> = try prepare_folders([a.clone(), "$a/."])
+            let nested: Option<()> = try prepare_folders([a.clone(), "$a/films"])
+            let traversal: Option<()> = try prepare_folders(["$a/../two"])
+            assert duplicate is .None && nested is .None && traversal is .None
+            assert storage.folders()?.len() == 3
+            std.sys.Fs.rename("$a/films/Orbit.mp4", "$b/Moved.mp4")?
+            scan_folders()?
+            assert (storage.find(id)? ?? fail sql.Error.NotFound).root == b
+            std.sys.Fs.link_os(std.path.OsPath.from_str("$b/Moved.mp4"), std.path.OsPath.from_str("$a/Twin.mp4"))?
+            scan_folders()?
+            scan_folders()?
+            assert (storage.find(id)? ?? fail sql.Error.NotFound).root == a
+            assert storage.list(1)?.len() == 1
+            std.sys.write_text("$a/films/Replaced.mp4", "before")?
+            scan_folders()?
+            let old = storage.snapshot(folders[0].id)?.files
+            assert old.len() == 2
+            prepare_folders(["$a/films"])?
+            std.sys.write_text("$a/films/Replaced.mp4", "after")?
+            scan_folders()?
+            let replacement = storage.list(1)?
+            assert replacement.len() == 1 && replacement[0].id != old[0].id && replacement[0].id != old[1].id
+        }
+    }
+}

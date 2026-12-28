@@ -1,0 +1,189 @@
+namespace storage
+
+priv const RETENTION: u64 = 7
+
+@derive(Copy)
+priv enum Backup {
+    Daily
+    Manual
+    Upgrade(i64)
+}
+
+priv fn sync_parent(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(path) ?? "."))?
+}
+
+priv fn require_standalone(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = "$path$suffix"
+        if std.sys.Fs.exists(sidecar)? { fail std.sys.IoError { kind: .Exists, path: move sidecar } }
+    }
+}
+
+priv fn prepare_backup(dir: str) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(dir, 0o700u32) catch {
+        std.sys.IoError { kind: .Exists, .. } => {
+            let stat = std.sys.Fs.stat(dir)?
+            if !(stat.kind is .Dir) || (stat.mode & 0o777u16) != 0o700u16 {
+                fail std.sys.IoError { kind: .Denied, path: dir.clone() }
+            }
+        }
+        err => fail err
+    }
+    let lock = std.sys.Fs.try_lock_path("$dir/snapshot")? ?? fail std.sys.IoError { kind: .WouldBlock, path: dir.clone() }
+    errdefer std.sys.Fs.Lock.release(move lock)
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let path = "$dir/.pending$suffix"
+        if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    }
+    move lock
+}
+
+@derive(sql.Row)
+priv struct Applied {
+    version: i64
+    checksum: str
+}
+
+@derive(sql.Row, Eq)
+priv struct SchemaObject {
+    kind: str
+    name: str
+    owner: str
+    definition: Option<str>
+}
+
+priv fn verify_backup(path: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    let stat = std.sys.Fs.stat(path)?
+    if !(stat.kind is .File) || stat.len == 0 || (stat.mode & 0o777u16) != 0o600u16 {
+        fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+    }
+    require_standalone(path)?
+    provide { sql.sqlite.Open(path, .{}) } {
+        if sql.sqlite.Sqlite.pragma_str("integrity_check")? != "ok" { fail sql.Error.Decode }
+        if sql.Db.run(.Auto, .Query, "PRAGMA foreign_key_check", [], 0)? is .Rows { rows } && !rows.items.is_empty() {
+            fail sql.Error.ForeignKeyViolation
+        }
+        let applied = sql"SELECT version, checksum FROM schema_migrations ORDER BY version".query_as<Applied>()?
+        let known = schema()
+        if applied.is_empty() { fail sql.Error.Decode }
+        for i in 0..applied.len() {
+            let version = applied[i].version
+            if i >= known.len() || known[i].version != version || sql.Migration.checksum(known[i].up) != applied[i].checksum {
+                fail sql.Error.MigrationMismatch { version }
+            }
+        }
+        let objects = sql"""
+            SELECT type AS kind, name, tbl_name AS owner, sql AS definition
+            FROM sqlite_schema
+            WHERE name NOT IN ('sqlite_stat1', 'sqlite_stat2', 'sqlite_stat3', 'sqlite_stat4')
+            ORDER BY type, name, tbl_name
+        """
+        let required = provide { sql.sqlite.Memory } {
+            let _ = sql.migrate(known.view_of()[0..applied.len()])?
+            objects.query_as<SchemaObject>()?
+        }
+        if objects.query_as<SchemaObject>()? != required { fail sql.Error.Decode }
+    }
+    require_standalone(path)?
+}
+
+priv fn finish_backup(path: str, restoring: bool = false) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd, 0o600u32)?
+    verify_backup(path)?
+    if restoring {
+        provide { sql.sqlite.Open(path, .{}) } {
+            let _ = sql"DELETE FROM sessions".exec()?
+        }
+        require_standalone(path)?
+    }
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn prune_backups(dir: str, current: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let others: Vec<str> = []
+    for item in std.sys.Fs.list(dir)? {
+        if !(item.kind is .File) { continue }
+        let date = item.name.strip_suffix(".sqlite") ?? continue
+        let _ = std.time.parse_date(date) ?? continue
+        let path = std.path.join(dir, item.name)
+        if path != current { others.push(move path) }
+    }
+    if others.len() >= RETENTION {
+        others.sort()
+        for i in 0..(others.len() - RETENTION + 1) {
+            require_standalone(others[i])?
+            std.sys.Fs.remove(others[i])?
+        }
+        sync_parent(current)?
+    }
+}
+
+priv fn copy_committed(db: str, pending: str)
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    let wal = "${db}-wal"
+    for attempt in 0..3 {
+        if attempt > 0 { std.sys.Clock.sleep(std.time.millis(10)) }
+        let status = sql.sqlite.Sqlite.wal_checkpoint_mode(.Truncate)?
+        if status.busy != 0 || status.log != 0 || status.checkpointed != 0 { fail sql.Error.Busy }
+        let copied = sql.tx_write() { mut _tx =>
+            if std.sys.Fs.exists(wal)? && std.sys.Fs.stat(wal)?.len != 0 { return false }
+            let _ = std.sys.Fs.copy_file(db, pending)?
+            true
+        }?
+        if copied { return }
+    }
+    fail sql.Error.Busy
+}
+
+priv fn save_backup(db: str, kind: Backup) -> str
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    let dir = "${db}.backups"
+    let lock = prepare_backup(dir)?
+    defer std.sys.Fs.Lock.release(move lock)
+    let path = match kind {
+        .Upgrade(version) => "${db}.v${version}.bak"
+        .Daily | .Manual => "$dir/${std.time.utc(std.sys.Clock.wall()).date}.sqlite"
+    }
+    require_standalone(path)?
+    let pending = "$dir/.pending"
+    defer std.sys.Fs.remove(pending) ?? ()
+    let valid: Option<()> = if kind is .Daily {
+        try {
+            let _ = std.sys.Fs.copy_file(path, pending)?
+            verify_backup(pending)?
+        }
+    } else { .None }
+    if valid is .None {
+        copy_committed(db, pending)?
+        finish_backup(pending)?
+        std.sys.Fs.rename(pending, path)?
+        sync_parent(path)?
+        sync_parent(dir)?
+    }
+    if !(kind is .Upgrade(_)) { prune_backups(dir, path)? }
+    move path
+}
+
+pub fn backup(db: str, force: bool) -> str
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    save_backup(db, if force { .Manual } else { .Daily })?
+}
+
+pub fn restore(snapshot: str, destination: str)
+    needs { std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    if std.sys.Fs.exists(destination)? { fail std.sys.IoError { kind: .Exists, path: destination.clone() } }
+    require_standalone(destination)?
+    require_standalone(snapshot)?
+    let dir = "${destination}.backups"
+    let lock = prepare_backup(dir)?
+    defer std.sys.Fs.Lock.release(move lock)
+    let pending = "$dir/.pending"
+    defer std.sys.Fs.remove(pending) ?? ()
+    let _ = std.sys.Fs.copy_file(snapshot, pending)?
+    finish_backup(pending, true)?
+    std.sys.Fs.link_os(std.path.OsPath.from_str(pending), std.path.OsPath.from_str(destination))?
+    sync_parent(destination)?
+}
