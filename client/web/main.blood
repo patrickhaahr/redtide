@@ -29,6 +29,7 @@ struct State {
     playback: Playback = .Idle
     generation: u32 = 0
     art: Vec<i64> = []
+    recent_art: Vec<i64> = []
     art_epoch: u32 = 0
     width: f64 = 0.0
     height: f64 = 0.0

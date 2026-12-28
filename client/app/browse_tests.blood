@@ -149,6 +149,35 @@ test "scrolling survives playback and a fresh search starts at the first result"
     assert w.surface(2) is .Some(ui.engine.SurfacePlacement { visible: true, .. })
 }
 
+test "each viewer starts at the top after another viewer scrolls through a page" {
+    let m = signed_in()
+    for i in 1..20u64 {
+        m.library.items.push(protocol.Video { id: i.to_i64() + 100, title: "Flight $i", position_ms: 0 })
+    }
+    let w = ui.Scene.open<Msg>(256, 390.0, 640.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    for i in 1..10u64 {
+        send(mut m, .Filter(.Movies))
+        w.invalidate()
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        assert w.surface(2) is .Some(ui.engine.SurfacePlacement { visible: true, .. })
+        w.input_with(mut m, .Wheel { x: 150.0, y: 240.0, dy: i.to_f32() * 320.0 + 300.0 }, draw, on)
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        assert w.surface(2) is .Some(ui.engine.SurfacePlacement { visible: false, .. })
+        let name = "Viewer $i"
+        m.library.username = name.clone()
+        let library = std.json.encode(m.library)
+        send(mut m, .Logout)
+        response(mut m, m.next_id, 204, "")
+        send(mut m, .Username(name))
+        send(mut m, .Password(ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "bird" }))
+        send(mut m, .Login)
+        response(mut m, m.next_id, 204, "")
+        response(mut m, m.next_id, 200, library)
+    }
+}
+
 test "a show opens on its first regular season unless a special has progress" {
     let m = mixed_library()
     m.library.items[0] = protocol.Video { id: 100, title: "Preview", series: "Vågen", position_ms: 0 }

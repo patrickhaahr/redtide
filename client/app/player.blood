@@ -78,6 +78,7 @@ pub struct Artwork {
     pub item_id: i64
     pub image: ui.ImageId
     pub epoch: u32 = 0
+    pub bytes: u64 = 0
 }
 
 @derive(Copy)
@@ -98,6 +99,7 @@ pub struct Model {
     posters: PosterEditor = PosterEditor {}
     pub fullscreen_available: bool = false
     pub fullscreen: bool = false
+    viewer_root: str = "home"
     browse: Browse = Browse {}
     session: Session
     saves: Vec<Checkpoint> = []
@@ -186,6 +188,7 @@ priv fn transition(mut m: Model, msg: Msg) {
         }
         .Login => login(mut m)
         .Logout => if m.session is .Library | .Unavailable | .Settings {
+            m.art_epoch += 1
             m.settings = SettingsState {}
             m.posters = PosterEditor {}
             m.saves.clear()

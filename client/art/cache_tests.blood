@@ -1,0 +1,76 @@
+namespace art
+
+test "every visible range of a poster page keeps successful artwork and forgets failures that leave it" {
+    provide { ui.WindowHost } {
+        for width in 1..21u64 {
+            let model = app.start()
+            for id in 1..21u64 {
+                model.artwork.push(app.Artwork { item_id: -id.to_i64(), image: ui.ImageId { raw: id.to_u32() } })
+            }
+            for start in 0..21 - width {
+                let visible: Vec<i64> = []
+                for i in start..start + width { visible.push(-i.to_i64() - 1) }
+                model.artwork.push(app.Artwork { item_id: 21, image: ui.ImageId.none() })
+                visible.push(21)
+                assert !retain(mut model, 0, visible)
+                let _ = visible.pop()?
+                let _ = retain(mut model, 0, visible)
+                assert model.artwork.len() == 20
+                for id in 1..21u64 {
+                    assert model.artwork.any({ entry => entry.item_id == -id.to_i64() && entry.image.raw == id.to_u32() })
+                }
+            }
+            assert retain(mut model, 0, []) && model.artwork.is_empty()
+        }
+    }
+}
+
+test "decoded phone posters keep one page, protect visible entries and clear at account boundaries" {
+    provide { ui.WindowHost } {
+        let scene = ui.Scene.new<app.Msg>(390.0, 844.0)
+        for width in 1..21u64 {
+            let cache = Cache { origin: "", platform: .Android, token: "first", loaders: Vec.new_linear<Loader>() }
+            let model = app.start()
+            defer close(move cache, mut model, 0)
+            for id in 1..61u64 {
+                if id <= width { cache.visible.push(-id.to_i64()) }
+                remember(mut cache, -id.to_i64(), image.Image { w: 1, h: 1, pixels: [id.to_u8(), 0, 0, 255] })
+                assert cache.posters.len() == std.num.min(id, 20u64)
+                for i in 0..std.num.min(width, id) {
+                    assert cache.posters[i].id == -i.to_i64() - 1
+                    assert cache.posters[i].pixels.pixels[0] == (i + 1).to_u8()
+                }
+                if width < 20 { assert cache.posters[cache.posters.len() - 1].id == -id.to_i64() }
+            }
+            if width % 2 == 0 { model.art_epoch += 1 }
+            let _ = update(mut cache, mut model, 0, scene, if width % 2 == 0 { "first" } else { "next" })
+            assert cache.posters.is_empty()
+        }
+    }
+}
+
+test "native texture budgets evict the oldest hidden art while protecting visible items" {
+    provide { ui.WindowHost } {
+        for platform in [Platform.Desktop, Platform.Android] {
+            let cache = Cache { origin: "", platform, loaders: Vec.new_linear<Loader>() }
+            let model = app.start()
+            defer close(move cache, mut model, 0)
+            let budget = if platform is .Android { 16u64 * 1024 * 1024 } else { 48u64 * 1024 * 1024 }
+            for width in 1..81u64 {
+                let _ = retain(mut model, 0, [])
+                let bytes = width * 16 * 720 * 4
+                let capacity = std.num.min(48u64, budget / bytes)
+                for id in 1..65u64 {
+                    cache.visible = [-1, -id.to_i64()]
+                    assert make_room(cache, mut model, 0, bytes)
+                    model.artwork.push(app.Artwork { item_id: -id.to_i64(), image: ui.ImageId { raw: id.to_u32() }, bytes })
+                    assert model.artwork.len() == std.num.min(id, capacity)
+                    assert model.artwork[0].item_id == -1
+                    for i in 1..model.artwork.len() {
+                        assert model.artwork[i].item_id == -(id + i + 1 - model.artwork.len()).to_i64()
+                    }
+                }
+            }
+        }
+    }
+}

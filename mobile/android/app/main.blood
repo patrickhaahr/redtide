@@ -23,7 +23,7 @@ pub fn open(_snapshot: [u8]) -> u64 {
     provide { network.Live } { provide { Native } {
         let directory = files_directory()
         let client = network.start(ORIGIN, directory)
-        let cache = art.start(network.origin(client))
+        let cache = art.start(network.origin(client), .Android)
         let model = app.start()
         model.device = "Android"
         model.fullscreen_available = true

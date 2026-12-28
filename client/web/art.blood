@@ -1,9 +1,52 @@
 namespace web
 
+priv const RECENT_IMAGES: u64 = 24
+
+priv fn hide_image(mut s: State, mut js: browser.Scope, id: i64) needs { browser.Host } {
+    let img = js.element("art-$id")
+    js.set(img, c"onload", browser.NULL)
+    js.set(img, c"hidden", browser.TRUE)
+    s.recent_art.push(id)
+    if s.recent_art.len() > RECENT_IMAGES {
+        let oldest = s.recent_art.remove(0) ?? return
+        let stale = js.element("art-$oldest")
+        let _ = js.call(stale, c"remove", [])
+    }
+}
+
+priv fn show_image(mut s: State, mut js: browser.Scope, id: i64, current: bool) -> browser.Value needs { browser.Host } {
+    let key = "art-$id"
+    let img = js.element(key)
+    if current { return img }
+    if img != browser.NULL {
+        s.recent_art.retain { prior => prior != id }
+        if js.get(img, c"complete") != browser.TRUE {
+            js.set(img, c"onload", s.listener)
+            return img
+        }
+        if js.read(img, c"naturalWidth") > 0.0 {
+            js.set(img, c"hidden", browser.FALSE)
+            return img
+        }
+        let _ = js.call(img, c"remove", [])
+    }
+    img = js.create("img")
+    js.set_text(img, c"id", key)
+    js.set_text(img, c"alt", "")
+    js.set_text(img, c"decoding", "async")
+    js.set(img, c"hidden", browser.TRUE)
+    js.set(img, c"onload", s.listener)
+    js.set_text(img, c"src", "${app.art_path(id)}?epoch=${s.art_epoch}")
+    let parent = js.element("art")
+    let _ = js.call(parent, c"appendChild", [img])
+    img
+}
+
 fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     if s.art_epoch != s.model.art_epoch {
         s.art_epoch = s.model.art_epoch
         s.art.clear()
+        s.recent_art.clear()
         let parent = js.element("art")
         let _ = js.call(parent, c"replaceChildren", [])
     }
@@ -11,20 +54,9 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     for slot in s.surface.win.surfaces() {
         if !slot.visible { continue }
         let .Some(id) = app.art_id(s.model, slot.slot_id) else { continue }
+        if s.art.contains(id) { continue }
         s.art.push(id)
-        let key = "art-$id"
-        let img = js.element(key)
-        if img == browser.NULL {
-            img = js.create("img")
-            js.set_text(img, c"id", key)
-            js.set_text(img, c"alt", "")
-            js.set_text(img, c"decoding", "async")
-            js.set(img, c"hidden", browser.TRUE)
-            js.set(img, c"onload", s.listener)
-            js.set_text(img, c"src", "${app.art_path(id)}?epoch=${s.art_epoch}")
-            let parent = js.element("art")
-            let _ = js.call(parent, c"appendChild", [img])
-        }
+        let img = show_image(mut s, mut js, id, previous.contains(id))
         let r = slot.rect
         js.place(img, r.x, r.y, r.w, r.h)
         let style = js.get(img, c"style")
@@ -39,9 +71,6 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
         }
     }
     for id in previous {
-        if !s.art.contains(id) {
-            let img = js.element("art-$id")
-            let _ = js.call(img, c"remove", [])
-        }
+        if !s.art.contains(id) { hide_image(mut s, mut js, id) }
     }
 }

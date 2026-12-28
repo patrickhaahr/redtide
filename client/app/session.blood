@@ -123,6 +123,8 @@ priv fn refresh(mut m: Model, retries: u32 = 0) {
 
 priv fn clear_session(mut m: Model, notice: str) {
     close(mut m, .Idle)
+    if !(m.session is .SigningOut(_)) { m.art_epoch += 1 }
+    if !m.library.username.is_empty() { m.viewer_root = "home-${m.next_id}" }
     m.session = .SignIn
     m.signup = .Checking(request(mut m, "GET", "/api/signup", ""))
     m.saves.clear()

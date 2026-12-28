@@ -191,7 +191,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     let pad = if width < 540.0 { 12.0 } else { 24.0 }
     let base = v.style(ui.Style { bg: .Some(background()), clip_children: true })
     let .Watching(index) = m.session else {
-        v.col("home", ui.Box { h: .Fill, align: .Center, justify: .Center, style: base }) { mut v =>
+        v.col(m.viewer_root, ui.Box { h: .Fill, align: .Center, justify: .Center, style: base }) { mut v =>
             match m.session {
                 .SignIn => sign_in(m, mut v, width, pad)
                 .Settings => settings_view(m, mut v, width, height)

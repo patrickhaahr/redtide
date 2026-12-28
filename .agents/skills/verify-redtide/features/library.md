@@ -30,6 +30,10 @@ Keep the header and search field fixed while the cards move. Compare a fully vis
 
 On an idle Movies page with poster images, record scroll events, image loads and batches of `aria-label` mutations under `#controls` while scrolling through new rows. Each scroll position should update the controls once. Loaded posters should appear without another update to the controls. Repeat with CPU throttling to check frame pacing.
 
+On a 390 × 844 phone viewport, wait for the first four covers and remember their image elements. Scroll down to the last row in steps of 300 px, letting the new rows finish loading. Scroll back through the same rows. The first four elements must be visible on the first frame back with no new load events or poster requests on the return trip. A late response for a hidden cover must stay hidden, and a failed cover should retry on reentry.
+
+Browse six pages with 120 movies. Only visible images and at most 24 hidden images should remain on the web. Return one page and check for immediate reuse. Refresh and verify that an administrator's new artwork replaces the old image. Sign out halfway down the first page and confirm that no artwork remains in the document. Sign in as a different viewer and verify that Movies starts at the top. On Linux, scroll a full page both ways and visit Settings. Check that returning doesn't request the same covers again. Opening the player must release the gallery textures.
+
 ## Gotchas
 
 Duplicate copies with identical identities collapse into one entry. Use different media for distinct films. A marked root needs the marker plus movies and shows subdirectories. Never simulate a disconnect on the household share.

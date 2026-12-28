@@ -96,6 +96,10 @@ priv fn art_slot(index: u64, kind: ArtworkKind) -> u32 {
     band * ART_BAND + index.to_u32() + 2
 }
 
+pub fn keep_artwork(m: Model) -> bool {
+    m.session is .Library | .Settings
+}
+
 pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
     let offset = slot_id % ART_BAND
     if offset < 2 || !(m.session is .Library) { return .None }
