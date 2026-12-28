@@ -16,7 +16,7 @@ priv fn state_directory() -> str needs { std.sys.Fs, std.sys.Env } {
 }
 
 priv fn run(mut client: network.Client, move cache: art.Cache)
-    -> u8 needs { ui.WindowHost, decoder.Mpv, playback.TrustFile, std.sys.TlsRoots, std.sys.Stdio, std.sys.Fs } {
+    -> u8 needs { ui.WindowHost, mpv.Host, playback.TrustFile, std.sys.TlsRoots, std.sys.Stdio, std.sys.Fs } {
     let window = ui.Window.open(1100.0, 760.0, "Redtide", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     let model = app.start()
     model.device = "Linux"
@@ -89,7 +89,7 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
 }
 
 pub fn main() -> u8 {
-    provide { network.Live, ui.WindowHost, decoder.Mpv, playback.TrustFile } {
+    provide { network.Live, ui.WindowHost, mpv.Host, playback.TrustFile } {
         let args = std.os.args()
         let port: u16 = if args.is_empty() { 8787 } else { std.num.parse_u16(args[0]) ?? 0 }
         if args.len() > 1 || port == 0 {

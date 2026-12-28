@@ -14,22 +14,35 @@ test "libmpv can reopen the Android trust bundle for each HTTPS range" {
 test "missing trust roots fail closed" {
     provide { TrustFile, std.sys.TlsRoots.Empty } {
         let result = try trust_file()
-        assert result is .Err(decoder.Error.Init)
+        assert result is .Err(mpv.Error.Init)
     }
 }
 
 test "an absent media URL cannot leave playback loading" {
-    provide { TrustFile, decoder.Mpv, ui.WindowHost, std.sys.TlsRoots.Empty } {
+    provide { TrustFile, mpv.Host, ui.WindowHost, std.sys.TlsRoots.Empty } {
         let player = start(.Android)
         defer destroy(move player)
         let model = app.start()
         model.status = .Loading
         model.epoch = 5
-        command(mut player, .Load { epoch: 5, path: "", start_ms: 0, options: app.Options {} }, mut model, 0, "", "token")
+        let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        command(mut player, .Load { epoch: 5, path: "", start_ms: 0, options: app.Options {} }, mut model, 0, "", token)
         assert model.status is .Failed
         assert !pending(player)
         let scene = ui.Scene.new<app.Msg>(320.0, 480.0)
         assert !update(mut player, mut model, 0, mut scene)
+    }
+}
+
+test "native selection preserves every embedded track and addresses each sidecar under its media ID" {
+    for track in 0u32..10129 {
+        let id = track + 1
+        let base = subtitle_base("https://media.test:8443/api/media/$id")?
+        let selected = settings(app.Options { audio: track % 3, subtitle: track }, base)
+        assert selected.audio == track % 3
+        if track == 0 { assert selected.subtitle is .Off }
+        else if track <= 10000 { assert selected.subtitle == .Embedded(track) }
+        else { assert selected.subtitle == .External("https://media.test:8443/api/subtitle/$id/$track") }
     }
 }
 

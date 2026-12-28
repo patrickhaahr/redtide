@@ -17,12 +17,12 @@ if ! [[ "$origin" =~ ^(https://[a-zA-Z0-9.-]+|http://127\.0\.0\.1)(:([1-9][0-9]{
     exit 1
 fi
 
-rm -rf "$build"/{android,keyboard,app,shared,transport,res,playback,decoder,art,assets}
+rm -rf "$build"/{android,keyboard,app,shared,transport,res,playback,mpv,art,assets}
 mkdir -p "$build"/{android/android,android/mac,android/libs,assets,res/mipmap-xxxhdpi}
 cp mobile/android/{workspace.blood,package.lock,AndroidManifest.xml} "$build/"
 cp mobile/android/app/*.blood "$build/android/"
 printf 'namespace android\nconst ORIGIN: str = "%s"\n' "$origin" > "$build/android/origin.blood"
-cp -r client/{app,transport,art,decoder,playback} mobile/android/{res,keyboard} shared "$build/"
+cp -r client/{app,transport,art,mpv,playback} mobile/android/{res,keyboard} shared "$build/"
 cp -r --no-preserve=mode "$ui"/android/{AndroidApp.h,host} "$build/android/android/"
 cp "$ui"/{ui_host_abi.h,ui_host_abi_gen.h,ui_clips.h,ui_icons.h} "$build/android/"
 cp "$ui"/mac/ui_types.h "$build/android/mac/"

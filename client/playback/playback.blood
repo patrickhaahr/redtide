@@ -1,5 +1,7 @@
 namespace playback
 
+priv const FIRST_SIDECAR: u32 = 10001
+
 pub extern service TrustFile {
     priv fn create(name: std.ffi.CStr, flags: u32) -> i32 = "memfd_create"
     priv fn write(fd: i32, bytes: [u8]) -> i64 = "write"
@@ -7,7 +9,8 @@ pub extern service TrustFile {
 }
 
 priv linear struct Active {
-    decoder: decoder.Player
+    decoder: mpv.Player
+    subtitle_base: str
     roots: Option<i32>
     epoch: u32
     opened_ns: u64
@@ -28,10 +31,13 @@ pub fn start(platform: Platform, fonts: str = "") -> Player {
     Player { platform, fonts: fonts.clone() }
 }
 
-priv fn settings(o: app.Options) -> decoder.Settings {
-    decoder.Settings {
+priv fn settings(o: app.Options, subtitle_base: str) -> mpv.Settings {
+    let subtitle: mpv.Subtitle = if o.subtitle == 0 { .Off }
+        else if o.subtitle < FIRST_SIDECAR { .Embedded(o.subtitle) }
+        else { .External("$subtitle_base${o.subtitle}") }
+    mpv.Settings {
         volume: o.volume, muted: o.muted, speed: o.speed,
-        audio: o.audio, subtitle: o.subtitle, delay_ms: o.delay_ms
+        audio: o.audio, subtitle: move subtitle, delay_ms: o.delay_ms
     }
 }
 
@@ -45,30 +51,38 @@ priv fn frame_size(platform: Platform, width: u64, height: u64, stage: ui.Rect, 
     (scale * 16, scale * 9)
 }
 
-priv fn trust_file() -> i32 needs { TrustFile, std.sys.TlsRoots } fails { decoder.Error } {
-    let source = std.sys.TlsRoots.system_roots() ?? { fail decoder.Error.Init }
-    let .Pem { bytes } = move source else { fail decoder.Error.Init }
+priv fn trust_file() -> i32 needs { TrustFile, std.sys.TlsRoots } fails { mpv.Error } {
+    let source = std.sys.TlsRoots.system_roots() ?? { fail mpv.Error.Init }
+    let .Pem { bytes } = move source else { fail mpv.Error.Init }
     let fd = TrustFile.create(c"redtide-ca", 1)
-    if fd < 0 { fail decoder.Error.Init }
+    if fd < 0 { fail mpv.Error.Init }
     let data = bytes.view_of()
     if data.len == 0 || TrustFile.write(fd, data) != data.len.to_i64() {
         let _ = TrustFile.close(fd)
-        fail decoder.Error.Init
+        fail mpv.Error.Init
     }
     fd
 }
 
-priv fn open(player: Player, source: str, token: str, epoch: u32, start_ms: u64, options: app.Options, matroska: bool)
-    -> Active needs { decoder.Mpv, TrustFile, std.sys.TlsRoots } fails { decoder.Error } {
-    if source.is_empty() || token.is_empty() { fail decoder.Error.InvalidSource }
-    let roots: Option<i32> = if player.platform is .Android && source.starts_with("https://") { .Some(trust_file()?) } else { .None }
-    errdefer { if roots is .Some(fd) { let _ = TrustFile.close(fd) } }
-    let runtime: decoder.Runtime = if player.platform is .Desktop { .Desktop } else { .Android { roots, fonts: player.fonts.clone() } }
-    let video = decoder.Player.open(source, token, start_ms, runtime, settings(options), matroska)?
-    Active { decoder: move video, roots, epoch, opened_ns: std.perf.now_ns() }
+priv fn subtitle_base(source: str) -> str fails { mpv.Error } {
+    let media = source.split_once("/api/media/") ?? { fail mpv.Error.InvalidSource }
+    let id = std.num.parse_i64(media.after) ?? 0
+    if id <= 0 || media.after != "$id" { fail mpv.Error.InvalidSource }
+    "${media.before}/api/subtitle/$id/"
 }
 
-priv fn release(move current: Option<Active>) needs { decoder.Mpv, TrustFile } {
+priv fn open(player: Player, source: str, token: str, epoch: u32, start_ms: u64, options: app.Options, matroska: bool)
+    -> Active needs { mpv.Host, TrustFile, std.sys.TlsRoots } fails { mpv.Error } {
+    if token.len != 64 || !std.enc.is_lower_hex(token) { fail mpv.Error.InvalidSource }
+    let base = subtitle_base(source)?
+    let roots: Option<i32> = if player.platform is .Android && source.starts_with("https://") { .Some(trust_file()?) } else { .None }
+    errdefer { if roots is .Some(fd) { let _ = TrustFile.close(fd) } }
+    let runtime: mpv.Runtime = if player.platform is .Desktop { .Desktop } else { .Android { roots, fonts: player.fonts.clone() } }
+    let video = mpv.Player.open(source, ["Cookie: redtide=$token"], start_ms, runtime, settings(options, base), matroska)?
+    Active { decoder: move video, subtitle_base: move base, roots, epoch, opened_ns: std.perf.now_ns() }
+}
+
+priv fn release(move current: Option<Active>) needs { mpv.Host, TrustFile } {
     if move current is .Some(active) {
         let Active { decoder: video, roots, .. } = move active
         video.close()
@@ -76,12 +90,12 @@ priv fn release(move current: Option<Active>) needs { decoder.Mpv, TrustFile } {
     }
 }
 
-pub fn destroy(move player: Player) needs { decoder.Mpv, TrustFile } {
+pub fn destroy(move player: Player) needs { mpv.Host, TrustFile } {
     let Player { current, .. } = move player
     release(move current)
 }
 
-pub fn close(mut player: Player, mut model: app.Model, handle: u64) needs { decoder.Mpv, TrustFile, ui.WindowHost } {
+pub fn close(mut player: Player, mut model: app.Model, handle: u64) needs { mpv.Host, TrustFile, ui.WindowHost } {
     release(std.mem.replace(mut player.current, .None))
     if handle != 0 && !model.image.is_none() {
         let _ = ui.WindowHost.release_image(handle, model.image.raw.to_u64())
@@ -96,7 +110,7 @@ pub fn pending(player: Player) -> bool {
 }
 
 pub fn command(mut player: Player, action: app.Action, mut model: app.Model, handle: u64, source: str, token: str)
-    needs { decoder.Mpv, TrustFile, std.sys.TlsRoots, ui.WindowHost } {
+    needs { mpv.Host, TrustFile, std.sys.TlsRoots, ui.WindowHost } {
     match action {
         .Close => close(mut player, mut model, handle)
         .Load { epoch, start_ms, options, .. } => {
@@ -114,7 +128,7 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
             let failed = match action {
                 .Pause { paused } => (try active.decoder.pause(paused)) is .Err(_)
                 .Seek { position_ms } => (try active.decoder.seek(position_ms)) is .Err(_)
-                .Configure(options) => (try active.decoder.configure(settings(options))) is .Err(_)
+                .Configure(options) => (try active.decoder.configure(settings(options, active.subtitle_base))) is .Err(_)
                 _ => false
             }
             if failed { app.feedback(mut model, active.epoch, .Failed, 0, 0) }
@@ -124,7 +138,7 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
 }
 
 priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Platform, mut scene: ui.Scene<app.Msg>)
-    -> bool needs { decoder.Mpv, ui.WindowHost } fails { decoder.Error } {
+    -> bool needs { mpv.Host, ui.WindowHost } fails { mpv.Error } {
     let elapsed = std.perf.now_ns() - active.opened_ns
     let status: app.Status = match active.decoder.poll() {
         .Loading { .. } if elapsed >= 15_000_000_000 => .Failed
@@ -161,7 +175,7 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
         let frame = active.pixels.slice_mut(0, bytes)
         if active.decoder.render(mut frame, width, height)? {
             let image = ui.WindowHost.image(handle, model.image.raw.to_u64(), active.pixels.view_of(), width, height)
-            if image == 0 { fail decoder.Error.Frame }
+            if image == 0 { fail mpv.Error.Frame }
             model.image = ui.ImageId { raw: image.to_u32() }
             changed = true
         }
@@ -171,7 +185,7 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
 }
 
 pub fn update(mut player: Player, mut model: app.Model, handle: u64, mut scene: ui.Scene<app.Msg>)
-    -> bool needs { decoder.Mpv, TrustFile, ui.WindowHost } {
+    -> bool needs { mpv.Host, TrustFile, ui.WindowHost } {
     let .Some(active) = std.mem.replace(mut player.current, .None) else { return false }
     let changed = match try poll(mut active, mut model, handle, player.platform, mut scene) {
         .Ok(value) => value

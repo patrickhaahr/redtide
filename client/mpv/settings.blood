@@ -1,0 +1,74 @@
+namespace mpv
+
+priv const SUB_ADD: u64 = 1
+
+priv fn check_subtitle(mut subtitle: Subtitle, origin: str) fails { Error } {
+    if subtitle is .Embedded(0) { fail Error.InvalidSource }
+    if subtitle is .External(source) {
+        let (path, target) = location(source)?
+        if target != origin { fail Error.InvalidSource }
+        subtitle = .External(move path)
+    }
+}
+
+priv fn subtitle_track(subtitle: Subtitle) -> str {
+    if subtitle is .Embedded(id) { "$id" } else { "no" }
+}
+
+priv fn set(handle: u64, name: std.ffi.CStr, value: str) needs { Host } fails { Error } {
+    provide { std.mem.Arena } {
+        let arg = string_arg(value)?
+        command(handle, [c"set".as_ptr(), name.as_ptr(), arg.as_ptr(), 0u64])?
+    }
+}
+
+priv fn apply_settings(handle: u64, before: Settings, after: Settings) needs { Host } fails { Error } {
+    if after.volume != before.volume { set(handle, c"volume", "${after.volume}")? }
+    if after.muted != before.muted { set(handle, c"mute", if after.muted { "yes" } else { "no" })? }
+    if after.speed != before.speed { set(handle, c"speed", "${after.speed.to_f64() / 100.0}")? }
+    if after.audio != before.audio { set(handle, c"aid", if after.audio == 0 { "auto" } else { "${after.audio}" })? }
+    if after.delay_ms != before.delay_ms { set(handle, c"sub-delay", "${after.delay_ms.to_f64() / 1000.0}")? }
+}
+
+priv fn select_subtitle(mut p: Player) needs { Host } {
+    if p.external is .Adding(_) { return }
+    if p.external is .Selected {
+        let _ = Host.command(p.handle, [c"sub-remove".as_ptr(), 0u64])
+    }
+    p.external = .Idle
+    set(p.handle, c"sid", subtitle_track(p.settings.subtitle)) ?? { p.external = .Failed; return }
+    if p.settings.subtitle is .Off || p.status is .Loading { .. } { return }
+    let .External(source) = p.settings.subtitle else {
+        if p.status is .Paused && p.position < p.duration { p.seek(p.position) ?? { p.external = .Failed } }
+        return
+    }
+    provide { std.mem.Arena } {
+        let url = string_arg(source) ?? { p.external = .Failed; return }
+        let args = [c"sub-add".as_ptr(), url.as_ptr(), c"select".as_ptr(), 0u64]
+        p.external = if Host.command_async(p.handle, SUB_ADD, args) < 0 { .Failed } else { .Adding(source.clone()) }
+    }
+}
+
+priv fn subtitle_reply(mut p: Player, event: Event) needs { Host } {
+    let .Adding(source) = p.external else { return }
+    if event.reply != SUB_ADD { return }
+    let current = p.settings.subtitle is .External(wanted) && wanted == source
+    p.external = if event.error < 0 { .Failed } else { .Selected }
+    if !current { select_subtitle(mut p) }
+}
+
+pub fn Player.caption_failed(mut p: Player) -> bool {
+    if !(p.external is .Failed) { return false }
+    p.settings.subtitle = .Off
+    p.external = .Idle
+    true
+}
+
+pub fn Player.configure(mut p: Player, move settings: Settings) needs { Host } fails { Error } {
+    if p.status is .Ended | .Failed { return }
+    check_subtitle(mut settings.subtitle, p.origin)?
+    let changed = settings.subtitle != p.settings.subtitle
+    apply_settings(p.handle, p.settings, settings)?
+    p.settings = move settings
+    if changed { select_subtitle(mut p) }
+}

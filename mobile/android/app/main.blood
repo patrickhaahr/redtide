@@ -1,6 +1,6 @@
 namespace android
 
-priv layer Native = { decoder.Mpv, playback.TrustFile, ui.WindowHost, std.os.Libc, Directory, ArmFiles, AndroidRoots }
+priv layer Native = { mpv.Host, playback.TrustFile, ui.WindowHost, std.os.Libc, Directory, ArmFiles, AndroidRoots }
 
 priv linear struct State {
     model: app.Model
@@ -11,7 +11,7 @@ priv linear struct State {
     cache: art.Cache
 }
 
-priv fn destroy(move state: State) needs { decoder.Mpv, playback.TrustFile, ui.WindowHost } {
+priv fn destroy(move state: State) needs { mpv.Host, playback.TrustFile, ui.WindowHost } {
     let State { client, player, cache, model, .. } = move state
     art.close(move cache, mut model, 0)
     playback.destroy(move player)
@@ -45,7 +45,7 @@ pub fn open(_snapshot: [u8]) -> u64 {
 }
 
 priv fn perform(mut s: State, handle: u64, final_save: bool)
-    needs { decoder.Mpv, playback.TrustFile, ui.WindowHost, std.sys.TlsRoots, std.sys.Fs } {
+    needs { mpv.Host, playback.TrustFile, ui.WindowHost, std.sys.TlsRoots, std.sys.Fs } {
     let actions = std.mem.take(mut s.model.outbox)
     for action in move actions {
         match move action {

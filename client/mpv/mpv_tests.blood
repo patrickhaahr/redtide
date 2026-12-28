@@ -1,25 +1,27 @@
-namespace decoder
+namespace mpv
 
 priv extern service Flags {
     fn get(handle: u64, name: std.ffi.CStr, format: i32, mut value: i32) -> i32 = "mpv_get_property"
 }
 
 test "playback limits file arguments and headers to one stream" {
-    assert valid_input("/home/viewer/My Movie.mp4", "")
-    assert valid_input("My Movie.mp4", "")
-    assert valid_input("http://127.0.0.1:8000/media/1", "")
-    assert valid_input("https://server.home/media/1", "Cookie_123-abc")
-    assert !valid_input("", "")
-    assert !valid_input("edl://http://other/video", "")
-    assert !valid_input("http://server/\nvideo", "")
-    assert !valid_input("/home/viewer/video.mp4", "token")
-    assert !valid_input("https://server/media/1", "abc\r\nX-Header: 1")
-    assert !valid_input("https://server/media/1", "abc,Other: 1")
+    assert location("/home/viewer/My Movie.mp4")? == ("/home/viewer/My Movie.mp4", "")
+    assert location("My Movie.mp4")? == ("./My Movie.mp4", "")
+    assert (try location("")) is .Err(Error.InvalidSource)
+    assert (try location("edl://http://other/video")) is .Err(Error.InvalidSource)
+    assert (try location("http://server/\nvideo")) is .Err(Error.InvalidSource)
+    assert (try location("/home/viewer/video.mp4", ["X-Viewer: example"])) is .Err(Error.InvalidSource)
+    for ch in 0u8..128 {
+        let value = std.bytes.to_str([ch])?
+        let header = "X-Viewer: abc${value}Other: 1"
+        let allowed = ch >= 32 && ch < 127 && ch != ',' && ch != '\\'
+        assert ((try location("https://server/video", [header])) is .Ok(_)) == allowed
+    }
 }
 
 test "an undersized frame is rejected before the renderer can write it" {
-    provide { Mpv } {
-        let player = Player.open("/dev/null", "", 0)?
+    provide { Host } {
+        let player = Player.open("/dev/null")?
         defer player.close()
         let pixels = std.bytes.Bytes.zeroed(3)
         let result = try player.render(mut pixels.slice_mut(0, 3), 1, 1)
@@ -41,23 +43,25 @@ priv fn reply(listener: std.os.Fd, path: str, kind: str, body: [u8]) needs { std
     }
     let request = std.bytes.Bytes.into_str_lossy(move received)
     assert request.starts_with("GET $path HTTP/")
-    assert request.contains("Cookie: redtide=sample-token\r\n")
+    assert request.contains("X-Viewer: example\r\n")
+    assert request.contains("X-Format: original\r\n")
     let status = if body.len == 0 { "401 Unauthorized" } else { "200 OK" }
     let ranges = if kind == "video/x-matroska" { "Accept-Ranges: bytes\r\n" } else { "" }
     std.sys.Net.send(peer, "HTTP/1.1 $status\r\n${ranges}Content-Type: $kind\r\nContent-Length: ${body.len}\r\nConnection: close\r\n\r\n")?
     std.sys.Net.send(peer, body)?
 }
 
-priv fn settle(mut p: Player) needs { Mpv, std.sys.Clock } {
+priv fn settle(mut p: Player) needs { Host, std.sys.Clock } {
     let deadline = std.perf.now_ns() + 5_000_000_000
-    while p.poll() is .Loading { .. } || p.external is .Adding(_) {
+    while !p.settled() {
+        assert p.poll() is .Loading { .. } | .Paused
         assert std.perf.now_ns() < deadline
         std.sys.Clock.sleep(std.time.millis(5))
     }
     assert p.poll() is .Paused
 }
 
-priv fn expect_text(mut p: Player, visible: bool, scale: u64 = 20) needs { Mpv, std.sys.Clock } fails { Error } {
+priv fn expect_text(mut p: Player, visible: bool, scale: u64 = 20) needs { Host, std.sys.Clock } fails { Error } {
     let deadline = std.perf.now_ns() + 3_000_000_000
     let pixels = std.bytes.Bytes.zeroed(scale * 16 * scale * 9 * 4)
     while std.perf.now_ns() < deadline {
@@ -76,8 +80,8 @@ priv fn expect_text(mut p: Player, visible: bool, scale: u64 = 20) needs { Mpv, 
 }
 
 test "a missing desktop audio output does not turn the end of a movie into a stream failure" {
-    provide { Mpv, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
-        let temp = std.r#test.TempDir.with_prefix("redtide-silent")?
+    provide { Host, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
+        let temp = std.r#test.TempDir.with_prefix("mpv-silent")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let path = "${temp.path()}/Last.mp4"
         let cmd = std.sys.command("ffmpeg")
@@ -88,13 +92,13 @@ test "a missing desktop audio output does not turn the end of a movie into a str
         let _ = std.sys.Process.run(cmd)?
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
         defer std.sys.Net.close_quiet(move listener)
-        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/api/media/1"
-        let player = Player.open(url, "sample-token", 0)?
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/last.mp4"
+        let player = Player.open(url, ["X-Viewer: example", "X-Format: original"])?
         defer player.close()
         option(player.handle, c"ao", c"alsa")?
-        option(player.handle, c"audio-device", c"alsa/redtide-unavailable")?
+        option(player.handle, c"audio-device", c"alsa/mpv-unavailable")?
         let movie = std.sys.Fs.read(path)?
-        reply(listener, "/api/media/1", "video/mp4", movie.view_of())?
+        reply(listener, "/last.mp4", "video/mp4", movie.view_of())?
         let deadline = std.perf.now_ns() + 5_000_000_000
         let pixels = std.bytes.Bytes.zeroed(320 * 180 * 4)
         let silent = false
@@ -111,8 +115,8 @@ test "a missing desktop audio output does not turn the end of a movie into a str
 }
 
 test "resuming partway through an indexed Matroska cue draws the active caption" {
-    provide { Mpv, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live } {
-        let temp = std.r#test.TempDir.with_prefix("redtide-resume")?
+    provide { Host, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let temp = std.r#test.TempDir.with_prefix("mpv-resume")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let path = "${temp.path()}/Resume.mkv"
         let cues = "${temp.path()}/Resume.srt"
@@ -122,7 +126,7 @@ test "resuming partway through an indexed Matroska cue draws the active caption"
             "-threads", "1", "-c:v", "libx264", "-g", "10", "-c:s", "ass", path.clone()]
         cmd.timeout_ns = 10_000_000_000
         let _ = std.sys.Process.run(cmd)?
-        let player = Player.open(path, "", 31000, .Desktop, Settings { subtitle: 1 }, true)?
+        let player = Player.open(path, [], 31000, .Desktop, Settings { subtitle: .Embedded(1) }, true)?
         defer player.close()
         player.pause(true)?
         settle(mut player)
@@ -132,9 +136,9 @@ test "resuming partway through an indexed Matroska cue draws the active caption"
     }
 }
 
-test "backgrounding during startup preserves pause through authenticated subtitle changes" {
-    provide { Mpv, Flags, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
-        let temp = std.r#test.TempDir.with_prefix("redtide-native")?
+test "backgrounding during startup preserves pause through subtitle and audio changes" {
+    provide { Host, Flags, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
+        let temp = std.r#test.TempDir.with_prefix("mpv-native")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let path = "${temp.path()}/Movie.mkv"
         let cues = "${temp.path()}/Caption.srt"
@@ -148,14 +152,35 @@ test "backgrounding during startup preserves pause through authenticated subtitl
         let _ = std.sys.Process.run(cmd)?
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
         defer std.sys.Net.close_quiet(move listener)
-        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/api/media/24"
-        let options = Settings { volume: 35, speed: 125, muted: true, audio: 1, subtitle: 1, delay_ms: -250 }
-        let player = Player.open(url, "sample-token", 0, .Desktop, options, true)?
+        let origin = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let headers: Vec<str> = ["X-Viewer: example", "X-Format: original"]
+        let url = "$origin/films/movie.mkv"
+        let captions = "$origin/text/da.vtt"
+        let movie = std.sys.Fs.read(path)?
+        {
+            let initial = Settings { subtitle: .External(captions.clone()), audio: 1 }
+            let resumed = Player.open(url, headers, 0, .Desktop, move initial, true)?
+            defer resumed.close()
+            option(resumed.handle, c"ao", c"null")?
+            resumed.pause(true)?
+            reply(listener, "/films/movie.mkv", "video/x-matroska", movie.view_of())?
+            let deadline = std.perf.now_ns() + 5_000_000_000
+            while poll_events(mut resumed, 0.012) is .Loading { .. } { assert std.perf.now_ns() < deadline }
+            reply(listener, "/text/da.vtt", "text/vtt", b"WEBVTT\n\n00:00.500 --> 00:02.000\nExternal\n")?
+            settle(mut resumed)
+            expect_text(mut resumed, false)?
+            resumed.configure(Settings { subtitle: .External(captions.clone()), audio: 2 })?
+            resumed.seek(1000)?
+            settle(mut resumed)
+            assert dimension(resumed.handle, c"aid") == 2 && dimension(resumed.handle, c"sid") == 2
+            expect_text(mut resumed, true)?
+        }
+        let options = Settings { volume: 35, speed: 125, muted: true, audio: 1, subtitle: .Embedded(1), delay_ms: -250 }
+        let player = Player.open(url, headers, 0, .Desktop, move options, true)?
         defer player.close()
         option(player.handle, c"ao", c"null")?
         player.pause(true)?
-        let movie = std.sys.Fs.read(path)?
-        reply(listener, "/api/media/24", "video/x-matroska", movie.view_of())?
+        reply(listener, "/films/movie.mkv", "video/x-matroska", movie.view_of())?
         settle(mut player)
         assert player.dimensions() == (320u64, 180u64)
         assert dimension(player.handle, c"aid") == 1
@@ -165,10 +190,12 @@ test "backgrounding during startup preserves pause through authenticated subtitl
         assert Flags.get(player.handle, c"mute", 3, mut muted) == 0 && muted == 1
         assert time_ms(player.handle, c"speed", 0) == 1250
         let delay = 0.0f64
-        assert Mpv.property(player.handle, c"sub-delay", MPV_FORMAT_DOUBLE, mut delay) == 0 && delay == -0.25
+        assert Host.property(player.handle, c"sub-delay", MPV_FORMAT_DOUBLE, mut delay) == 0 && delay == -0.25
         expect_text(mut player, true)?
-        player.configure(Settings { subtitle: 10001, delay_ms: 500 })?
-        reply(listener, "/api/subtitle/24/10001", "text/vtt", b"WEBVTT\n\n00:00.000 --> 00:02.000\nExternal\n")?
+        let invalid = try player.configure(Settings { subtitle: .External("https://other.invalid/da.vtt") })
+        assert invalid is .Err(Error.InvalidSource) && dimension(player.handle, c"sid") == 1
+        player.configure(Settings { subtitle: .External(captions.clone()), delay_ms: 500 })?
+        reply(listener, "/text/da.vtt", "text/vtt", b"WEBVTT\n\n00:00.000 --> 00:02.000\nExternal\n")?
         settle(mut player)
         assert dimension(player.handle, c"sid") == 2 && !player.caption_failed()
         assert dimension(player.handle, c"aid") == 2
@@ -177,18 +204,18 @@ test "backgrounding during startup preserves pause through authenticated subtitl
         assert time_ms(player.handle, c"speed", 0) == 1000
         assert time_ms(player.handle, c"sub-delay", 0) == 500
         expect_text(mut player, false)?
-        player.configure(Settings { subtitle: 10001, delay_ms: -250 })?
+        player.configure(Settings { subtitle: .External(captions.clone()), delay_ms: -250 })?
         expect_text(mut player, true)?
         player.configure(Settings {})?
         expect_text(mut player, false)?
         assert dimension(player.handle, c"sid") == 0 && dimension(player.handle, c"track-list/count") == 4
-        player.configure(Settings { subtitle: 10002 })?
-        reply(listener, "/api/subtitle/24/10002", "text/plain", b"")?
+        player.configure(Settings { subtitle: .External("$origin/text/missing.vtt") })?
+        reply(listener, "/text/missing.vtt", "text/plain", b"")?
         settle(mut player)
         assert player.caption_failed() && !player.caption_failed()
-        player.configure(Settings { subtitle: 10001 })?
-        player.configure(Settings { subtitle: 1, delay_ms: -250 })?
-        reply(listener, "/api/subtitle/24/10001", "text/vtt", b"WEBVTT\n\n00:01.500 --> 00:02.000\nLate\n")?
+        player.configure(Settings { subtitle: .External(captions.clone()) })?
+        player.configure(Settings { subtitle: .Embedded(1), delay_ms: -250 })?
+        reply(listener, "/text/da.vtt", "text/vtt", b"WEBVTT\n\n00:01.500 --> 00:02.000\nLate\n")?
         settle(mut player)
         assert dimension(player.handle, c"sid") == 1 && dimension(player.handle, c"track-list/count") == 4
         assert (try expect_text(mut player, true)) is .Ok(_)
