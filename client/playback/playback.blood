@@ -132,6 +132,9 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
     }
     let position = active.decoder.position_ms()
     let duration = active.decoder.duration_ms()
+    if platform is .Android && model.status is .Loading && status is .Paused && position == 0 {
+        active.decoder.seek(0)?
+    }
     let changed = status != model.status || position != model.position_ms || duration != model.duration_ms
     if platform is .Desktop && model.status is .Loading && status is .Playing | .Paused && active.decoder.silent_output() {
         app.silent_output(mut model, active.epoch)

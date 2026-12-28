@@ -14,6 +14,8 @@ Use the SDK paths and commands in the repository README. Build the emulator and 
 
 Pause and resume, check both captions, enter fullscreen, then background the app while playing and while opening. Verify audio stops, the saved time is stable, and the app returns paused. Reopen after an upgrade to test persistent authentication. Test the mobile browser separately.
 
+Start Orbit at zero. Press Home immediately while the decoder opens. Return without pressing Play. If opening reached the player, expect the paused first frame of the test pattern at 0:00. Repeat at a saved position and confirm the clock and frame match that position.
+
 ## Gotchas
 
 Builds share a private signing key and staging area. Do not remove an existing device mapping or another session. Skip and report hardware coverage if a compatible authorized device is unavailable. Signature verification alone does not demonstrate playback.
