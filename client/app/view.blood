@@ -88,6 +88,7 @@ pub fn announcement(m: Model) -> str {
         .Fetching { retries: 0, .. } => "Loading library…"
         .Fetching { .. } => "Scanning your library…"
         .Unavailable => "Could not load your library"
+        .Library if m.library.items.is_empty() && m.library.indexing => "Still scanning. Select Refresh for updates."
         .Library if m.library.items.is_empty() => "Add videos to the server folder, then select Refresh."
         .Library if m.browse.tiles.is_empty() => {
             if !m.browse.query.is_empty() { return "No matching titles" }

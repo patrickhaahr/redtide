@@ -158,7 +158,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.session = .SigningOut(request(mut m, "POST", "/api/logout", ""))
         }
         .Refresh => match m.session {
-            .Library if m.library.admin => m.session = .Scanning(request(mut m, "POST", "/api/rescan", ""))
+            .Library if m.library.admin && !m.library.indexing => m.session = .Scanning(request(mut m, "POST", "/api/rescan", ""))
             .Library => refresh(mut m)
             .Unavailable => refresh(mut m)
             _ => {}

@@ -63,8 +63,17 @@ priv fn exercise(root: str, scanning: view Maintenance)
         assert a != b && a.len == 64 && b.len == 64
         assert api("GET /api/library", a).status == 202
         assert api("GET /api/session", b).status == 204
+        catalog.scan_folders()?
+        let partial = api("GET /api/library", a)
+        assert partial.status == 200
+        let .Text(body) = partial.body else { fail sql.Error.Decode }
+        assert body.contains("\"indexing\":true")
+        assert api("GET /api/media/1", a, "", "Range: bytes=0-1\r\n").status == 206
         assert scan_library(scanning)
-        assert api("GET /api/library", a).status == 200
+        let complete = api("GET /api/library", a)
+        assert complete.status == 200
+        let .Text(ready) = complete.body else { fail sql.Error.Decode }
+        assert !ready.contains("\"indexing\":true")
         let old_browser = sign_in("ria")
         let pending = credentials.digest(old_browser)?
         let marker = "redtide_logout=${pending[0..32]}"

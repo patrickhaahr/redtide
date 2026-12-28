@@ -166,6 +166,10 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
         if !wide { search(m.browse, mut v, content) }
         if !inline { filters(m.browse, mut v, content) }
     }
+    if available && m.library.indexing {
+        v.text_box("indexing", "Scanning folders · Refresh for updates", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+        v.describe_live_polite()
+    }
     if unsaved(m).is_some() {
         v.row("unsaved", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.text_box("warning", "Progress not saved", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, coral()))

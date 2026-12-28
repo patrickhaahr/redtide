@@ -2,14 +2,16 @@ namespace redtide
 
 priv struct Maintenance {
     indexed: std.sync.Latch
+    partial_after: u64
     scanning: std.sync.Atomic<bool>
     last_scan: std.sync.Atomic<i64>
     last_backup: std.sync.Atomic<i64>
 }
 
-priv fn maintenance() -> Maintenance {
+priv fn maintenance() -> Maintenance needs { std.sys.Clock } {
     Maintenance {
         indexed: std.sync.Latch.new(1)
+        partial_after: std.sys.Clock.now().saturating_add(5_000_000_000)
         scanning: std.sync.Atomic.new(false)
         last_scan: std.sync.Atomic.new(0i64)
         last_backup: std.sync.Atomic.new(0i64)

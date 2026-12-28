@@ -59,6 +59,10 @@ pub fn configure_folders(roots: [str]) needs { sql.Db } fails { sql.Error } {
     }?
 }
 
+pub fn has_online_folder() -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT EXISTS(SELECT 1 FROM folders WHERE online AND enabled AND ordinal IS NOT NULL)".scalar<bool>()?
+}
+
 pub fn folders() -> Vec<Folder> needs { sql.Db } fails { sql.Error } {
     sql"""
         SELECT f.id, f.root, f.enabled, f.online, count(m.id) AS files, coalesce(sum(m.bytes), 0) AS bytes

@@ -88,14 +88,17 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
     }
     if path == "/api/session" && read { return status(204) }
     if path == "/api/library" && read {
-        if !state.indexed.try_wait() {
-            if !state.indexed.wait_timeout(std.time.millis(1000)) { return status(202) }
+        let pending = !state.indexed.try_wait()
+        if pending && std.sys.Clock.now() < state.partial_after {
+            pending = !state.indexed.wait_timeout(std.time.millis(1000))
             if storage.session(digest, wall_seconds())?.is_none() { return status(401) }
+            if pending && !storage.has_online_folder()? { return status(202) }
         }
         if user.unidentified { storage.identify(digest, device_name(req.header("X-Redtide-Device") ?? "", req))? }
         let data = protocol.Library {
             username: user.username
             admin: user.admin
+            indexing: pending
             preferences: storage.preferences(user.id)?
             items: storage.list(user.id)?
             instance: credentials.token()[0..32].clone()
