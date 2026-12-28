@@ -23,6 +23,12 @@ in
       type = lib.types.strMatching "[a-zA-Z_][a-zA-Z0-9_-]*";
       description = "Local account that owns the library in ~/.local/share/redtide.";
     };
+    allowSignups = lib.mkOption {
+      type = lib.types.nullOr lib.types.bool;
+      default = null;
+      example = false;
+      description = "Allow viewer registration. Null lets the administrator change the saved setting, initially enabled.";
+    };
     mediaDirectories = lib.mkOption {
       type = lib.types.nonEmptyListOf (
         lib.types.pathWith {
@@ -44,6 +50,8 @@ in
     environment.systemPackages = [ cfg.package ];
     systemd.user.services.redtide = {
       description = "Redtide private media library";
+      environment.REDTIDE_ALLOW_SIGNUPS =
+        if cfg.allowSignups == null then "" else lib.boolToString cfg.allowSignups;
       wantedBy = [ "default.target" ];
       unitConfig = {
         ConditionUser = cfg.user;

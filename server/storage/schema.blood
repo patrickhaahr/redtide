@@ -73,6 +73,17 @@ priv fn schema() -> Vec<sql.Migration> {
                 ALTER TABLE devices ADD COLUMN instance TEXT NOT NULL DEFAULT '';
             """
         }
+        sql.Migration {
+            version: 9
+            name: "signup_policy"
+            up: """
+                CREATE TABLE server_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    allow_signups INTEGER NOT NULL CHECK (allow_signups IN (0, 1))
+                );
+                INSERT INTO server_settings VALUES (1, 1);
+            """
+        }
     ]
 }
 

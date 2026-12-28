@@ -75,6 +75,17 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
     if !same_origin(req) { return status(403) }
     if !read && req.header("Content-Type") != .Some("application/json") { return status(415) }
     let now = wall_seconds()
+    if path == "/api/signup" {
+        if read {
+            let policy = protocol.Signups { allow_signups: storage.allow_signups(state.signups)? }
+            return response(http.Response.json(200, policy))
+        }
+        if !(method is .Post) { return status(405) }
+        if state.registering.swap(true, .AcqRel) { return status(429) }
+        defer state.registering.store(false, .Release)
+        if !storage.allow_signups(state.signups)? { return status(403) }
+        return add_account(req, .Signup { forced: state.signups, now })?
+    }
     if path == "/api/login" && method is .Post { return login(req, now, dummy)? }
     let header = req.header("Cookie") ?? return status(401)
     let token = http.Cookie.get(header, "redtide") ?? return status(401)
@@ -149,7 +160,7 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
         if !storage.set_position(user.id, id, data.position_ms, save)? { return status(404) }
         return response(http.Response.no_content())
     }
-    accounts(req, path, digest, user, now)?
+    accounts(req, path, digest, user, now, state.signups)?
 }
 
 priv layer Server(db: str, cache_root: str, dummy: str, state: Maintenance, web_root: str): media.Routes

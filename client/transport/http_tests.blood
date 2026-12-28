@@ -116,6 +116,38 @@ test "session storage refuses links, malformed content and files with other perm
     }
 }
 
+test "signup ignores prior credentials and persists only the session from the successful POST" {
+    provide { Live } {
+        let temp = std.r#test.TempDir.new_in("/tmp", "redtide-signup")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let origin = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let path = session_path(temp.path(), origin)
+        let old = std.text.repeat("a", 64)
+        write_session(path, old)
+        let client = start(origin, temp.path())
+        defer close(move client)
+        let model = app.start(false)
+        let deadline = std.sys.Clock.now() + 2000000000
+        for method in ["GET", "POST"] {
+            submit(mut client, mut model, 1, method, "/api/signup", if method == "POST" { "{}" } else { "" })
+            let peer = next_request(listener, deadline)?
+            defer peer.close()
+            assert peer.read_line_str(4096, deadline)? == .Some("$method /api/signup HTTP/1.1")
+            while peer.read_line_str(4096, deadline)? is .Some(line) {
+                if line.is_empty() { break }
+                assert !line.ascii_lower_str().starts_with("cookie:")
+            }
+            peer.write_all("HTTP/1.1 204 No Content\r\nSet-Cookie: redtide=$TOKEN; HttpOnly\r\nConnection: close\r\n\r\n", deadline)?
+            while pending(client) && std.sys.Clock.now() < deadline { let _ = poll(mut client, mut model) }
+            assert !pending(client)
+            if method == "POST" { assert client.token == TOKEN } else { assert client.token == old }
+            assert read_session(path) == client.token
+        }
+    }
+}
+
 test "a private session survives restart only for its origin and clears on expiry or logout" {
     provide { Live } {
         let temp = std.r#test.TempDir.new_in("/tmp", "redtide-session")?

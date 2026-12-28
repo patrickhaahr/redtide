@@ -25,6 +25,13 @@ pub struct Settings {
     pub admin: bool
     pub users: Vec<Account>
     pub devices: Vec<Device>
+    pub allow_signups: bool = false
+    pub signups_managed: bool = true
+}
+
+@derive(Copy, std.Json)
+pub struct Signups {
+    pub allow_signups: bool
 }
 
 @derive(std.Json)

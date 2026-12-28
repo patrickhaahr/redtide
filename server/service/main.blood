@@ -132,7 +132,18 @@ pub fn main() -> u8 {
     provide { Permissions, std.sys.Host, credentials.Sodium, std.tasks.PoolTasks } {
         let _ = Permissions.mask(0o077u32)
         let args = std.os.args()
-        let state = maintenance()
+        let forced: Option<bool> = if args.len() > 0 && args[0] == "serve" {
+            match std.sys.Env.var_non_empty("REDTIDE_ALLOW_SIGNUPS") {
+                .None => .None
+                .Some("true") => .Some(true)
+                .Some("false") => .Some(false)
+                _ => {
+                    std.sys.Stdio.eprintln("REDTIDE_ALLOW_SIGNUPS must be true, false or empty.")
+                    return 2
+                }
+            }
+        } else { .None }
+        let state = maintenance(forced)
         run(args.view_of(), state) catch {
             std.sys.IoError { kind, path, .. } => {
                 std.sys.Stdio.eprintln("I/O error ($kind) $path")

@@ -7,6 +7,7 @@ pub enum SettingsTab { Account, Devices, Users, Server }
 pub enum Change {
     Password
     Add
+    Signups(bool)
     Reset(u64)
     Access(u64)
     Revoke(u64)
@@ -64,6 +65,7 @@ priv fn can_manage(s: SettingsState, change: Change) -> bool {
         .Password => s.tab is .Account
         .Revoke(i) => s.tab is .Devices && i < data.devices.len() && !data.devices[i].current
         .Add => data.admin && s.tab is .Users
+        .Signups(allow) => data.admin && s.tab is .Users && !data.signups_managed && data.allow_signups != allow
         .Reset(i) | .Access(i) => data.admin && s.tab is .Users && i < data.users.len() && data.users[i].username != data.username
         .Scan | .Backup | .Folder(_) => {
             let .Some(activity) = s.activity else { return false }
@@ -98,6 +100,7 @@ priv fn submit_settings(mut m: Model, change: Change) {
         .Add => ("/api/users", std.json.encode(protocol.Login {
             username: m.settings.username.trim().clone(), password: m.settings.password.value.clone()
         }))
+        .Signups(allow_signups) => ("/api/settings/signups", std.json.encode(protocol.Signups { allow_signups }))
         .Reset(i) => ("/api/reset/${data.users[i].id}", std.json.encode(protocol.Password { password: m.settings.password.value.clone() }))
         .Access(i) => {
             let action = if data.users[i].disabled { "enable" } else { "disable" }
@@ -171,6 +174,7 @@ priv fn changed_notice(change: Change) -> str {
     match change {
         .Password => "Password changed. Other devices signed out."
         .Add => "User created."
+        .Signups(allow) => if allow { "Viewer signups opened." } else { "Viewer signups closed." }
         .Reset(_) => "Password reset."
         .Access(_) => "Access updated."
         .Revoke(_) => "Device signed out."
@@ -186,6 +190,7 @@ priv fn rejected_notice(change: Change, status: u16) -> str {
         400 if change is .Add => "Check the username and password."
         400 => "Use 1–1024 bytes without line breaks or control characters."
         403 if change is .Password => "Incorrect current password."
+        403 if change is .Signups(_) => "The server denied this signup change."
         403 => "You no longer have permission for this action."
         404 => "No longer available. Refresh settings."
         409 if change is .Add => "That username is already in use."
@@ -219,6 +224,7 @@ priv fn settings_response(mut m: Model, id: u32, status: u16, body: str) -> bool
             } else { .Ready }
             m.settings.notice = rejected_notice(change, status)
             if change is .Scan | .Folder(_) && (status == 0 || status >= 500) { m.settings.stale = true }
+            if change is .Signups(_) && status == 403 { load_settings(mut m) }
             if m.settings.tab is .Server && (status == 409 || status >= 500) { load_settings(mut m) }
         }
         return true

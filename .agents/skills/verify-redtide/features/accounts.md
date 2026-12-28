@@ -19,3 +19,9 @@ Sign in to two clients as ava. Change quality in one and autoplay in the other, 
 ## Gotchas
 
 Only use synthetic users. A guest shares the media collection but cannot change other accounts. Changing the password can expire other sessions. The browser shares cookies across tabs and ports.
+
+## Registration
+
+Start with a locally created administrator. At sign-in choose **Create account**. Try a taken name, then register a viewer and check automatic sign-in, library access, separate progress and the absence of admin controls. Sign in as the administrator and confirm **Settings → Users → Close signups**. Reopen the browser in a separate profile. Registration should be absent and direct POST requests rejected. Restart the server and confirm that signups remain closed.
+
+Restart with `REDTIDE_ALLOW_SIGNUPS=true`, then with `false`. Each value must lock the administrator control and affect registration. Remove the variable and restart. The saved choice must return. Confirm **Open signups** and check a new registration.

@@ -8,7 +8,7 @@ Use Blood for the application, including the browser bridge. Share the UI and pl
 
 | Area | Delivered |
 | --- | --- |
-| Accounts | Persistent per-device sessions, viewer management, password changes, session revocation and isolated history |
+| Accounts | Viewer registration, saved signup policy with deployment overrides, persistent sessions, account management and isolated history |
 | Player | Audio selection, external SRT and embedded captions, subtitle timing, volume, mute, speed, keyboard and fullscreen controls |
 | Episodes | Season browsing, watched state, manual completion, next episode and optional autoplay |
 | Library | Film and series details, shelves, local NFO fields and JPEG artwork, frame extraction and search |

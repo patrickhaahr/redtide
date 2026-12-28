@@ -39,6 +39,107 @@ priv fn settings_start(width: f32, height: f32) -> SettingsScreen needs { std.r#
     move s
 }
 
+test "a new viewer can switch modes, retry a taken name, sign in and see fresh signup availability on logout" {
+    let s = SettingsScreen { m: start(), w: ui.Scene.open<Msg>(256, 320.0, 480.0) }
+    s.w.prefer(.Instant)
+    s.m.device = "Android"
+    let home = ui.key("home")
+    let form = home.child("welcome").child("login")
+    let fields = form.child("fields")
+    let actions = form.child("actions")
+    let switch = actions.child("switch")
+    settings_reply(mut s, "/api/library", 401, "")
+    assert s.w.rect_of(switch).is_none()
+    assert s.m.outbox.len() == 1 && s.m.outbox[0] is .Request { method: "GET", .. }
+    settings_reply(mut s, "/api/signup", 200, "{\"allow_signups\":true}")
+    settings_tap(mut s, fields.child("password"))
+    s.w.input_with(mut s.m, .Commit { text: "old" }, draw, on)
+    s.w.input_with(mut s.m, .Focus { id: switch }, draw, on)
+    s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
+    settings_frame(mut s)
+    assert s.m.password.value.is_empty() && s.w.rect_of(fields.child("password")).is_none()
+    settings_tap(mut s, fields.child("user"))
+    s.w.input_with(mut s.m, .Commit { text: "Bo" }, draw, on)
+    settings_tap(mut s, fields.child("new-password"))
+    s.w.input_with(mut s.m, .Commit { text: "sun" }, draw, on)
+    s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
+    assert s.m.password.value.is_empty() && announcement(s.m) == "Creating account…"
+    let .Request { method, body, .. } = s.m.outbox[0] else { assert false; return }
+    assert method == "POST" && body == std.json.encode(protocol.Login { username: "Bo", password: "sun", device: "Android" })
+    settings_reply(mut s, "/api/signup", 409, "")
+    assert announcement(s.m) == "That username is already in use."
+    settings_tap(mut s, fields.child("user"))
+    s.w.input_with(mut s.m, .Key { key: .End }, draw, on)
+    s.w.input_with(mut s.m, .Commit { text: "2" }, draw, on)
+    settings_tap(mut s, fields.child("new-password"))
+    s.w.input_with(mut s.m, .Commit { text: "sea" }, draw, on)
+    settings_tap(mut s, actions.child("submit"))
+    assert s.m.outbox[0] is .Request { body: "{\"username\":\"Bo2\",\"password\":\"sea\",\"device\":\"Android\"}", .. }
+    settings_reply(mut s, "/api/signup", 204, "")
+    settings_reply(mut s, "/api/library", 200, "{\"username\":\"Bo2\",\"items\":[]}")
+    assert s.m.session is .Library && !s.m.library.admin
+    settings_tap(mut s, home.child("library").child("header").child("logout"))
+    settings_reply(mut s, "/api/logout", 204, "")
+    settings_reply(mut s, "/api/signup", 200, "{\"allow_signups\":false}")
+    assert s.w.rect_of(switch).is_none() && s.m.username.is_empty() && s.m.password.value.is_empty()
+}
+
+test "closing signups while a viewer registers takes them back to ordinary sign-in" {
+    let s = SettingsScreen { m: start(), w: ui.Scene.open<Msg>(256, 320.0, 250.0) }
+    s.w.prefer(.Instant)
+    let form = ui.key("home").child("welcome").child("login")
+    let fields = form.child("fields")
+    let switch = form.child("actions").child("switch")
+    settings_reply(mut s, "/api/library", 401, "")
+    settings_reply(mut s, "/api/signup", 200, "{\"allow_signups\":true}")
+    settings_tap(mut s, switch)
+    settings_tap(mut s, fields.child("user"))
+    s.w.input_with(mut s.m, .Commit { text: "Ava" }, draw, on)
+    settings_tap(mut s, fields.child("new-password"))
+    s.w.input_with(mut s.m, .Commit { text: "sun" }, draw, on)
+    settings_tap(mut s, form.child("actions").child("submit"))
+    settings_reply(mut s, "/api/signup", 403, "")
+    assert s.w.rect_of(switch).is_none() && s.m.password.value.is_empty()
+    settings_tap(mut s, fields.child("password"))
+    s.w.input_with(mut s.m, .Commit { text: "sea" }, draw, on)
+    settings_tap(mut s, form.child("submit"))
+    settings_reply(mut s, "/api/login", 204, "")
+    settings_reply(mut s, "/api/library", 200, library_json())
+    assert s.m.session is .Library && s.m.library.username == "Ava"
+}
+
+test "an administrator controls viewer signups until the server manages them" {
+    let s = settings_start(320.0, 640.0)
+    let root = ui.key("home").child("settings")
+    let data = protocol.Settings { username: "Ava", admin: true, devices: [], users: [], signups_managed: false }
+    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+    settings_tap(mut s, root.child("tabs").child("Users"))
+    let signups = root.child("Users").child("signups")
+    let toggle = signups.child("toggle")
+    let actions = ui.key("home").child("settings-form").child("form").child("actions")
+    assert announcement(s.m).contains("Viewer signups are closed")
+    settings_tap(mut s, toggle)
+    assert announcement(s.m).contains("watch the entire library")
+    settings_tap(mut s, actions.child("cancel"))
+    assert s.m.outbox.is_empty()
+    settings_tap(mut s, toggle)
+    settings_tap(mut s, actions.child("submit"))
+    assert s.m.outbox[0] is .Request { method: "POST", body: "{\"allow_signups\":true}", .. }
+    settings_reply(mut s, "/api/settings/signups", 204, "")
+    data.allow_signups = true
+    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+    settings_tap(mut s, toggle)
+    settings_tap(mut s, actions.child("submit"))
+    assert s.m.outbox[0] is .Request { method: "POST", body: "{\"allow_signups\":false}", .. }
+    settings_reply(mut s, "/api/settings/signups", 403, "")
+    data.signups_managed = true
+    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+    assert s.w.rect_of(toggle).is_none() && s.w.rect_of(signups.child("managed")).is_some()
+    settings_tap(mut s, root.child("header").child("refresh"))
+    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+    assert announcement(s.m).contains("Viewer signups are open") && announcement(s.m).contains("Managed by server configuration.")
+}
+
 test "a viewer can retry settings, toggle autoplay and sign out another device before expiry" {
     let s = settings_start(320.0, 640.0)
     let root = ui.key("home").child("settings")

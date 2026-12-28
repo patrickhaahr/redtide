@@ -1,9 +1,21 @@
 namespace app
 
+priv const SIGNUPS_MANAGED: str = "Managed by server configuration."
+
+priv fn signup_info(allow: bool) -> (str, str) {
+    if allow { return ("Viewer signups are open", "Anyone who can reach this server can sign up to watch the library.") }
+    ("Viewer signups are closed", "Only administrators can add viewers.")
+}
+
+priv fn signup_action(allow: bool) -> str {
+    if allow { "Open signups" } else { "Close signups" }
+}
+
 priv fn change_title(s: SettingsState, change: Change) -> str {
     match change {
         .Password => "Change password"
         .Add => "Add user"
+        .Signups(allow) => signup_action(allow)
         .Reset(_) => "Reset password"
         .Access(i) => {
             if s.data is .Some(data) && data.users[i].disabled { return "Enable user" }
@@ -26,12 +38,17 @@ priv fn settings_announcement(m: Model) -> str {
         .Saving { change: .Backup, .. } => "Backing up the database…"
         .Saving { change: .Scan | .Folder(_), .. } => "Scanning library…"
         .Saving { .. } => "Saving changes…"
+        .Editing(.Signups(allow)) => change_details(s, .Signups(allow))
         .Editing(change) => if s.notice.is_empty() { change_title(s, change) } else { s.notice.clone() }
         .Ready => {
             if s.data.is_none() { return "Could not load settings." }
             if s.tab is .Server && s.activity.is_none() { return "Could not load server activity." }
             if s.tab is .Account && !m.warning.is_empty() { return m.warning.clone() }
             if !s.notice.is_empty() { return s.notice.clone() }
+            if s.tab is .Users && s.data is .Some(data) {
+                let (state, detail) = signup_info(data.allow_signups)
+                return if data.signups_managed { "$state. $detail $SIGNUPS_MANAGED" } else { "$state. $detail" }
+            }
             "Settings, ${settings_name(s.tab)}"
         }
     }
@@ -150,10 +167,21 @@ priv fn device_settings(data: protocol.Settings, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn user_settings(data: protocol.Settings, mut v: ui.View<Msg>) {
+priv fn user_settings(data: protocol.Settings, mut v: ui.View<Msg>, width: f32) {
     v.row("summary", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         settings_heading(mut v, "title", "Users")
         button(mut v, "add", "Add user", 110.0, .Manage(.Edit(.Add)), true)
+    }
+    v.col("signups", settings_panel(mut v)) { mut v =>
+        let (state, detail) = signup_info(data.allow_signups)
+        settings_text(mut v, "state", state, true)
+        wrapped_text(mut v, "help", detail, ((width - 28.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, muted()))
+        if data.signups_managed {
+            settings_text(mut v, "managed", SIGNUPS_MANAGED)
+        } else {
+            let allow = !data.allow_signups
+            button(mut v, "toggle", signup_action(allow), 152.0, .Manage(.Edit(.Signups(allow))), false)
+        }
     }
     for i in 0..data.users.len() {
         let user = data.users[i]
@@ -270,7 +298,7 @@ priv fn settings_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
             match s.tab {
                 .Account => account_settings(m, data, mut v, content)
                 .Devices => device_settings(data, mut v)
-                .Users => user_settings(data, mut v)
+                .Users => user_settings(data, mut v, content)
                 .Server => if s.activity is .Some(activity) { server_settings(activity, mut v, content) }
             }
         }

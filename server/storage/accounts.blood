@@ -85,19 +85,55 @@ pub fn credentials(username: str) -> Option<Credentials> needs { sql.Db } fails 
     sql"SELECT id, password_hash FROM users WHERE username = $username AND disabled = 0".query_opt<Credentials>()?
 }
 
+priv fn signup_policy(forced: Option<bool>) -> sql.Query {
+    sql"""
+        SELECT coalesce($forced, allow_signups) AND EXISTS(SELECT 1 FROM users WHERE admin AND NOT disabled)
+        FROM server_settings WHERE id = 1
+    """
+}
+
+pub fn allow_signups(forced: Option<bool>) -> bool needs { sql.Db } fails { sql.Error } {
+    signup_policy(forced).scalar<bool>()?
+}
+
+priv fn record_device(tx: sql.Tx, digest: str, now: i64, name: str) needs { sql.Db } fails { sql.Error } {
+    let _ = tx.exec(sql"DELETE FROM sessions WHERE expires <= $now")?
+    let _ = tx.exec(sql"""
+        INSERT INTO devices(digest, device, created, seen) VALUES ($digest, $name, $now, $now)
+    """)?
+}
+
+@derive(Copy)
+pub enum Signup { Created, Closed, Taken }
+
+pub fn signup(forced: Option<bool>, username: str, hash: str, digest: str, now: i64, expires: i64, name: str)
+    -> Signup needs { sql.Db } fails { sql.Error } {
+    sql.tx_write() { mut tx =>
+        if !tx.scalar<bool>(signup_policy(forced))? { return .Closed }
+        let inserted = tx.exec(sql"""
+            INSERT INTO users(username, password_hash, admin) VALUES ($username, $hash, 0)
+            ON CONFLICT(username) DO NOTHING
+        """)?
+        if inserted == 0 { return .Taken }
+        let _ = tx.exec(sql"""
+            INSERT INTO sessions(user_id, digest, expires)
+            SELECT id, $digest, $expires FROM users WHERE username = $username
+        """)?
+        record_device(tx, digest, now, name)?
+        .Created
+    }?
+}
+
 pub fn sign_in(user: Credentials, digest: str, now: i64, expires: i64, device: str) -> bool
     needs { sql.Db } fails { sql.Error } {
     sql.tx_write() { mut tx =>
-        let _ = tx.exec(sql"DELETE FROM sessions WHERE expires <= $now")?
         let inserted = tx.exec(sql"""
             INSERT INTO sessions(user_id, digest, expires)
             SELECT id, $digest, $expires FROM users
             WHERE id = ${user.id} AND password_hash = ${user.password_hash} AND disabled = 0
         """)?
         if inserted == 0 { return false }
-        let _ = tx.exec(sql"""
-            INSERT INTO devices(digest, device, created, seen) VALUES ($digest, $device, $now, $now)
-        """)?
+        record_device(tx, digest, now, device)?
         true
     }?
 }
@@ -146,7 +182,7 @@ priv struct Device {
     playing: str
 }
 
-pub fn settings(digest: str, now: i64) -> Option<protocol.Settings> needs { sql.Db } fails { sql.Error } {
+pub fn settings(digest: str, now: i64, forced: Option<bool> = .None) -> Option<protocol.Settings> needs { sql.Db } fails { sql.Error } {
     sql.tx() { mut tx =>
         let user = tx.query_opt<User>(identity(digest, now))? ?? return .None
         let users: Vec<protocol.Account> = []
@@ -171,11 +207,15 @@ pub fn settings(digest: str, now: i64) -> Option<protocol.Settings> needs { sql.
                 seen: row.seen, current: row.current, playing: move row.playing
             })
         }
-        .Some(protocol.Settings { username: move user.username, admin: user.admin, users: move users, devices: move devices })
+        .Some(protocol.Settings {
+            username: move user.username, admin: user.admin, users: move users, devices: move devices
+            allow_signups: tx.scalar<bool>(signup_policy(forced))?, signups_managed: forced.is_some()
+        })
     }?
 }
 
 pub enum AccountChange {
+    Signups(bool)
     Add { username: str, hash: str }
     Access { id: i64, disabled: bool }
     Reset { id: i64, hash: str }
@@ -192,6 +232,10 @@ pub fn change_account(digest: str, change: AccountChange) -> AccountResult
         let now = std.sys.Clock.wall().ns / 1_000_000_000
         let user = tx.query_opt<User>(identity(digest, now))? ?? return .Unauthorized
         match change {
+            .Signups(allowed) => {
+                if !user.admin { return .Forbidden }
+                let _ = tx.exec(sql"UPDATE server_settings SET allow_signups = $allowed WHERE id = 1")?
+            }
             .Add { username, hash } => {
                 if !user.admin { return .Forbidden }
                 let count = tx.exec(sql"""

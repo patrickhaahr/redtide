@@ -27,6 +27,7 @@ pub enum Action {
 pub enum Msg {
     Username(str)
     Password(ui.FieldChange)
+    SwitchAuth
     Login
     Logout
     Refresh
@@ -101,6 +102,7 @@ pub struct Model {
     library: protocol.Library = protocol.Library { username: "", items: [] }
     next_id: u32 = 0
     latest: i64 = 0
+    signup: Signup = .Closed
     username: str = ""
     password: ui.TextField = ui.TextField {}
     notice: str = ""
@@ -151,6 +153,15 @@ priv fn transition(mut m: Model, msg: Msg) {
     match msg {
         .Username(value) => if m.session is .SignIn { m.username = value.clone() }
         .Password(change) => if m.session is .SignIn { password_edit(mut m.password, change) }
+        .SwitchAuth => if m.session is .SignIn {
+            m.signup = match m.signup {
+                .Available => .Creating
+                .Creating => .Available
+                _ => return
+            }
+            m.password.set("")
+            m.notice = ""
+        }
         .Login => login(mut m)
         .Logout => if m.session is .Library | .Unavailable | .Settings {
             m.settings = SettingsState {}
@@ -209,6 +220,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             .Playing | .Paused => m.outbox.push(.Pause { paused: m.status is .Playing })
             .Idle | .Loading => {}
         }
+        .Escape | .Back if m.session is .SignIn && m.signup is .Creating => transition(mut m, .SwitchAuth)
         .Back if m.session is .Settings => manage(mut m, .Back)
         .Back if m.session is .Library => navigate(mut m.browse, m.library.items, msg)
         .Escape if !(m.menu is .Closed) => m.menu = .Closed

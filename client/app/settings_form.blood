@@ -5,6 +5,8 @@ priv fn change_details(s: SettingsState, change: Change) -> str {
     match change {
         .Password => "You’ll stay signed in here. Your other devices will be signed out."
         .Add => "Use 1–64 letters, numbers, periods, underscores or hyphens for the username."
+        .Signups(true) => "Anyone who can reach this server will be able to create a viewer account and watch the entire library."
+        .Signups(false) => "Only administrators will be able to add viewers. Existing accounts will keep their access."
         .Reset(i) => "This signs ${data.users[i].username} out on all devices."
         .Access(i) => {
             let user = data.users[i]

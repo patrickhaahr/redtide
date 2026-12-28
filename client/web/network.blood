@@ -15,14 +15,15 @@ enum Network {
 }
 
 priv fn fetch(mut s: State, mut js: browser.Scope, req: Request, detached: bool) needs { browser.Host } {
-    let login = req.path == "/api/login"
+    let anonymous = req.path == "/api/login" || req.path == "/api/signup"
     let window = js.global(c"window")
     let options = js.object()
     js.set_text(options, c"method", req.method)
     js.set_text(options, c"redirect", "error")
     js.set_text(options, c"mode", "same-origin")
     let headers = js.object()
-    if !login && !s.session.is_empty() { js.set_text(headers, c"X-Redtide-Session", s.session) }
+    if anonymous && req.method == "GET" { js.set_text(options, c"credentials", "omit") }
+    if !anonymous && !s.session.is_empty() { js.set_text(headers, c"X-Redtide-Session", s.session) }
     if req.method == "PUT" || req.path == "/api/logout" { js.set(options, c"keepalive", browser.TRUE) }
     if req.method == "PUT" {
         js.set_text(headers, c"X-Redtide-Sequence", "${req.id}")
@@ -55,7 +56,7 @@ priv fn fetch(mut s: State, mut js: browser.Scope, req: Request, detached: bool)
         return
     }
     let _ = js.call(promise, c"then", [s.received, s.offline])
-    s.network = .Sending { id: req.id, bind: login || req.path == "/api/library" }
+    s.network = .Sending { id: req.id, bind: (anonymous && req.method == "POST") || req.path == "/api/library" }
 }
 
 fn send(mut s: State, mut js: browser.Scope, leaving: bool) needs { browser.Host } {

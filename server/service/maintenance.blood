@@ -1,6 +1,8 @@
 namespace redtide
 
 priv struct Maintenance {
+    signups: Option<bool>
+    registering: std.sync.Atomic<bool>
     indexed: std.sync.Latch
     partial_after: u64
     scanning: std.sync.Atomic<bool>
@@ -8,8 +10,10 @@ priv struct Maintenance {
     last_backup: std.sync.Atomic<i64>
 }
 
-priv fn maintenance() -> Maintenance needs { std.sys.Clock } {
+priv fn maintenance(signups: Option<bool> = .None) -> Maintenance needs { std.sys.Clock } {
     Maintenance {
+        signups
+        registering: std.sync.Atomic.new(false)
         indexed: std.sync.Latch.new(1)
         partial_after: std.sys.Clock.now().saturating_add(5_000_000_000)
         scanning: std.sync.Atomic.new(false)

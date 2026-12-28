@@ -40,6 +40,9 @@ devenv shell -- ./out/redtide-server serve ~/.local/share/redtide/library.sqlite
 
 ## Accounts and access
 
+- **Signups are open by default**, including after an upgrade. Anyone who can reach the private service can choose **Create account** and watch the full library. New accounts are viewers. Create the first administrator locally with `user-add`.
+- Use **Settings → Users → Close signups** or **Open signups** to change this without restarting. SQLite keeps the setting across restarts. Closing signups leaves existing viewers signed in.
+- To enforce a setting, use `services.redtide.allowSignups = false;` in NixOS or set `REDTIDE_ALLOW_SIGNUPS` to `"false"` for the server process or container. Use `true` to enforce open signups. Explicit values lock the control. Set the Nix option to `null` or leave the environment variable empty or unset and restart to restore the saved choice.
 - Add viewers under **Settings → Users**. The administrator can disable accounts and reset passwords. A viewer can change their own password. To add an account from the terminal, stop the server and use `user-add` with the same database. Usernames are case-insensitive and accept 1–64 ASCII letters, digits, periods, underscores or hyphens. Passwords accept 1–1024 bytes of UTF-8 without control characters or line separators.
 - Sign in separately on each device. Sessions last 30 days unless revoked. **Settings → Devices** shows active playback and lets you sign out a device. Administrators can manage all sessions. Tabs share a browser cookie, so use separate profiles for simultaneous accounts. The Linux client saves its session in a private file under `$XDG_STATE_HOME/redtide`, defaulting to `~/.local/state/redtide`.
 - The server listens on `127.0.0.1` and serves the browser files from `out/web`. To change the port, append the same number to the server's `serve` command and `./out/redtide`. Use the matching port in your browser.
@@ -122,6 +125,7 @@ Import the [module](nix/module.nix) in your host configuration. Here `inputs` re
     enable = true;
     user = "alex";
     mediaDirectories = [ "/mnt/media" ];
+    allowSignups = null;
     port = 8787;
   };
 }

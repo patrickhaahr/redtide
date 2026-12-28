@@ -14,6 +14,9 @@ enum Session {
 }
 
 @derive(Copy)
+enum Signup { Closed, Checking(u32), Available, Creating }
+
+@derive(Copy)
 enum Save {
     Sending(u32)
     Failed
@@ -95,13 +98,15 @@ pub fn suspend_playback(mut m: Model) {
 priv fn login(mut m: Model) {
     if !(m.session is .SignIn) { return }
     if m.username.trim().is_empty() || m.password.value.is_empty() {
+        m.password.set("")
         m.notice = "Enter your username and password."
         return
     }
     let body = std.json.encode(protocol.Login { username: m.username.trim().clone(), password: m.password.value.clone(), device: m.device.clone() })
     m.password.set("")
     m.notice = ""
-    m.session = .SigningIn(request(mut m, "POST", "/api/login", move body))
+    let path = if m.signup is .Creating { "/api/signup" } else { "/api/login" }
+    m.session = .SigningIn(request(mut m, "POST", path, move body))
 }
 
 priv fn refresh(mut m: Model, retries: u32 = 0) {
@@ -111,6 +116,7 @@ priv fn refresh(mut m: Model, retries: u32 = 0) {
 priv fn clear_session(mut m: Model, notice: str) {
     close(mut m, .Idle)
     m.session = .SignIn
+    m.signup = .Checking(request(mut m, "GET", "/api/signup", ""))
     m.saves.clear()
     m.reported_playing = false
     m.probe = .None
@@ -131,6 +137,12 @@ priv fn clear_session(mut m: Model, notice: str) {
 pub fn response(mut m: Model, id: u32, status: u16, body: str) {
     let offline = "Cannot reach the server. Try again."
     let expired = "Session expired. Sign in again."
+    if m.signup is .Checking(pending) && id == pending {
+        m.signup = if status == 200 && (try std.json.decode<protocol.Signups>(body)) is .Ok(data) && data.allow_signups {
+            .Available
+        } else { .Closed }
+        return
+    }
     if m.inspection == .Some(id) {
         m.inspection = .None
         if status == 401 {
@@ -166,12 +178,21 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
     match m.session {
         .SigningIn(pending) if id == pending => {
             if status == 204 {
+                m.signup = .Closed
                 refresh(mut m)
             } else {
                 m.session = .SignIn
                 m.notice = match status {
-                    401 => "Incorrect username or password."
+                    400 if m.signup is .Creating => "Check the username and password."
+                    403 if m.signup is .Creating => {
+                        m.signup = .Closed
+                        "Signups are closed. Please sign in."
+                    }
+                    409 if m.signup is .Creating => "That username is already in use."
+                    429 => "Server busy. Try again later."
                     0 => offline
+                    _ if m.signup is .Creating => "Could not create an account. Try again."
+                    401 => "Incorrect username or password."
                     _ => "Could not sign in. Try again."
                 }
             }
