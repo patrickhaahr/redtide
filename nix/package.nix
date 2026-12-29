@@ -47,6 +47,7 @@ stdenvNoCC.mkDerivation {
     install -Dm644 client/web/icon-512.png "$out/share/icons/hicolor/512x512/apps/redtide.png"
     wrapProgram "$out/bin/redtide" \
       --prefix PATH : ${tools.env.REDTIDE_RUNTIME}/bin \
+      --set-default CURL_CA_BUNDLE ${tools.env.REDTIDE_RUNTIME}/ca-bundle.crt \
       --set-default FONTCONFIG_FILE ${tools.env.REDTIDE_RUNTIME}/fonts.conf
     wrapProgram "$out/bin/redtide-server" \
       --prefix PATH : ${tools.env.REDTIDE_RUNTIME}/bin \

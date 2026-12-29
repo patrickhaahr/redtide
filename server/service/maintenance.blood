@@ -4,7 +4,8 @@ priv struct Maintenance {
     signups: Option<bool>
     modules: plugins.Registry
     registering: std.sync.Atomic<bool>
-    auto_posters: bool
+    auto_posters: Option<bool>
+    lookup_requested: std.sync.Atomic<bool>
     searching: std.sync.Atomic<bool>
     uploading: std.sync.Atomic<bool>
     choices: std.sync.Mutex<Vec<storage.Poster>>
@@ -15,12 +16,14 @@ priv struct Maintenance {
     last_backup: std.sync.Atomic<i64>
 }
 
-priv fn maintenance(signups: Option<bool> = .None, bundled: str = "", local: str = "", auto_posters: bool = false) -> Maintenance needs { std.sys.Clock } {
+priv fn maintenance(signups: Option<bool> = .None, bundled: str = "", local: str = "", auto_posters: Option<bool> = .None)
+    -> Maintenance needs { std.sys.Clock } {
     Maintenance {
         signups
         modules: plugins.Registry.new(bundled, local)
         registering: std.sync.Atomic.new(false)
         auto_posters
+        lookup_requested: std.sync.Atomic.new(false)
         searching: std.sync.Atomic.new(false)
         uploading: std.sync.Atomic.new(false)
         choices: std.sync.Mutex.new<Vec<storage.Poster>>([])
@@ -46,6 +49,7 @@ priv fn scan_library(state: Maintenance) -> bool needs { sql.Db, std.sys.Fs, std
     let ok = (try catalog.scan_folders()) is .Ok(_) && (try state.modules.refresh()) is .Ok(_)
     let now = wall_seconds()
     state.last_scan.store(if ok { now } else { -now }, .Release)
+    if ok { state.lookup_requested.store(true, .Release) }
     state.indexed.count_down()
     ok
 }
@@ -93,6 +97,8 @@ priv fn activity(db: str, state: Maintenance) -> media.Transfer needs { sql.Db, 
     let saved = state.last_backup.load(.Acquire)
     let folders = storage.folders()?
     let data = protocol.Activity {
+        auto_posters: storage.fetch_enabled(state.auto_posters)?
+        posters_managed: state.auto_posters.is_some()
         plugins: state.modules.status()
         folders: folders.map { f =>
             protocol.Folder { root: f.root.clone(), enabled: f.enabled, online: f.online, files: f.files, bytes: f.bytes }

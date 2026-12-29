@@ -16,10 +16,10 @@ priv fn populate() -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     assert create_user("jules", "another")?
     let _ = sql"INSERT INTO media(identity, path, title) VALUES ('first', 'Orbit.mp4', 'Orbit')".exec()?
     let user = credentials("rhea")? ?? fail sql.Error.NotFound
-    let video = list(user.id)?[0]
-    assert set_position(user.id, video.id, 1000)?
-    assert set_position(user.id, video.id, 90500)?
-    video.id
+    let id = sql"SELECT id FROM media WHERE identity = 'first'".scalar<i64>()?
+    assert set_position(user.id, id, 1000)?
+    assert set_position(user.id, id, 90500)?
+    id
 }
 
 priv fn check_library(id: i64) needs { sql.Db } fails { sql.Error } {

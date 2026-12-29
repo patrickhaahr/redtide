@@ -32,17 +32,26 @@ runCommand "redtide-service-check"
     curl -fsS -c viewer -H 'Content-Type: application/json' \
       -d '{"username":"lou","password":"sample"}' "$base/api/signup"
     curl -fsS -b viewer "$base/api/settings" | jq -e '(.admin | not) and (.users == [])'
+    curl -fsS -b cookie "$base/api/activity" | jq -e '(.auto_posters or .posters_managed) | not'
+    test "$(curl -sS -b viewer -H 'Content-Type: application/json' -d '{"enabled":true}' \
+      -o /dev/null -w '%{response_code}' "$base/api/settings/online")" = 403
+    curl -fsS -b cookie -H 'Content-Type: application/json' \
+      -d '{"enabled":true}' "$base/api/settings/online"
+    curl -fsS -b cookie "$base/api/activity" | jq -e '.auto_posters and (.posters_managed | not)'
     curl -fsS -b cookie -H 'Content-Type: application/json' \
       -d '{"allow_signups":false}' "$base/api/settings/signups"
     curl -fsS "$base/api/signup" | jq -e '.allow_signups | not'
     kill "$server"
     wait "$server" || true
-    REDTIDE_ALLOW_SIGNUPS=true redtide-server serve data/library.sqlite "media files" 18987 &
+    REDTIDE_ALLOW_SIGNUPS=true REDTIDE_AUTO_POSTERS=false redtide-server serve data/library.sqlite "media files" 18987 &
     server=$!
     curl -fsS --retry 5 --retry-connrefused --retry-delay 1 -b cookie "$base/api/settings" \
       | jq -e '.allow_signups and .signups_managed'
     test "$(curl -sS -b cookie -H 'Content-Type: application/json' -d '{"allow_signups":false}' \
       -o /dev/null -w '%{response_code}' "$base/api/settings/signups")" = 403
+    curl -fsS -b cookie "$base/api/activity" | jq -e '(.auto_posters | not) and .posters_managed'
+    test "$(curl -sS -b cookie -H 'Content-Type: application/json' -d '{"enabled":true}' \
+      -o /dev/null -w '%{response_code}' "$base/api/settings/online")" = 403
     mkdir data/plugins
     printf 'invalid' >data/plugins/broken.wasm
     printf 'fixture' >'media files/Orbit 1080p x265.mkv'

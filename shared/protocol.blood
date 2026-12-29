@@ -68,6 +68,7 @@ pub struct Library {
     pub items: Vec<Video>
     pub admin: bool = false
     pub indexing: bool = false
+    pub auto_posters: bool = false
     pub preferences: Preferences = Preferences {}
     pub instance: str = ""
 }

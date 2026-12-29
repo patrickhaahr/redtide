@@ -81,6 +81,7 @@ pub fn announcement(m: Model) -> str {
     match m.session {
         .SignIn if m.signup is .Creating && m.notice.is_empty() => "Create a viewer account"
         .SignIn => m.notice.clone()
+        .Settings if local(m) && m.folders.screen is .Saving { .. } => "Saving lookup setting…"
         .Settings if local(m) => if m.folders.error.is_empty() { "Local folders" } else { m.folders.error.clone() }
         .Settings => settings_announcement(m)
         .SigningIn(_) if m.signup is .Creating => "Creating account…"

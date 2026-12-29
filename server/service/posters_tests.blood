@@ -111,12 +111,16 @@ test "poster conversion passes a damaged JPEG, resumes offline and never recompr
             ], false)?
             let first = storage.poster_subject(1)? ?? fail sql.Error.NotFound
             let second = storage.poster_subject(2)? ?? fail sql.Error.NotFound
-            storage.auto_poster(first, .Some(storage.Poster { source: "auto", bytes: broken.clone() }), 1)?
-            storage.auto_poster(second, .Some(storage.Poster { source: "auto", bytes: jpeg.clone() }), 1)?
+            let a = storage.Lookup { subject: first.clone(), metadata: false, artwork: true }
+            let b = storage.Lookup { subject: second.clone(), metadata: false, artwork: true }
+            let damaged = storage.Poster { source: "auto", bytes: broken.clone() }
+            let image = storage.Poster { source: "auto", bytes: move jpeg }
+            assert storage.save_lookup(a, .Some(damaged), .None, 1, .Some(true))?
+            assert storage.save_lookup(b, .Some(image.clone()), .None, 1, .Some(true))?
             convert_posters()
             assert (storage.poster(first)? ?? fail sql.Error.NotFound).bytes == broken
             assert (storage.poster(second)? ?? fail sql.Error.NotFound).bytes == webp
-            storage.auto_poster(first, .Some(storage.Poster { source: "auto", bytes: move jpeg }), 2)?
+            assert storage.save_lookup(a, .Some(move image), .None, 2, .Some(true))?
         }
         provide { sql.sqlite.Open(db, readers: 2) } {
             storage.migrate(db)?

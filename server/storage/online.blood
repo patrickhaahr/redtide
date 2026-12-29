@@ -1,0 +1,270 @@
+namespace storage
+
+priv fn online_schema() -> str {
+    """
+        CREATE TABLE online_settings (
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            enabled INTEGER NOT NULL CHECK(enabled IN (0, 1))
+        );
+        INSERT INTO online_settings VALUES (1, 0);
+        CREATE TABLE online_metadata (
+            subject TEXT PRIMARY KEY NOT NULL,
+            title TEXT NOT NULL,
+            year INTEGER NOT NULL,
+            requested_imdb TEXT NOT NULL,
+            imdb TEXT NOT NULL,
+            checked INTEGER NOT NULL,
+            latest INTEGER NOT NULL,
+            details TEXT NOT NULL
+        ) WITHOUT ROWID;
+    """
+}
+
+pub fn fetch_enabled(forced: Option<bool> = .None) -> bool needs { sql.Db } fails { sql.Error } {
+    if forced is .Some(value) { return value }
+    sql"SELECT enabled FROM online_settings WHERE id = 1".scalar<bool>()?
+}
+
+@derive(std.Json)
+pub struct EpisodeInfo {
+    pub season: u32
+    pub episode: u32
+    pub title: str = ""
+    pub description: str = ""
+    pub released: str = ""
+    pub rating: str = ""
+}
+
+@derive(std.Json)
+pub struct OnlineInfo {
+    pub description: str = ""
+    pub cast: str = ""
+    pub rating: str = ""
+    pub released: str = ""
+    pub year: u32 = 0
+    pub episodes: Vec<EpisodeInfo> = []
+}
+
+pub struct Lookup {
+    pub subject: PosterSubject
+    pub imdb: str = ""
+    pub artwork: bool
+    pub metadata: bool
+    latest: i64 = 0
+    previous: Option<OnlineInfo> = .None
+}
+
+@derive(sql.Row)
+priv struct Cached {
+    subject: str
+    title: str
+    year: u32
+    requested_imdb: str
+    imdb: str
+    manual: bool
+}
+
+@derive(sql.Row)
+priv struct CachedDetails {
+    subject: str
+    title: str
+    year: u32
+    requested_imdb: str
+    imdb: str
+    checked: i64
+    latest: i64
+    details: str
+}
+
+priv struct Entry {
+    row: CachedDetails
+    info: Option<OnlineInfo>
+}
+
+priv fn library_metadata(misses: bool = false) -> Map<str, Entry> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"""
+        SELECT subject, title, year, requested_imdb, imdb, checked, latest, details
+        FROM online_metadata WHERE $misses OR details != ''
+    """.query_as<CachedDetails>()?
+    let matches = Map.with_capacity<str, Entry>(rows.len())
+    for row in move rows {
+        let details = std.mem.take(mut row.details)
+        let info: Option<OnlineInfo> = if details.is_empty() { .None } else { try std.json.decode<OnlineInfo>(details) }
+        matches.insert(std.mem.take(mut row.subject), Entry { row: move row, info: move info })
+    }
+    move matches
+}
+
+priv fn same_title(entry: CachedDetails, subject: PosterSubject, sibling: bool) -> bool {
+    let sparse = sibling && subject.series
+    entry.title == subject.title && (entry.year == subject.year || (sparse && subject.year == 0))
+        && (entry.requested_imdb == subject.imdb || (sparse && subject.imdb.is_empty()))
+}
+
+priv fn apply_cached(mut video: protocol.Video, subject: PosterSubject, matches: Map<str, Entry>) {
+    let entry = matches.get_view(subject.key) ?? return
+    if same_title(entry.row, subject, true) && entry.info is .Some(info) { enrich(mut video, info) }
+}
+
+priv fn enriched(row: Video, matches: Map<str, Entry>) -> protocol.Video {
+    if matches.is_empty() { return present(row) }
+    let (subject, video) = poster_identity(row)
+    apply_cached(mut video, subject, matches)
+    move video
+}
+
+priv fn episode_key(season: u32, episode: u32) -> u64 {
+    (season.to_u64() << 32) | episode.to_u64()
+}
+
+pub fn enrich(mut video: protocol.Video, info: OnlineInfo) {
+    if !video.series.is_empty() {
+        let key = episode_key(video.season, video.episode)
+        let found: Option<u64> = try info.episodes.view_of().binary_search_by({ ep => episode_key(ep.season, ep.episode).cmp(key) })
+        if found is .Some(index) {
+            let episode = info.episodes[index]
+            if video.title == "Episode ${video.episode}" && !episode.title.is_empty() { video.title = episode.title.clone() }
+            if video.description.is_empty() { video.description = episode.description.clone() }
+            if video.rating.is_empty() { video.rating = episode.rating.clone() }
+            if video.released.is_empty() { video.released = episode.released.clone() }
+        }
+    } else if video.released.is_empty() { video.released = info.released.clone() }
+    if video.year == 0 { video.year = info.year }
+    if video.description.is_empty() && video.episode == 0 { video.description = info.description.clone() }
+    if video.rating.is_empty() { video.rating = info.rating.clone() }
+    if video.cast.is_empty() { video.cast = info.cast.clone() }
+}
+
+priv fn needs_metadata(video: protocol.Video) -> bool {
+    video.cast.is_empty() || video.rating.is_empty() || video.description.is_empty() ||
+        (video.released.is_empty() && video.year == 0) || (video.episode > 0 && video.title == "Episode ${video.episode}")
+}
+
+priv fn cached_posters(mut jobs: Vec<Lookup>, groups: Map<str, u64>, now: i64) needs { sql.Db } fails { sql.Error } {
+    let cached = sql"""
+        SELECT subject, title, year, requested_imdb, imdb, manual FROM posters
+        WHERE length(bytes) > 0 OR checked > $now - 604800
+    """.query_as<Cached>()?
+    for entry in cached {
+        let i = groups.get_cloned(entry.subject) ?? continue
+        if entry.manual {
+            jobs[i].artwork = false
+            continue
+        }
+        let target = jobs[i].subject
+        if entry.title != target.title || entry.year != target.year || entry.requested_imdb != target.imdb { continue }
+        jobs[i].artwork = false
+        if protocol.imdb_id(entry.imdb) { jobs[i].imdb = entry.imdb.clone() }
+    }
+}
+
+pub fn pending_lookups(now: i64) -> Vec<Lookup> needs { sql.Db } fails { sql.Error } {
+    let jobs: Vec<Lookup> = []
+    let groups = Map.new<str, u64>()
+    let conflicts = Set.new<str>()
+    let gaps = Set.new<str>()
+    let cache = library_metadata(true)?
+    let items = sql"${available_videos()} ORDER BY id".query_as<Video>()?
+    for row in items {
+        let (item, video) = poster_identity(row)
+        let missing = needs_metadata(video)
+        if missing {
+            apply_cached(mut video, item, cache)
+            if needs_metadata(video) { let _ = gaps.insert_str_view(item.key) }
+        }
+        if groups.get_cloned(item.key) is .Some(i) {
+            if !merge_series(mut jobs[i].subject, item) { let _ = conflicts.insert_str_view(item.key) }
+            if !item.local { jobs[i].artwork = true }
+            if missing { jobs[i].metadata = true }
+            jobs[i].latest = item.id
+            continue
+        }
+        groups.insert_str_view(item.key, jobs.len())
+        jobs.push(Lookup { latest: item.id, artwork: !item.local, metadata: missing, subject: move item })
+    }
+    cached_posters(mut jobs, groups, now)?
+    for i in 0..jobs.len() {
+        let key = jobs[i].subject.key
+        if !jobs[i].subject.imdb.is_empty() { jobs[i].imdb = jobs[i].subject.imdb.clone() }
+        let entry = cache.get_view(key) ?? continue
+        if !same_title(entry.row, jobs[i].subject, false) { continue }
+        if protocol.imdb_id(entry.row.imdb) { jobs[i].imdb = entry.row.imdb.clone() }
+        let recent = entry.row.checked > now - 604800
+        if recent && (entry.info.is_none() || jobs[i].latest <= entry.row.latest) {
+            jobs[i].metadata = false
+        } else if entry.info is .Some(info) {
+            jobs[i].metadata = gaps.contains(key)
+            if jobs[i].metadata { jobs[i].previous = .Some(info.clone()) }
+        }
+    }
+    jobs.retain { job => (job.artwork || job.metadata) && !conflicts.contains(job.subject.key) }
+    move jobs
+}
+
+pub fn save_lookup(job: Lookup, poster: Option<Poster>, move info: Option<OnlineInfo>, now: i64, forced: Option<bool>)
+    -> bool needs { sql.Db } fails { sql.Error } {
+    let subject = job.subject
+    let found = info.is_some()
+    let details = if move info is .Some(data) {
+        if job.previous is .Some(old) { preserve(mut data, old) }
+        data.episodes.sort_by_key { ep => episode_key(ep.season, ep.episode) }
+        std.json.encode(data)
+    } else if job.previous is .Some(old) { std.json.encode(old) } else { "" }
+    sql.tx_write() { mut tx =>
+        let enabled = if forced is .Some(value) { value }
+            else { tx.scalar<bool>(sql"SELECT enabled FROM online_settings WHERE id = 1")? }
+        if !enabled || !current_subject(tx, subject)? { return false }
+        let changed = false
+        if job.metadata {
+            let _ = tx.exec(sql"""
+                INSERT OR REPLACE INTO online_metadata(subject, title, year, requested_imdb, imdb, checked, latest, details)
+                VALUES (${subject.key}, ${subject.title}, ${subject.year}, ${subject.imdb}, ${job.imdb}, $now, ${job.latest}, $details)
+            """)?
+            changed = found
+        }
+        if job.artwork && !subject.local && !tx.scalar<bool>(
+            sql"SELECT EXISTS(SELECT 1 FROM posters WHERE subject = ${subject.key} AND manual)"
+        )? {
+            if poster is .Some(image) {
+                if image.source != "auto" || image.bytes.is_empty() { fail sql.Error.Usage }
+                store_poster(tx, subject, image, false, now)?
+                changed = true
+            } else {
+                store_poster(tx, subject, Poster { source: "auto", imdb: job.imdb.clone() }, false, now)?
+            }
+        }
+        changed
+    }?
+}
+
+priv fn preserve(mut result: OnlineInfo, before: OnlineInfo) {
+    if result.description.is_empty() { result.description = before.description.clone() }
+    if result.rating.is_empty() { result.rating = before.rating.clone() }
+    if result.cast.is_empty() { result.cast = before.cast.clone() }
+    if result.released.is_empty() { result.released = before.released.clone() }
+    if result.year == 0 { result.year = before.year }
+    let indices = Map.new<u64, u64>()
+    for i in 0..result.episodes.len() {
+        let ep = result.episodes[i]
+        indices.insert(episode_key(ep.season, ep.episode), i)
+    }
+    for ep in before.episodes {
+        let key = episode_key(ep.season, ep.episode)
+        if indices.get_cloned(key) is .Some(i) {
+            if result.episodes[i].title.is_empty() { result.episodes[i].title = ep.title.clone() }
+            if result.episodes[i].description.is_empty() { result.episodes[i].description = ep.description.clone() }
+            if result.episodes[i].rating.is_empty() { result.episodes[i].rating = ep.rating.clone() }
+            if result.episodes[i].released.is_empty() { result.episodes[i].released = ep.released.clone() }
+        } else { result.episodes.push(ep.clone()) }
+    }
+}
+
+pub fn current_info(id: i64) -> Option<OnlineInfo> needs { sql.Db } fails { sql.Error } {
+    let subject = poster_subject(id)? ?? return .None
+    let row = sql"""
+        SELECT subject, title, year, requested_imdb, imdb, checked, latest, details
+        FROM online_metadata WHERE subject = ${subject.key} AND details != ''
+    """.query_opt<CachedDetails>()? ?? return .None
+    if !same_title(row, subject, true) { return .None }
+    try std.json.decode<OnlineInfo>(row.details)
+}

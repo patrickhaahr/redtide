@@ -32,7 +32,7 @@ priv fn change_details(s: SettingsState, change: Change) -> str {
             }
             "Remove descriptions supplied by $name from the library? Your files and watch history will stay unchanged."
         }
-        .Scan | .Backup => ""
+        .Scan | .Backup | .AutoPosters(_) => ""
     }
 }
 

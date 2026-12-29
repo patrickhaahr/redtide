@@ -1,11 +1,12 @@
 namespace desktop
 
-struct Request {
-    id: u32
-    job: app.LocalJob
+enum Request {
+    User { id: u32, job: app.LocalJob }
+    Cache { id: i64, artwork: bool }
 }
 
 linear enum Reply {
+    Updated { id: i64, artwork: bool, info: Option<storage.OnlineInfo> }
     Library { id: u32, folders: Vec<protocol.Folder>, data: protocol.Library }
     Error { id: u32, message: str }
     Listing { id: u32, data: Option<app.Directory> }
@@ -24,7 +25,7 @@ linear struct Disk {
 fn discard(move reply: Reply) needs { std.sys.Fs } {
     match move reply {
         .Movie { data, .. } => if move data is .Some((_, files)) { release_files(move files) }
-        .Library { .. } | .Listing { .. } | .Error { .. } | .Saved { .. } => {}
+        .Updated { .. } | .Library { .. } | .Listing { .. } | .Error { .. } | .Saved { .. } => {}
     }
 }
 
@@ -60,23 +61,34 @@ fn save(job: app.LocalJob) -> bool needs { sql.Db, std.sys.Clock } {
     match job {
         .Progress { media, position_ms, watched } => storage.player_progress(media, position_ms, watched) ?? false
         .Preferences(prefs) => storage.player_preferences(prefs) ?? false
+        .AutoPosters(enabled) => storage.player_lookup(enabled) ?? false
         _ => false
     }
 }
 
-fn process(home: str, jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Reply>)
+fn process(home: str, jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Reply>, requested: std.sync.Atomic<bool>)
     needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     loop {
-        let Request { id, job } = jobs.recv() ?? break
-        if jobs.is_closed() && !(job is .Progress { .. } | .Preferences(_)) { continue }
+        let request = jobs.recv() ?? break
+        if request is .Cache { id, artwork } {
+            if !jobs.is_closed() {
+                let info = storage.current_info(id) ?? .None
+                deliver(replies, .Updated { id, artwork, info: move info })
+            }
+            continue
+        }
+        let .User { id, job } = request else { continue }
+        if jobs.is_closed() && !(job is .Progress { .. } | .Preferences(_) | .AutoPosters(_)) { continue }
         let reply: Reply = match job {
             .Visit(path) => .Listing { id, data: list_directory(path, home) }
             .Inspect(media) => .Movie { id, data: inspect(media) }
-            .Progress { .. } | .Preferences(_) => .Saved { id, success: save(job) }
+            .Progress { .. } | .Preferences(_) | .AutoPosters(_) => .Saved { id, success: save(job) }
             _ => read_library(id, job, home, replies) ?? {
                 .Error { id, message: "Couldn’t open your local library. Check free space and try again." }
             }
         }
+        if (job is .AutoPosters(true) && reply is .Saved { success: true, .. })
+            || (job is .Scan(_) | .Forget(_) && reply is .Library { .. }) { requested.store(true, .Release) }
         deliver(replies, move reply)
     }
 }
@@ -89,8 +101,15 @@ fn poll(mut disk: Disk, mut model: app.Model) -> bool needs { std.sys.Fs } {
     let changed = false
     while move disk.replies.try_recv() is .Ok(reply) {
         changed = true
-        disk.pending = disk.pending.saturating_sub(1)
+        if !(reply is .Updated { .. }) { disk.pending = disk.pending.saturating_sub(1) }
         match move reply {
+            .Updated { id, artwork, info } => {
+                if artwork || info.is_some() {
+                    app.catalog_updated(mut model, id, artwork) { mut item =>
+                        if info is .Some(data) { storage.enrich(mut item, data) }
+                    }
+                }
+            }
             .Library { id, folders, data } => {
                 if data.indexing { disk.pending += 1 }
                 app.local_library(mut model, id, move folders, move data)
@@ -120,8 +139,8 @@ fn submit(mut disk: Disk, move action: app.Action, mut player: playback.Player, 
     match move action {
         .Local { id, job } => {
             let sent = if job is .Scan(_) | .Read | .Forget(_) {
-                disk.scans.send(Request { id, job: move job })
-            } else { disk.jobs.send(Request { id, job: move job }) }
+                disk.scans.send(.User { id, job: move job })
+            } else { disk.jobs.send(.User { id, job: move job }) }
             if sent is .Ok(_) {
                 disk.pending += 1
             } else { app.library_error(mut model, id, "Couldn’t read this folder. Reopen Redtide to retry.") }

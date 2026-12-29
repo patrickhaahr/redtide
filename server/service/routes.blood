@@ -115,6 +115,7 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
             username: user.username
             admin: user.admin
             indexing: pending || state.scanning.load(.Acquire)
+            auto_posters: storage.fetch_enabled(state.auto_posters)?
             preferences: storage.preferences(user.id)?
             items: storage.list(user.id)?
             instance: credentials.token()[0..32].clone()
@@ -172,7 +173,7 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
         if !storage.set_position(user.id, id, data.position_ms, save)? { return status(404) }
         return response(http.Response.no_content())
     }
-    accounts(req, path, digest, user, now, state.signups)?
+    accounts(req, path, digest, user, now, state)?
 }
 
 priv layer Server(db: str, cache_root: str, dummy: str, state: Maintenance, web_root: str): media.Routes

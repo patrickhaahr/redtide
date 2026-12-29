@@ -11,6 +11,7 @@ pub enum LocalJob {
     Inspect(i64)
     Progress { media: i64, position_ms: u64, watched: bool }
     Preferences(protocol.Preferences)
+    AutoPosters(bool)
 }
 
 pub enum FolderAction {
@@ -22,10 +23,11 @@ pub enum FolderAction {
     Page(u64)
     Confirm(u64)
     Forget
+    AutoPosters(bool)
 }
 
 @derive(Copy)
-enum FolderScreen { Overview, Confirm(u64), Reading(u32), Picker }
+enum FolderScreen { Overview, Confirm(u64), Reading(u32), Picker, Saving { id: u32, enabled: bool } }
 
 pub struct Directory {
     pub path: str = ""
@@ -65,7 +67,13 @@ priv fn visit(mut m: Model, path: str) {
 
 priv fn folder_action(mut m: Model, action: FolderAction) {
     if !local(m) || !(m.session is .Library | .Settings | .Unavailable) { return }
+    if m.folders.screen is .Saving { .. } { return }
     match action {
+        .AutoPosters(enabled) if m.session is .Settings && enabled != m.library.auto_posters => {
+            if !(m.folders.screen is .Overview || (m.folders.screen is .Picker && m.folders.roots.is_empty())) { return }
+            m.folders.error = ""
+            m.folders.screen = .Saving { id: enqueue(mut m, .AutoPosters(enabled)), enabled }
+        }
         .Choose => visit(mut m, m.folders.directory.path)
         .Visit(path) => visit(mut m, path)
         .Path(path) if m.folders.screen is .Picker => {
@@ -96,9 +104,22 @@ priv fn folder_action(mut m: Model, action: FolderAction) {
 }
 
 priv fn leave_folders(mut m: Model) {
+    if m.folders.screen is .Saving { .. } { return }
     m.folders.error = ""
     if m.folders.screen is .Overview || m.folders.roots.is_empty() { return_to_library(mut m) }
     m.folders.screen = .Overview
+}
+
+priv fn lookup_response(mut m: Model, id: u32, status: u16) -> bool {
+    if !local(m) || !(m.session is .Settings) { return false }
+    let .Saving { id: pending, enabled } = m.folders.screen else { return false }
+    if id != pending { return false }
+    m.folders.screen = if m.folders.roots.is_empty() { .Picker } else { .Overview }
+    if status == 204 {
+        m.library.auto_posters = enabled
+        if !m.folders.roots.is_empty() { m.library_stale = true }
+    } else { m.folders.error = "Could not save the lookup setting. Try again." }
+    true
 }
 
 pub fn directory_loaded(mut m: Model, id: u32, move listing: Option<Directory>) {
@@ -123,6 +144,7 @@ pub fn local_library(mut m: Model, id: u32, move folders: Vec<protocol.Folder>, 
 }
 
 pub fn library_error(mut m: Model, id: u32, message: str) {
+    if lookup_response(mut m, id, 500) { return }
     if !local(m) || !(m.session is .Scanning(pending) | .Fetching { id: pending, .. } && id == pending) { return }
     m.library_stale = false
     m.library.indexing = false

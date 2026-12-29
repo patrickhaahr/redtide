@@ -120,45 +120,40 @@ priv fn run(args: [str], state: view Maintenance) -> u8
                 let scan = fork { indexing(state) }
                 let copies = fork { snapshots(db, state) }
                 let conversion = fork { convert_posters() }
-                let posters = fork { if state.auto_posters { fill_posters(state) } }
+                let lookups = fork { online.fill(state.lookup_requested, state.auto_posters, { _, _ => () }) }
                 media.serve(listener)
                 std.tasks.Task.join_ok(move scan)
                 std.tasks.Task.join_ok(move copies)
                 std.tasks.Task.join_ok(move conversion)
-                std.tasks.Task.join_ok(move posters)
+                std.tasks.Task.join_ok(move lookups)
             }
         }
     }
     0
 }
 
+priv fn server_switch(serve: bool, name: str) -> Option<bool> needs { std.sys.Env, std.sys.Stdio } fails { std.Malformed } {
+    if !serve { return .None }
+    match std.sys.Env.var_non_empty(name) {
+        .None => .None
+        .Some("true") => .Some(true)
+        .Some("false") => .Some(false)
+        _ => {
+            std.sys.Stdio.eprintln("$name must be true, false or empty.")
+            fail std.Malformed { at: 0 }
+        }
+    }
+}
+
 pub fn main() -> u8 {
     provide { Permissions, std.sys.Host, credentials.Sodium, std.tasks.PoolTasks } {
         let _ = Permissions.mask(0o077u32)
         let args = std.os.args()
-        let forced: Option<bool> = if args.len() > 0 && args[0] == "serve" {
-            match std.sys.Env.var_non_empty("REDTIDE_ALLOW_SIGNUPS") {
-                .None => .None
-                .Some("true") => .Some(true)
-                .Some("false") => .Some(false)
-                _ => {
-                    std.sys.Stdio.eprintln("REDTIDE_ALLOW_SIGNUPS must be true, false or empty.")
-                    return 2
-                }
-            }
-        } else { .None }
+        let serve = !args.is_empty() && args[0] == "serve"
+        let forced = server_switch(serve, "REDTIDE_ALLOW_SIGNUPS") ?? return 2
+        let auto_posters = server_switch(serve, "REDTIDE_AUTO_POSTERS") ?? return 2
         let bundled = std.sys.Env.var_non_empty("REDTIDE_PLUGIN_ROOT") ?? "out/plugins"
         let local = if args.len() > 1 { std.path.join(std.path.parent(args[1]) ?? "", "plugins") } else { "" }
-        let auto_posters = if args.len() > 0 && args[0] == "serve" {
-            match std.sys.Env.var_non_empty("REDTIDE_AUTO_POSTERS") {
-                .None | .Some("false") => false
-                .Some("true") => true
-                _ => {
-                    std.sys.Stdio.eprintln("REDTIDE_AUTO_POSTERS must be true, false or empty.")
-                    return 2
-                }
-            }
-        } else { false }
         let state = maintenance(forced, bundled, local, auto_posters)
         defer close_maintenance(move state)
         run(args.view_of(), state) catch {

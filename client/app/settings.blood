@@ -13,6 +13,7 @@ pub enum Change {
     Revoke(u64)
     Folder(u64)
     Plugin(u64)
+    AutoPosters(bool)
     Scan
     Backup
 }
@@ -67,12 +68,13 @@ priv fn can_manage(s: SettingsState, change: Change) -> bool {
         .Add => data.admin && s.tab is .Users
         .Signups(allow) => data.admin && s.tab is .Users && !data.signups_managed && data.allow_signups != allow
         .Reset(i) | .Access(i) => data.admin && s.tab is .Users && i < data.users.len() && data.users[i].username != data.username
-        .Scan | .Backup | .Folder(_) | .Plugin(_) => {
+        .Scan | .Backup | .Folder(_) | .Plugin(_) | .AutoPosters(_) => {
             let .Some(activity) = s.activity else { return false }
             if !data.admin || !(s.tab is .Server) { return false }
             match change {
                 .Folder(i) => !activity.scanning && i < activity.folders.len()
                 .Plugin(i) => !activity.scanning && i < activity.plugins.len()
+                .AutoPosters(enabled) => !activity.posters_managed && activity.auto_posters != enabled
                 .Scan => !activity.scanning
                 _ => true
             }
@@ -102,6 +104,7 @@ priv fn submit_settings(mut m: Model, change: Change) {
             username: m.settings.username.trim().clone(), password: m.settings.password.value.clone()
         }))
         .Signups(allow_signups) => ("/api/settings/signups", std.json.encode(protocol.Signups { allow_signups }))
+        .AutoPosters(enabled) => ("/api/settings/online", std.json.encode(protocol.LookupToggle { enabled }))
         .Reset(i) => ("/api/reset/${data.users[i].id}", std.json.encode(protocol.Password { password: m.settings.password.value.clone() }))
         .Access(i) => {
             let action = if data.users[i].disabled { "enable" } else { "disable" }
@@ -130,6 +133,10 @@ priv fn submit_settings(mut m: Model, change: Change) {
     m.settings.phase = .Saving { id, change }
 }
 
+priv fn changes_library(change: Change) -> bool {
+    change is .Folder(_) | .Plugin(_) | .Scan | .AutoPosters(_)
+}
+
 priv fn manage(mut m: Model, msg: Manage) {
     if !(m.session is .Settings) { return }
     if msg is .Back {
@@ -141,7 +148,7 @@ priv fn manage(mut m: Model, msg: Manage) {
             m.settings.notice = ""
             return
         }
-        if m.settings.phase is .Saving { change: .Folder(_) | .Plugin(_) | .Scan, .. } { m.library_stale = true }
+        if m.settings.phase is .Saving { change, .. } && changes_library(change) { m.library_stale = true }
         m.settings = SettingsState {}
         return_to_library(mut m)
         return
@@ -171,7 +178,7 @@ priv fn manage(mut m: Model, msg: Manage) {
         }
         .Edit(change) if can_manage(m.settings, change) => {
             m.settings.notice = ""
-            if change is .Scan | .Backup { submit_settings(mut m, change) }
+            if change is .Scan | .Backup | .AutoPosters(_) { submit_settings(mut m, change) }
             else { m.settings.phase = .Editing(change) }
         }
         _ => {}
@@ -188,6 +195,7 @@ priv fn changed_notice(change: Change) -> str {
         .Revoke(_) => "Device signed out."
         .Folder(_) => "Folder updated."
         .Plugin(_) => "Plugin setting saved."
+        .AutoPosters(enabled) => if enabled { "Lookup on. Refresh for new matches." } else { "Lookup off. Saved matches stay." }
         .Scan => "Scan complete."
         .Backup => "Backup created."
     }
@@ -197,9 +205,11 @@ priv fn rejected_notice(change: Change, status: u16) -> str {
     match status {
         0 => "Could not confirm the change. Refresh settings."
         400 if change is .Add => "Check the username and password."
+        400 if change is .AutoPosters(_) => "Could not save the lookup setting."
         400 => "Use 1–1024 bytes without line breaks or control characters."
         403 if change is .Password => "Incorrect current password."
         403 if change is .Signups(_) => "The server denied this signup change."
+        403 if change is .AutoPosters(_) => "The server denied this lookup change."
         403 => "You no longer have permission for this action."
         404 => "No longer available. Refresh settings."
         409 if change is .Add => "That username is already in use."
@@ -225,15 +235,15 @@ priv fn settings_response(mut m: Model, id: u32, status: u16, body: str) -> bool
         if status == 204 {
             m.settings.notice = changed_notice(change)
             m.settings.username = ""
-            if change is .Folder(_) | .Plugin(_) | .Scan { m.library_stale = true }
+            if changes_library(change) { m.library_stale = true }
             load_settings(mut m)
         } else {
             m.settings.phase = if change is .Password | .Add | .Reset(_) && (status == 400 || status == 403 || status == 409) {
                 .Editing(change)
             } else { .Ready }
             m.settings.notice = rejected_notice(change, status)
-            if change is .Scan | .Folder(_) | .Plugin(_) && (status == 0 || status >= 500) { m.library_stale = true }
-            if change is .Signups(_) && status == 403 { load_settings(mut m) }
+            if changes_library(change) && (status == 0 || status >= 500) { m.library_stale = true }
+            if change is .Signups(_) | .AutoPosters(_) && status == 403 { load_settings(mut m) }
             if m.settings.tab is .Server && (status == 409 || status >= 500) { load_settings(mut m) }
         }
         return true

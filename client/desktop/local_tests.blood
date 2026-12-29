@@ -63,7 +63,7 @@ test "folders, art, subtitles and progress work with the scanner paused and no s
                 mut player, mut model, 0, true)
             let results = Vec.new_linear<Reply>()
             scope {
-                let task = fork { process(home, jobs, sender) }
+                let task = fork { process(home, jobs, sender, std.sync.Atomic.new(false)) }
                 for _ in 0..3u64 {
                     let .Ok(reply) = disk.replies.recv_timeout(10_000_000_000) else { break }
                     results.push(move reply)
@@ -86,10 +86,55 @@ test "folders, art, subtitles and progress work with the scanner paused and no s
                         assert files.captions.len() == 1 && info.subtitles[0].id == catalog.FIRST_SIDECAR
                     }
                     .Saved { id, success } => assert id == 4 && success
-                    .Library { .. } | .Error { .. } => assert false
+                    .Updated { .. } | .Library { .. } | .Error { .. } => assert false
                 }
             }
             assert storage.player_library()?.items[0].position_ms == 1730
         }
+    }
+}
+
+test "a queued hit cannot make the old cast searchable after a scanner commits an IMDb correction" {
+    provide { sql.sqlite.Memory, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        storage.migrate_player()?
+        storage.configure_folders(["/films"])?
+        assert storage.player_lookup(true)?
+        let film = storage.File {
+            path: "Orbit.mp4", identity: "orbit", title: "Orbit"
+            details: std.json.encode(storage.Details { imdb: "tt1234567" })
+        }
+        storage.sync(storage.snapshot()?, [film.clone()], false)?
+        let original = storage.pending_lookups(5)?[0]
+        let actor = storage.OnlineInfo { cast: "Old actor" }
+        assert storage.save_lookup(original, .None, .Some(move actor), 5, .None)?
+        let model = app.start_local()
+        let .Local { id, .. } = model.outbox.remove(0)? else { assert false; return }
+        let jobs = std.sync.Channel.unbounded<Request>()
+        defer std.sync.Channel.release(move jobs)
+        let scans = std.sync.Channel.unbounded<Request>()
+        defer std.sync.Channel.release(move scans)
+        let replies = std.sync.Channel.unbounded<Reply>()
+        let sender = replies.sink()
+        defer std.sync.Sink.release(move sender)
+        let disk = Disk { jobs: jobs.sink(), scans: scans.sink(), replies: move replies }
+        defer release(move disk)
+        assert scans.send(.Cache { id: original.subject.id, artwork: false }) is .Ok(_)
+        film.details = std.json.encode(storage.Details { imdb: "tt2345678" })
+        storage.sync(storage.snapshot()?, [film], false)?
+        let (folders, data) = library()?
+        assert data.items[0].cast.is_empty()
+        deliver(sender, .Library { id, folders: move folders, data: move data })
+        scope {
+            let task = fork { process("/", scans, sender, std.sync.Atomic.new(false)) }
+            let .Ok(initial) = disk.replies.recv_timeout(5_000_000_000) else { assert false; return }
+            let .Ok(result) = disk.replies.recv_timeout(5_000_000_000) else { discard(move initial); assert false; return }
+            scans.close()
+            std.tasks.Task.join_ok(move task)
+            deliver(sender, move initial)
+            deliver(sender, move result)
+        }
+        assert poll(mut disk, mut model)
+        let _ = app.on(mut model, .Search("Old actor"), .new())
+        assert app.announcement(model) == "No matching titles"
     }
 }

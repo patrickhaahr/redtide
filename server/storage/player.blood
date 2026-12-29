@@ -1,6 +1,6 @@
 namespace storage
 
-pub fn migrate_player() needs { sql.Db } fails { sql.Error } {
+priv fn player_schema() -> Vec<sql.Migration> {
     let tables = """
         CREATE TABLE media (
             id INTEGER PRIMARY KEY,
@@ -22,17 +22,31 @@ pub fn migrate_player() needs { sql.Db } fails { sql.Error } {
         INSERT INTO player VALUES (1, '{}');
     """
     let folders = folder_migration()
-    let _ = sql.migrate([
+    let posters = poster_migration()
+    [
         sql.Migration { version: 1, name: "desktop", up: "$tables\n${folders.up}" }
         sql.Migration { version: 2, name: "mount", up: "ALTER TABLE folders ADD COLUMN mount TEXT NOT NULL DEFAULT ''" }
-    ])?
+        sql.Migration {
+            version: 3
+            name: "online_library"
+            up: "${posters.up}\nALTER TABLE posters RENAME COLUMN jpeg TO bytes;\n${online_schema()}"
+        }
+    ]
+}
+
+pub fn migrate_player() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate(player_schema())?
 }
 
 pub fn player_library() -> protocol.Library needs { sql.Db } fails { sql.Error } {
     let saved = sql"SELECT preferences FROM player WHERE id = 1".scalar<str>()?
     let preferences = std.json.decode<protocol.Preferences>(saved) ?? protocol.Preferences {}
     preferences.rendering = "client"
-    protocol.Library { username: "", items: list(0)?, preferences: move preferences }
+    protocol.Library { username: "", items: list(0)?, preferences: move preferences, auto_posters: fetch_enabled()? }
+}
+
+pub fn player_lookup(enabled: bool) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"UPDATE online_settings SET enabled = $enabled WHERE id = 1".exec()? == 1
 }
 
 pub fn player_preferences(prefs: protocol.Preferences) -> bool needs { sql.Db } fails { sql.Error } {

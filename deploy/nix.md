@@ -62,7 +62,7 @@ Choose **one** of the following ways to run Redtide.
 ^$server serve $db $media 8787
 ```
 
-Pass additional absolute media directories before the port, in priority order. To force a signup policy for this process, prefix the command with `REDTIDE_ALLOW_SIGNUPS=false` or `REDTIDE_ALLOW_SIGNUPS=true`. Leave it unset for administrator control. For [automatic poster lookup](../INSTALL.md#online-posters), prefix the server command with `REDTIDE_AUTO_POSTERS=true`.
+Pass additional absolute media directories before the port, in priority order. To force a signup policy for this process, prefix the command with `REDTIDE_ALLOW_SIGNUPS=false` or `REDTIDE_ALLOW_SIGNUPS=true`. Leave it unset for administrator control. Leave `REDTIDE_AUTO_POSTERS` unset for administrator control of [online posters and metadata](../INSTALL.md#online-posters). Prefix the command with `REDTIDE_AUTO_POSTERS=true` or `REDTIDE_AUTO_POSTERS=false` to lock that setting.
 
 Open [the web player](http://127.0.0.1:8787/) or run `./out/nix/bin/redtide 8787` on a Wayland desktop with Vulkan. [Verify the installation](../INSTALL.md#verify-the-installation) from another terminal. Ctrl+C stops the foreground server.
 
@@ -92,13 +92,13 @@ modules = [
       mediaDirectories = [ "/mnt/media" ];
       port = 8787;
       allowSignups = null;
-      autoPosters = false;
+      autoPosters = null;
     };
   }
 ];
 ```
 
-The unit runs only for that existing Linux user and skips startup until `~/.local/share/redtide/library.sqlite` exists. Lingering starts the user manager at boot without a desktop login. Use absolute quoted strings for media paths. [Choose a signup policy](../INSTALL.md#signup-policy) before allowing remote devices. Set `autoPosters = true;` to [fill missing movie and series posters online](../INSTALL.md#online-posters).
+The unit runs only for that existing Linux user and skips startup until `~/.local/share/redtide/library.sqlite` exists. Lingering starts the user manager at boot without a desktop login. Use absolute quoted strings for media paths. [Choose a signup policy](../INSTALL.md#signup-policy) before allowing remote devices. With `autoPosters = null;`, an administrator can enable [online posters and metadata](../INSTALL.md#online-posters) under **Settings → Server**. Set `true` or `false` to lock the server setting. The desktop **Folders** switch remains independent.
 
 ### Build and activate
 

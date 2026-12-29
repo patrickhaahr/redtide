@@ -1,0 +1,205 @@
+namespace storage
+
+priv fn fetched_movie() -> OnlineInfo {
+    OnlineInfo {
+        year: 2018, released: "2018-03-01", rating: "7.4/10", cast: "Ada Reed", description: "A distant light."
+    }
+}
+
+test "a version two desktop upgrades offline and retains poster metadata and playback after a restart" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-local-cache")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let db = "$root/watch.sqlite"
+        let media = provide { sql.sqlite.Open(db, .{}) } {
+            let changes = player_schema()
+            let _ = sql.migrate(changes.view_of()[0..2])?
+            configure_folders([root.clone()])?
+            rescan([film()])?
+            let id = sql"SELECT id FROM library".scalar<i64>()?
+            assert player_progress(id, 4321, false)?
+            assert player_preferences(protocol.Preferences { audio: "dan" })?
+            id
+        }
+        provide { sql.sqlite.Open(db, .{}) } {
+            migrate_player()?
+            assert !fetch_enabled()? && !player_library()?.auto_posters
+            let job = pending_lookups(100)?[0]
+            job.imdb = "tt2345678"
+            assert job.artwork && job.metadata
+            assert !save_lookup(job, .Some(matched_poster()), .Some(fetched_movie()), 100, .None)?
+            assert player_lookup(true)?
+            assert save_lookup(job, .Some(matched_poster()), .Some(fetched_movie()), 100, .None)?
+            assert player_library()?.auto_posters
+            assert player_lookup(false)?
+        }
+        provide { sql.sqlite.Open(db, .{}) } {
+            migrate_player()?
+            rescan([film()])?
+            let library = player_library()?
+            let item = library.items[0]
+            assert !library.auto_posters && item.id == media && item.position_ms == 4321 && library.preferences.audio == "dan"
+            assert item.rating == "7.4/10" && item.year == 2018 && item.cast == "Ada Reed" && item.description == "A distant light."
+            assert item.released == "2018-03-01" && pending_lookups(999999)?.is_empty()
+            let subject = poster_subject(media)? ?? fail sql.Error.NotFound
+            assert (poster(subject)? ?? fail sql.Error.NotFound).source == "auto"
+            assert sql"SELECT details FROM media".scalar<str>()?.is_empty()
+            assert sql"SELECT count(*) FROM sqlite_schema WHERE name IN ('users', 'sessions')".scalar<u64>()? == 0
+        }
+    }
+}
+
+test "version twelve preserves admin selections and viewer histories when filling metadata" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-server-cache")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/server.sqlite"
+        let id = provide { sql.sqlite.Open(db, .{}) } {
+            let changes = schema()
+            apply(db, changes.view_of()[0..12])?
+            let id = populate()?
+            create_session(1, "owner", 0, 100)?
+            let subject = poster_subject(id)? ?? fail sql.Error.NotFound
+            assert edit_poster("owner", subject, .Some(picked_poster()))?
+            id
+        }
+        provide { sql.sqlite.Open(db, .{}) } {
+            migrate(db)?
+            assert std.sys.Fs.exists("${db}.v12.bak")?
+            assert !fetch_enabled()? && fetch_enabled(.Some(true))?
+            let job = pending_lookups(10)?[0]
+            assert !job.artwork && job.metadata && job.subject.id == id
+            assert save_lookup(job, .None, .Some(fetched_movie()), 10, .Some(true))?
+            assert !fetch_enabled()? && pending_lookups(999999)?.is_empty()
+            assert list(1)?[0].description == "A distant light." && list(2)?[0].cast == "Ada Reed"
+            assert (poster(job.subject)? ?? fail sql.Error.NotFound).source == "chosen"
+            check_library(id)?
+        }
+    }
+}
+
+test "lookup writes recheck the switch and file identity and never replace sidecars or an administrator edit" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let id = populate()?
+        create_session(1, "owner", 0, 100)?
+        let initial = pending_lookups(1)?[0]
+        assert player_lookup(true)?
+        assert !save_lookup(initial, .Some(matched_poster()), .Some(fetched_movie()), 1, .Some(false))?
+        assert player_lookup(false)?
+        assert !save_lookup(initial, .Some(matched_poster()), .Some(fetched_movie()), 1, .None)?
+        assert poster(initial.subject)?.is_none() && list(1)?[0].description.is_empty()
+        assert player_lookup(true)?
+        let local = Details { year: 2018, imdb: "tt2345678", rating: "9.6/10", description: "From my NFO." }
+        rescan([File { details: std.json.encode(local), ..film() }])?
+        assert !save_lookup(initial, .Some(matched_poster()), .Some(fetched_movie()), 2, .None)?
+        let job = pending_lookups(2)?[0]
+        assert job.imdb == "tt2345678" && job.subject.id == id
+        assert edit_poster("owner", job.subject, .Some(picked_poster()))?
+        assert save_lookup(job, .Some(matched_poster()), .Some(fetched_movie()), 3, .None)?
+        let merged = list(1)?[0]
+        assert merged.rating == "9.6/10" && merged.description == "From my NFO." && merged.cast == "Ada Reed"
+        assert (poster(job.subject)? ?? fail sql.Error.NotFound).source == "chosen"
+        assert edit_poster("owner", job.subject, .None)?
+        local.poster = "cover.png"
+        rescan([File { details: std.json.encode(local), ..film() }])?
+        assert pending_lookups(4)?.is_empty() && list(1)?[0].cast == "Ada Reed"
+        local.imdb = "tt1234567"
+        rescan([File { details: std.json.encode(local), ..film() }])?
+        let changed = pending_lookups(5)?[0]
+        assert !changed.artwork && changed.metadata && changed.imdb == "tt1234567"
+        assert list(1)?[0].cast.is_empty() && !save_lookup(job, .None, .Some(fetched_movie()), 5, .None)?
+        local.cast = "My actor"
+        rescan([File { details: std.json.encode(local), ..film() }])?
+        assert pending_lookups(6)?.is_empty()
+        check_library(id)?
+    }
+}
+
+test "a series uses one cached match, preserves episode names and retries only missing fields" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let a = File { path: "shows/Orbit (2018)/S01E01.mp4", identity: "a", title: "S01E01" }
+        let b = File {
+            path: "shows/Orbit (2018)/S01E02.mp4", identity: "b", title: "S01E02"
+            details: std.json.encode(Details { title: "Local title", description: "Local synopsis.", imdb: "tt2345678" })
+        }
+        rescan([a.clone(), b.clone()])?
+        let pending = pending_lookups(2)?
+        assert pending.len() == 1 && pending[0].imdb == "tt2345678"
+        let job = pending[0].clone()
+        let series = OnlineInfo {
+            description: "Series overview.", cast: "Ada Reed", rating: "7.3/10", year: 2018
+            episodes: [
+                EpisodeInfo { season: 1, episode: 2, title: "Episode two", description: "Second.", rating: "8.0/10" }
+                EpisodeInfo { season: 1, episode: 1, title: "The pilot", description: "Intro.", released: "2018-02-01" }
+            ]
+        }
+        job.artwork = false
+        assert save_lookup(job, .None, .Some(series), 2, .Some(true))?
+        let videos = list(0)?
+        assert videos[0].title == "The pilot" && videos[0].description == "Intro." && videos[0].released == "2018-02-01"
+        assert videos[0].rating == "7.3/10" && videos[1].title == "Local title" && videos[1].rating == "8.0/10"
+        assert videos[1].description == "Local synopsis." && videos[1].cast == "Ada Reed"
+        let cover = pending_lookups(3)?[0]
+        assert !cover.metadata && cover.artwork && cover.imdb == "tt2345678"
+        assert !save_lookup(cover, .None, .None, 3, .Some(true))?
+        assert pending_lookups(604802)?.is_empty()
+        let retry = pending_lookups(604803)?[0]
+        assert !retry.metadata && retry.artwork
+        assert save_lookup(retry, .Some(matched_poster()), .None, 604803, .Some(true))?
+        assert pending_lookups(9000000)?.is_empty()
+        rescan([File { details: std.json.encode(Details { imdb: "tt1234567" }), ..a }, b])?
+        assert pending_lookups(9000001)?.is_empty() && list(0)?[0].description.is_empty()
+    }
+}
+
+test "new episodes trigger a gap check immediately and an incomplete refresh keeps the good details offline" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let one = File { path: "shows/Orbit/S01E01.mp4", identity: "one", title: "S01E01" }
+        let two = File { path: "shows/Orbit/S01E02.mp4", identity: "two", title: "S01E02" }
+        rescan([one.clone()])?
+        let first = pending_lookups(10)?[0]
+        first.imdb = "tt2345678"
+        let pilot = EpisodeInfo { season: 1, episode: 1, title: "Pilot", description: "First contact." }
+        let series = OnlineInfo {
+            description: "A series.", year: 2018, cast: "Ada Reed", rating: "7.4/10", episodes: [pilot]
+        }
+        assert save_lookup(first, .Some(matched_poster()), .Some(series), 10, .Some(true))?
+        assert pending_lookups(11)?.is_empty()
+        rescan([one, two])?
+        let added = pending_lookups(12)?
+        assert added.len() == 1 && added[0].metadata && !added[0].artwork && added[0].imdb == "tt2345678"
+        let _ = save_lookup(added[0], .None, .None, 12, .Some(true))?
+        assert pending_lookups(604811)?.is_empty()
+        assert list(0)?[0].title == "Pilot" && list(0)?[0].cast == "Ada Reed"
+        let expired = pending_lookups(604812)?
+        assert expired.len() == 1 && expired[0].metadata && !expired[0].artwork
+        let next = EpisodeInfo { season: 1, episode: 2, title: "Arrival", description: "The visitors." }
+        assert save_lookup(expired[0], .None, .Some(OnlineInfo { episodes: [next] }), 604813, .Some(true))?
+        let videos = list(0)?
+        assert videos[0].title == "Pilot" && videos[1].title == "Arrival" && videos[1].cast == "Ada Reed"
+        assert pending_lookups(2000000)?.is_empty()
+    }
+}
+
+test "partial movie matches retry after a week without re-downloading a poster or discarding a plot" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        rescan([film()])?
+        let job = pending_lookups(1)?[0]
+        job.imdb = "tt2345678"
+        let movie = fetched_movie()
+        movie.rating = ""
+        assert save_lookup(job, .Some(matched_poster()), .Some(movie), 1, .Some(true))?
+        assert pending_lookups(604800)?.is_empty()
+        let retry = pending_lookups(604801)?
+        assert retry.len() == 1 && retry[0].metadata && !retry[0].artwork
+        assert save_lookup(retry[0], .None, .Some(OnlineInfo { rating: "8.0/10" }), 604802, .Some(true))?
+        let video = list(0)?[0]
+        assert video.rating == "8.0/10" && video.description == "A distant light." && video.year == 2018
+        assert pending_lookups(2000000)?.is_empty()
+    }
+}

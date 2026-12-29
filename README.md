@@ -9,8 +9,8 @@ The server, clients and browser bindings are written in [Blood](https://github.c
 On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-only) and select **Choose folder**. Open a directory or paste a path, then choose **Add this folder**. For a first look, try the [fictional Pulse library](design/README.md).
 
 - **Folders** lets you add or remove locations and set autoplay. Redtide scans at launch. Use **Refresh** after adding files or reconnecting a drive. Removing a folder keeps your files and history.
-- Local playback needs no account or server. Redtide reads [artwork and NFO files](#media-and-data), searches titles and cast, and uses video frames for missing artwork. Metadata stays offline.
-- The private desktop profile lives under `$XDG_STATE_HOME/redtide`, normally `~/.local/state/redtide`. It keeps the catalog, progress and preferences in `player.sqlite` and derived images in `art/`. Local history stays separate from server accounts. Closing the window stops scanning and playback.
+- Local playback needs no account or server. Redtide reads [artwork and NFO files](#media-and-data), searches titles and cast, and uses video frames for missing artwork. Optional [online lookup](#posters) starts off.
+- The private desktop profile lives under `$XDG_STATE_HOME/redtide`, normally `~/.local/state/redtide`. It keeps the catalog, online matches, progress and preferences in `player.sqlite` and generated images in `art/`. Local history stays separate from server accounts. Closing the window stops scanning and playback.
 - Choose **Connect to server** on the welcome screen or under **Folders**. Choose **Local folders** from sign-in or server settings to switch back. Redtide remembers the in-app choice. Launch with `redtide --local` or `redtide 8787` to open a particular source directly.
 
 ## Install Redtide
@@ -85,15 +85,15 @@ Redtide reads local NFO fields including title, plot, premiere or air date, seas
 
 ### Posters
 
+To fill missing posters, plots, cast, ratings and dates, turn on **Posters and metadata** in **Folders** or when adding your first folder. Server administrators have a separate switch under **Settings → Server**. Both start off. [Lookup](INSTALL.md#online-posters) runs in the background when enabled and after scans. Local files and edits take priority. Switching off keeps saved results available offline.
+
 On a shared server, open a movie or series as an administrator and select **Edit poster**. Search [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) by title or IMDb ID, then select a preview to save it. In a desktop or mobile browser, **Upload image** also accepts JPEG, PNG or WebP up to 8 MiB. A change applies to all viewers and the entire series. **Restore default** removes your choice. Refresh other open clients to see the change.
 
 Redtide uses your selection first, then local artwork, an automatic match and finally a frame from the video. For local artwork, use `poster.jpg`, `folder.png`, `cover.webp`, a matching filename such as `Orbit-poster.jpg`, or a relative NFO reference such as `<thumb aspect="poster">art/cover.jpg</thumb>`. Put series metadata in `tvshow.nfo`. Local images and media stay read-only. Redtide saves automatic matches, selections and uploads as 480 × 720 WebP images in SQLite. They are included in backups. Local artwork and video frames used as posters get WebP copies in the disk cache.
 
 Clients load visible covers first. Up to two background requests fill gaps on the current page. On Home, the client uses spare space in that 20-thumbnail budget for the first movies and shows. Recent covers stay in memory while you browse. Signing out clears the client cache. Prefetching only contacts your Redtide server.
 
-When upgrading a library with JPEG posters, update the desktop client and reinstall the [Android APK](#build-the-android-apk). Reload open browser tabs. The server converts saved covers locally in the background, even with online lookup disabled. Existing images remain available during conversion. If conversion fails or the server stops, it keeps the original and retries it on the next start.
-
-Turn on [automatic lookup](INSTALL.md#online-posters) to fill gaps after a scan. Redtide prefers a validated IMDb ID such as `<uniqueid type="imdb">tt1375666</uniqueid>`. Otherwise it requires one matching title and checks the release year when available. It leaves ambiguous results alone. A changed title, year or ID triggers another lookup. Other misses are retried after seven days. No API key is required.
+When upgrading a library with JPEG posters, update the desktop client and reinstall the [Android APK](#build-the-android-apk). Reload open browser tabs. The server converts saved covers in the background, even with lookup off. It keeps the original until conversion succeeds and retries on restart.
 
 ## Metadata plugins
 

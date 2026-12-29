@@ -27,6 +27,8 @@ fn picture(root: str, id: i64) -> Option<Vec<u8>> needs { sql.Db, std.sys.Fs, st
     let (kind, key) = app.art_key(id)
     let .Some(item) = storage.find(key) ?? return .None else { return .None }
     if !item.online { return .None }
+    if kind is .Poster && (storage.poster_subject(key) ?? .None) is .Some(subject)
+        && move (storage.poster(subject) ?? .None) is .Some(image) { return .Some(move image.bytes) }
     if !(kind is .Frame) && !item.details.is_empty()
         && move catalog.cover(item.root, item.path, kind is .Poster, item.details) is .Some(cover) {
         defer std.sys.Fs.close_quiet(move cover)

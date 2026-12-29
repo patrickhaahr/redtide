@@ -1,0 +1,14 @@
+namespace app
+
+pub fn catalog_updated(mut m: Model, id: i64, artwork: bool, apply: (mut protocol.Video) -> ()) {
+    if !local(m) || m.session is .Scanning(_) | .Fetching { .. } { return }
+    let index = m.library.items.find_index({ item => item.id == id }) ?? return
+    let series = m.library.items[index].series.clone()
+    if series.is_empty() { apply(mut m.library.items[index]) } else {
+        for i in 0..m.library.items.len() {
+            if m.library.items[i].series == series { apply(mut m.library.items[i]) }
+        }
+    }
+    if artwork { update_poster(mut m, index) }
+    update_tiles(mut m.browse, m.library.items)
+}

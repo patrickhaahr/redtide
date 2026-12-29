@@ -42,9 +42,13 @@ Explicit settings lock the in-app control. Removing the override restores the sa
 
 ## Online posters
 
-Automatic lookup is off on new installations. Set `services.redtide.autoPosters = true;` on NixOS or `REDTIDE_AUTO_POSTERS=true` for Compose or a foreground process to enable it. Apply the configuration and restart the service or recreate the container. No inbound port or provider key is needed.
+**Posters and metadata** starts off. To enable it, use **Settings → Server** as an administrator. This affects the shared library for all viewers. The standalone desktop saves its own choice under **Folders** in the local profile. Neither switch changes the other. Enabling starts a background pass through existing titles. Future scans also check new files. On the server, refresh an open library to see new matches.
 
-For missing covers, Redtide sends the movie or series title to [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) and checks the year locally. An IMDb ID from the NFO skips title search. The server downloads artwork by ID from MetaHub over HTTPS. Only identifiers and searches leave the server for this feature. Manual searches contact these services even when automatic lookup is off. Local artwork, uploads and previously saved posters work offline.
+Leave `services.redtide.autoPosters` unset or `null` on NixOS, or `REDTIDE_AUTO_POSTERS` unset or empty for Compose and foreground runs, to use the saved server setting. An explicit `true` or `false` locks it. Removing the override restores the saved value. Apply the configuration and restart the service or recreate the container when changing an override. Changes in Settings take effect immediately.
+
+Redtide sends the movie or series title to [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) and checks the year locally. It skips ambiguous matches. An IMDb ID in the NFO, such as `<uniqueid type="imdb">tt1375666</uniqueid>`, skips title search. Redtide requests details from Cinemeta and covers from MetaHub by ID over HTTPS. No API key, inbound port, media upload or directory path is needed.
+
+SQLite stores matched details and WebP posters separately from local edits. Missing episode names and plots can come from the matching season and episode. Local metadata and artwork keep priority. New episodes can trigger an immediate check. Redtide retries incomplete results and misses on a scan after seven days, or sooner if a title, year or ID changes. Turning lookup off stops new automatic requests and keeps cached results. Manual poster searches still contact the providers.
 
 Check **Edit poster** on a movie and a series as an administrator. [Poster controls and file formats](README.md#posters)
 

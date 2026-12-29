@@ -1,0 +1,85 @@
+namespace online
+
+priv fn now() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000
+}
+
+priv fn active(forced: Option<bool>) -> bool needs { sql.Db } {
+    !std.tasks.scope_cancelled() && (storage.fetch_enabled(forced) ?? false)
+}
+
+@derive(Copy)
+priv enum Outcome { Stopped, Unavailable, Done }
+
+priv fn lookup(move job: storage.Lookup, forced: Option<bool>, notify: (i64, bool) -> ()) -> Outcome
+    needs { sql.Db, std.sys.Process, std.sys.Clock } {
+    if !active(forced) { return .Stopped }
+    let deadline = std.sys.Clock.now().saturating_add(20_000_000_000)
+    let label = ""
+    if !protocol.imdb_id(job.imdb) {
+        let title = job.subject.title.trim()
+        if valid_query(title) && !poster_name(title).is_empty() {
+            let results = poster_search(title, job.subject.series, deadline) ?? return .Unavailable
+            if move best_match(title, job.subject.year, results) is .Some(item) {
+                label = poster_label(item)
+                job.imdb = move item.imdb
+            }
+        }
+        if !protocol.imdb_id(job.imdb) {
+            let _ = storage.save_lookup(job, .None, .None, now(), forced) ?? return .Stopped
+            return .Done
+        }
+    }
+    let info: Option<storage.OnlineInfo> = .None
+    let image: Option<storage.Poster> = .None
+    let failed = false
+    if job.metadata {
+        if !active(forced) { return .Stopped }
+        match move metadata(job.imdb, job.subject.series, deadline) {
+            .Found(data) => info = .Some(move data)
+            .Miss => {}
+            .Unavailable => { failed = true; job.metadata = false }
+        }
+    }
+    if job.artwork {
+        if !active(forced) { return .Stopped }
+        match move download_poster(job.imdb, label, "auto", deadline) {
+            .Found(data) => image = .Some(move data)
+            .Miss => {}
+            .Unavailable => { failed = true; job.artwork = false }
+        }
+    }
+    if std.tasks.scope_cancelled() { return .Stopped }
+    if (job.artwork || job.metadata) && (storage.save_lookup(job, image, move info, now(), forced) ?? return .Stopped) {
+        notify(job.subject.id, image.is_some())
+    }
+    if failed { .Unavailable } else { .Done }
+}
+
+pub fn fill(requested: std.sync.Atomic<bool>, forced: Option<bool>, notify: (i64, bool) -> ())
+    needs { sql.Db, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    if forced == .Some(false) { return }
+    let resume_after = 0i64
+    while !std.tasks.scope_cancelled() {
+        if requested.swap(false, .AcqRel) && active(forced) {
+            let failures = 0u32
+            let pending = storage.pending_lookups(now()) ?? []
+            pending.sort_by { a, b => a.subject.id.cmp(b.subject.id) }
+            let start = pending.find_index({ item => item.subject.id > resume_after }) ?? 0
+            resume_after = 0
+            for offset in 0..pending.len() {
+                let item = pending[(start + offset) % pending.len()]
+                match lookup(item.clone(), forced, notify) {
+                    .Stopped => break
+                    .Done => failures = 0
+                    .Unavailable => {
+                        failures += 1
+                        if failures >= 3 { resume_after = item.subject.id; break }
+                    }
+                }
+                std.tasks.sleep(std.time.millis(if failures == 0 { 700 } else { 5000 })) ?? return
+            }
+        }
+        std.tasks.sleep(std.time.millis(500)) ?? return
+    }
+}

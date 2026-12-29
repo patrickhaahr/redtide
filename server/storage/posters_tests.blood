@@ -1,5 +1,18 @@
 namespace storage
 
+priv fn missing_posters(now: i64) -> Vec<PosterSubject> needs { sql.Db } fails { sql.Error } {
+    let result: Vec<PosterSubject> = []
+    for job in move pending_lookups(now)? {
+        if job.artwork { result.push(move job.subject) }
+    }
+    move result
+}
+
+priv fn auto_poster(subject: PosterSubject, value: Option<Poster>, now: i64) needs { sql.Db } fails { sql.Error } {
+    let job = Lookup { subject: subject.clone(), artwork: true, metadata: false }
+    let _ = save_lookup(job, value, .None, now, .Some(true))?
+}
+
 priv fn picked_poster() -> Poster {
     Poster { source: "chosen", label: "Orbit (2018)", imdb: "tt1234567", bytes: [255, 216, 255, 0, 217] }
 }

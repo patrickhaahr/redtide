@@ -34,6 +34,12 @@ with-env {XDG_STATE_HOME: $work} {
 }
 ```
 
+## Online lookup
+
+Use only the [public poster fixtures](library.md#poster-checks) in a separate private profile. Open the first folder picker and check that **Posters and metadata** starts off. Import the fixtures with lookup off. Check for zero automatic provider requests. In **Folders**, enable the switch and return to the library. Verify the cover and episode titles update without reopening the app. Check that the enabled desktop leaves a disabled server alone. Verify a warm rescan and a restart without provider access reuse the saved posters and details. Turn it off again and check that cached content still appears and new files stay local. Keep lookup off for the showcase and personal media.
+
+For cancellation, pause the test desktop's own curl child during an automatic request on a cold profile. Close the window while the request is stalled. Both processes should exit within a second and no partial result should be stored. Resume the test child if it survives. Relaunch the profile and verify the interrupted title is retried.
+
 ## Gotchas
 
 Use a fresh private directory for each independent run. Verify startup with a saved library while a slow folder is being scanned. Opening a title and saving progress should work during the scan. Verify the Nix wrapper also finds FFmpeg and ffprobe outside a development shell. Keep generated clips, profiles and captures under ignored output or the temporary directory.

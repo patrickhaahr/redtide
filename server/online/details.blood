@@ -1,0 +1,94 @@
+namespace online
+
+priv fn field(entry: std.json.DocNode, key: str) -> str {
+    let value = entry.get(key) ?? return ""
+    value.as_str() ?? ""
+}
+
+priv fn clean(value: str, limit: u64) -> str {
+    if value.contains("\x00") { return "" }
+    std.text.join(value[0..value.floor_char_boundary(limit)].split_whitespace(), " ")
+}
+
+priv fn rating(entry: std.json.DocNode, key: str) -> str {
+    let value = entry.get(key) ?? return ""
+    let points = if value.is_number() { value.as_f64() ?? return "" } else {
+        let raw = value.as_str() ?? return ""
+        if raw.len > 32 { return "" }
+        std.num.parse_f64(raw) ?? return ""
+    }
+    if !(points > 0.0 && points <= 10.0) { return "" }
+    let tenths = std.f64.round(points * 10.0).to_u32()
+    "${tenths / 10}.${tenths % 10}/10"
+}
+
+priv fn date(raw: str) -> str {
+    if raw.len < 10 { return "" }
+    let iso = raw[0..raw.floor_char_boundary(10)]
+    let parsed = std.time.parse_date(iso) ?? return ""
+    if parsed.year < 1888 || parsed.year > 2100 { return "" }
+    iso.clone()
+}
+
+priv fn actors(entry: std.json.DocNode) -> str {
+    let cast = entry.get("cast") ?? return ""
+    let credits: Vec<str> = []
+    let names = cast.elems()
+    while names.next(cast) is .Some(name) {
+        let person = clean(name.as_str() ?? continue, 96)
+        if !person.is_empty() && !credits.contains(person) { credits.push(move person) }
+        if credits.len() == 6 { break }
+    }
+    std.text.join(credits, ", ")
+}
+
+priv fn number(entry: std.json.DocNode, key: str) -> Option<u32> {
+    let field = entry.get(key) ?? return .None
+    let value = field.as_u64() ?? return .None
+    if value > std.u32.MAX.to_u64() { return .None }
+    .Some(value.to_u32())
+}
+
+priv fn episodes(entry: std.json.DocNode) -> Vec<storage.EpisodeInfo> {
+    let videos = entry.get("videos") ?? return []
+    let results: Vec<storage.EpisodeInfo> = []
+    let items = videos.elems()
+    while items.next(videos) is .Some(item) {
+        let season = number(item, "season") ?? continue
+        let episode = number(item, "episode") ?? continue
+        if episode == 0 { continue }
+        let plot = clean(field(item, "overview"), 4096)
+        if plot.is_empty() { plot = clean(field(item, "description"), 4096) }
+        results.push(storage.EpisodeInfo {
+            season, episode, title: clean(field(item, "name"), 512), description: move plot
+            released: date(field(item, "released")), rating: rating(item, "rating")
+        })
+    }
+    move results
+}
+
+priv enum DetailsResult { Unavailable, Miss, Found(storage.OnlineInfo) }
+
+priv fn read_metadata(bytes: [u8], imdb: str, kind: str) -> DetailsResult {
+    let document = std.json.Doc.parse_bytes(bytes) ?? return .Unavailable
+    let entry = document.root().get("meta") ?? return .Unavailable
+    if field(entry, "id") != imdb || field(entry, "type") != kind { return .Miss }
+    let released = date(field(entry, "released"))
+    let years = field(entry, "releaseInfo")
+    if years.is_empty() { years = released.clone() }
+    let year = std.num.parse_u32(years[0..years.floor_char_boundary(4)]) ?? 0
+    .Found(storage.OnlineInfo {
+        year: if year >= 1888 && year <= 2100 { year } else { 0 }
+        released: move released, description: clean(field(entry, "description"), 4096)
+        rating: rating(entry, "imdbRating"), cast: actors(entry)
+        episodes: if kind == "series" { episodes(entry) } else { [] }
+    })
+}
+
+priv fn metadata(imdb: str, series: bool, deadline: u64) -> DetailsResult needs { std.sys.Process, std.sys.Clock } {
+    if !protocol.imdb_id(imdb) { return .Miss }
+    let kind = if series { "series" } else { "movie" }
+    let reply = remote_get("https://v3-cinemeta.strem.io/meta/$kind/$imdb.json", 4_194_304, deadline) ?? return .Unavailable
+    if reply.is_empty() { return .Miss }
+    read_metadata(reply.view_of(), imdb, kind)
+}

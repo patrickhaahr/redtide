@@ -1,6 +1,11 @@
 namespace app
 
-priv const SIGNUPS_MANAGED: str = "Managed by server configuration."
+priv const MANAGED: str = "Managed by server configuration."
+priv const LOOKUP_HELP: str = "Redtide sends the title or IMDb ID to Cinemeta for missing details and the ID to MetaHub for posters."
+
+priv fn lookup_label(enabled: bool) -> str {
+    if enabled { "Posters and metadata · On" } else { "Posters and metadata · Off" }
+}
 
 priv fn signup_info(allow: bool) -> (str, str) {
     if allow { return ("Viewer signups are open", "Anyone who can reach this server can sign up to watch the library.") }
@@ -16,6 +21,7 @@ priv fn change_title(s: SettingsState, change: Change) -> str {
         .Password => "Change password"
         .Add => "Add user"
         .Signups(allow) => signup_action(allow)
+        .AutoPosters(enabled) => lookup_label(enabled)
         .Reset(_) => "Reset password"
         .Access(i) => {
             if s.data is .Some(data) && data.users[i].disabled { return "Enable user" }
@@ -52,7 +58,11 @@ priv fn settings_announcement(m: Model) -> str {
             if !s.notice.is_empty() { return s.notice.clone() }
             if s.tab is .Users && s.data is .Some(data) {
                 let (state, detail) = signup_info(data.allow_signups)
-                return if data.signups_managed { "$state. $detail $SIGNUPS_MANAGED" } else { "$state. $detail" }
+                return if data.signups_managed { "$state. $detail $MANAGED" } else { "$state. $detail" }
+            }
+            if s.tab is .Server && s.activity is .Some(activity) {
+                let state = lookup_label(activity.auto_posters)
+                return if activity.posters_managed { "$state. $MANAGED $LOOKUP_HELP" } else { "$state. $LOOKUP_HELP" }
             }
             "Settings, ${settings_name(s.tab)}"
         }
@@ -96,12 +106,27 @@ priv fn settings_tabs(p: Palette, mut v: ui.View<Msg>, active: SettingsTab, admi
 }
 
 priv fn autoplay_switch(p: Palette, mut v: ui.View<Msg>, on: bool) {
-    v.stack("autoplay", ui.Box { h: .Fixed(44.0), align: .Center }) { mut v =>
+    settings_switch(p, mut v, "autoplay", "Autoplay next episode", on, .Autoplay)
+}
+
+priv fn lookup_panel(p: Palette, mut v: ui.View<Msg>, width: f32, enabled: bool, action: Msg, managed: bool = false) {
+    v.col("online", settings_panel(p, mut v)) { mut v =>
+        let title = lookup_label(enabled)
+        if managed {
+            settings_text(p, mut v, "state", title, true)
+            settings_text(p, mut v, "managed", MANAGED)
+        } else { settings_switch(p, mut v, "auto", title, enabled, action) }
+        wrapped_text(mut v, "help", LOOKUP_HELP, ((width - 28.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+    }
+}
+
+priv fn settings_switch(p: Palette, mut v: ui.View<Msg>, key: str, title: str, on: bool, action: Msg) {
+    v.stack(key, ui.Box { h: .Fixed(44.0), align: .Center }) { mut v =>
         let label_style = v.style(ui.Style {
             font: ui.Font.sized(14.0, ui.FACE_MEDIUM), color: .Some(p.ink)
-            bg: .Some(ui.Color.clear()), pad: ui.Insets.zero()
+            bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 13.0)
         })
-        v.button_box("toggle", "Autoplay next episode", .Fill, .Fill, label_style, .Autoplay)
+        v.button_box("toggle", title, .Fill, .Fill, label_style, action.clone())
         v.describe_switch(on)
         let style = v.style(ui.Style {
             radius: 16.0
@@ -187,7 +212,7 @@ priv fn user_settings(p: Palette, data: protocol.Settings, mut v: ui.View<Msg>, 
         settings_text(p, mut v, "state", state, true)
         wrapped_text(mut v, "help", detail, ((width - 28.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
         if data.signups_managed {
-            settings_text(p, mut v, "managed", SIGNUPS_MANAGED)
+            settings_text(p, mut v, "managed", MANAGED)
         } else {
             let allow = !data.allow_signups
             button(p, mut v, "toggle", signup_action(allow), 152.0, .Manage(.Edit(.Signups(allow))), false)
@@ -279,6 +304,7 @@ priv fn server_settings(p: Palette, activity: protocol.Activity, mut v: ui.View<
             button(p, mut v, "backup", "Back up now", 114.0, .Manage(.Edit(.Backup)), false)
         }
     }
+    lookup_panel(p, mut v, width, activity.auto_posters, .Manage(.Edit(.AutoPosters(!activity.auto_posters))), activity.posters_managed)
     plugin_settings(p, activity, mut v, width)
     settings_heading(p, mut v, "folders", "Media folders")
     if activity.folders.is_empty() { settings_text(p, mut v, "empty", "No folders configured.") }

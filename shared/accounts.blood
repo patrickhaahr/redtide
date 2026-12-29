@@ -53,12 +53,19 @@ pub struct Folder {
 pub struct Activity {
     pub folders: Vec<Folder>
     pub plugins: Vec<Plugin> = []
+    pub auto_posters: bool = false
+    pub posters_managed: bool = false
     pub scanning: bool
     pub last_scan: i64
     pub last_backup: i64
     pub database_bytes: u64
     pub backup_failed: bool
     pub scan_failed: bool
+}
+
+@derive(Copy, std.Json)
+pub struct LookupToggle {
+    pub enabled: bool
 }
 
 @derive(std.Json)

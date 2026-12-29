@@ -4,6 +4,7 @@ Package {
     ffi: Ffi { symbols: ["umask"] }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     deps: [
+        Dep { name: "online", caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }
         Dep { name: "media", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "protocol" }

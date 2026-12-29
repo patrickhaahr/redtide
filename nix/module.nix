@@ -13,7 +13,12 @@ in
 {
   options.services.redtide = {
     enable = lib.mkEnableOption "the private Redtide media library";
-    autoPosters = lib.mkEnableOption "automatic online poster lookups by movie or show title or IMDb ID";
+    autoPosters = lib.mkOption {
+      type = lib.types.nullOr lib.types.bool;
+      default = null;
+      example = true;
+      description = "Automatically look up posters and metadata by title and year or IMDb ID. Null lets the administrator change the saved setting.";
+    };
     package = lib.mkOption {
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.redtide;
@@ -53,7 +58,7 @@ in
       description = "Redtide private media library";
       environment.REDTIDE_ALLOW_SIGNUPS =
         if cfg.allowSignups == null then "" else lib.boolToString cfg.allowSignups;
-      environment.REDTIDE_AUTO_POSTERS = lib.boolToString cfg.autoPosters;
+      environment.REDTIDE_AUTO_POSTERS = lib.mkIf (cfg.autoPosters != null) (lib.boolToString cfg.autoPosters);
       wantedBy = [ "default.target" ];
       unitConfig = {
         ConditionUser = cfg.user;

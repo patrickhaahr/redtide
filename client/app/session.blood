@@ -204,6 +204,7 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
         } else { close(mut m, .Failed) }
         return
     }
+    if lookup_response(mut m, id, status) { return }
     if preference_response(mut m, id, status) { return }
     if poster_response(mut m, id, status, body) { return }
     if settings_response(mut m, id, status, body) { return }

@@ -95,6 +95,7 @@ priv fn schema() -> Vec<sql.Migration> {
             name: "poster_images"
             up: "ALTER TABLE posters RENAME COLUMN jpeg TO bytes;"
         }
+        sql.Migration { version: 13, name: "online_library", up: online_schema() }
     ]
 }
 

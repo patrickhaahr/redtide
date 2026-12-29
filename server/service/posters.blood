@@ -49,17 +49,6 @@ priv fn poster_info(subject: storage.PosterSubject, automatic: bool) -> media.Tr
     response(http.Response.json(200, data))
 }
 
-priv fn poster_label(item: protocol.PosterMatch) -> str {
-    if item.year == 0 { return item.title.clone() }
-    "${item.title} (${item.year})"
-}
-
-priv fn valid_query(query: str) -> bool {
-    !query.is_empty() && query.len <= 240 && !query.starts_with("/") && !query.contains("\\")
-        && !query.contains("://") && !query.contains("../")
-        && !query.contains("\n") && !query.contains("\r") && !query.contains("\x00")
-}
-
 priv fn cached_choice(state: Maintenance, imdb: str) -> Option<storage.Poster> {
     state.choices.with { mut choices =>
         for choice in choices {
@@ -69,22 +58,22 @@ priv fn cached_choice(state: Maintenance, imdb: str) -> Option<storage.Poster> {
     }
 }
 
-priv fn load_choice(state: Maintenance, item: protocol.PosterMatch, deadline: u64) -> Lookup needs { std.sys.Process, std.sys.Clock } {
+priv fn load_choice(state: Maintenance, item: protocol.PosterMatch, deadline: u64) -> online.Lookup needs { std.sys.Process, std.sys.Clock } {
     if cached_choice(state, item.imdb) is .Some(image) { return .Found(move image) }
-    download_poster(item.imdb, poster_label(item), "chosen", deadline)
+    online.download_poster(item.imdb, online.poster_label(item), "chosen", deadline)
 }
 
 priv fn search_choices(state: Maintenance, query: str, series: bool) -> media.Transfer
     needs { std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let deadline = std.sys.Clock.now().saturating_add(10_000_000_000)
-    let items = poster_search(query, series, deadline) ?? return status(502)
+    let items = online.poster_search(query, series, deadline) ?? return status(502)
     if items.len() > 8 { items.truncate(8) }
     let results: Vec<protocol.PosterMatch> = []
     let failed = false
     let next = 0u64
     while next < items.len() {
         scope {
-            let batch: Vec<std.tasks.Task<Lookup, std.tasks.NoError>> = []
+            let batch: Vec<std.tasks.Task<online.Lookup, std.tasks.NoError>> = []
             let end = std.num.min(items.len(), next + 4)
             for i in next..end {
                 let job = fork { load_choice(state, items[i], deadline) }
@@ -126,7 +115,7 @@ priv fn poster_api(req: http.Request, path: str, digest: str, state: Maintenance
             return poster_reply(move image.bytes)
         }
         let id = item_id(path, "/api/posters/") ?? return status(404)
-        return poster_info(storage.poster_subject(id)? ?? return status(404), state.auto_posters)?
+        return poster_info(storage.poster_subject(id)? ?? return status(404), storage.fetch_enabled(state.auto_posters)?)?
     }
     if !(req.method() is .Post) { return status(405) }
     let (id, action) = if item_id(path, "/api/posters/search/") is .Some(id) { (id, Edit.Search) }
@@ -139,7 +128,7 @@ priv fn poster_api(req: http.Request, path: str, digest: str, state: Maintenance
         .Search => {
             let input = req.json<protocol.PosterQuery>() ?? return status(400)
             let query = input.query.trim()
-            if !valid_query(query) { return status(400) }
+            if !online.valid_query(query) { return status(400) }
             if state.searching.swap(true, .AcqRel) { return status(429) }
             defer state.searching.store(false, .Release)
             return search_choices(state, query, subject.series)
@@ -168,5 +157,5 @@ priv fn poster_api(req: http.Request, path: str, digest: str, state: Maintenance
         .Reset => .None
     }
     if !storage.edit_poster(digest, subject, change)? { return status(409) }
-    poster_info(subject, state.auto_posters)?
+    poster_info(subject, storage.fetch_enabled(state.auto_posters)?)?
 }

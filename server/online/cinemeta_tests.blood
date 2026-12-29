@@ -1,4 +1,4 @@
-namespace redtide
+namespace online
 
 test "matching requires exactly one compatible title and year across the catalog date range" {
     for year in 1888u32..2101u32 {
@@ -21,5 +21,22 @@ test "matching requires exactly one compatible title and year across the catalog
             let found = best_match(item.title, 0, single) ?? { assert false; return }
             assert found.imdb == item.imdb
         }
+    }
+}
+
+test "numeric and string ratings agree across every tenth despite malformed sibling entries" {
+    for tenth in 1u32..101u32 {
+        let n = "${tenth / 10}.${tenth % 10}"
+        let raw = """
+            {"meta":{"id":"tt1234567","type":"series","imdbRating":"$n","cast":[null,"Ada","Ada",0],
+            "videos":[null,{"season":-5,"episode":1},{"season":1,"episode":$tenth,"rating":$n,"name":"Part $tenth"}]}}
+        """
+        let data = std.bytes.of_str(raw)
+        assert read_metadata(data.view_of(), "tt2345678", "series") is .Miss
+        assert read_metadata(data.view_of(), "tt1234567", "movie") is .Miss
+        let .Found(series) = read_metadata(data.view_of(), "tt1234567", "series") else { assert false; return }
+        assert series.cast == "Ada" && series.rating == "$n/10" && series.episodes.len() == 1
+        let episode = series.episodes[0]
+        assert episode.episode == tenth && episode.title == "Part $tenth" && episode.rating == series.rating
     }
 }
