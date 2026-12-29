@@ -167,12 +167,13 @@ priv fn now_playing(m: Model, mut v: ui.View<Msg>, index: u64, width: f32, heigh
     let pad = std.num.min(42.0, width * 0.06)
     let content = width - 2.0 * pad
     let tall = height >= 420.0
-    let info = if item.series.is_empty() { feature_metadata(item, Tile { index }) } else { "${episode_code(item)}   /   ${item.series}" }
+    let columns = (content / 8.6).to_u64()
+    let meta = if item.series.is_empty() { feature_metadata(item, Tile { index }, columns) }
+        else { ui.tokens.fit("${episode_code(item)}   /   ${item.series}", columns, .Right) }
     v.col("transport", ui.Box {
         h: .Fill, justify: .SpaceBetween, pad: ui.Insets.xy(pad, if tall { 36.0 } else { 20.0 })
     }) { mut v =>
         v.col("track", ui.Box { gap: if tall { 12.0 } else { 6.0 } }) { mut v =>
-            let meta = ui.tokens.fit(info, (content / 8.6).to_u64(), .Right)
             v.text_box("meta", meta, .Fill, .Hug, label(mut v, 13.0, ui.FACE_MONO, p.accent))
             let size: f32 = if tall { 34.0 } else { 27.0 }
             display_title(m, mut v, item.title, content, size, true)

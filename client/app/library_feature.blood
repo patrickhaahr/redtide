@@ -66,17 +66,18 @@ priv fn feature_actions(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32) {
     }
 }
 
-priv fn feature_metadata(item: protocol.Video, tile: Tile) -> str {
+priv fn feature_metadata(item: protocol.Video, tile: Tile, columns: u64, home: bool = false) -> str {
     let text = if item.series.is_empty() { "MOVIE" } else { "SERIES" }
-    let date = movie_date(item)
-    if !date.is_empty() { text.push("   ·   $date") }
-    if !item.rating.is_empty() { text.push("   ·   ${item.rating}") }
-    if tile.episodes > 0 {
-        text.push("   ·   ${std.text.upper(episode_count(tile.episodes))}")
-    } else if !item.format.is_empty() {
-        text.push("   ·   ${std.text.upper(item.format)}")
+    let gap = if columns < 56 { " · " } else if home { "    ·    " } else { "   ·   " }
+    let date = if (home || columns < 30) && item.year != 0 { "${item.year}" } else { movie_date(item) }
+    if !date.is_empty() { text.push("$gap$date") }
+    if !item.rating.is_empty() { text.push("$gap${item.rating}") }
+    let extra = if tile.episodes > 0 { std.text.upper(episode_count(tile.episodes)) }
+        else if !home { std.text.upper(item.format) } else { "" }
+    if !extra.is_empty() && ui.tokens.str_width_with("$text$gap$extra", .Unicode) <= columns {
+        text.push("$gap$extra")
     }
-    text
+    ui.tokens.fit(text, columns, .Right)
 }
 
 priv fn feature_status(item: protocol.Video) -> str {
@@ -91,17 +92,6 @@ priv fn feature_status(item: protocol.Video) -> str {
 
 priv fn split_feature(width: f32, height: f32) -> bool {
     width >= 760.0 || (width >= 600.0 && height < 460.0)
-}
-
-priv fn headline(m: Model, tile: Tile) -> str {
-    let item = m.library.items[tile.index]
-    if !home_screen(m.browse) { return feature_metadata(item, tile) }
-    let text = if item.series.is_empty() { "MOVIE" } else { "SERIES" }
-    let date = if item.year != 0 { "${item.year}" } else { movie_date(item) }
-    if !date.is_empty() { text.push("    ·    $date") }
-    if !item.rating.is_empty() { text.push("    ·    ${item.rating}") }
-    if tile.episodes != 0 { text.push("    ·    ${std.text.upper(episode_count(tile.episodes))}") }
-    text
 }
 
 priv fn preview_text(text: str, width: u64, lines: u64) -> str {
@@ -158,7 +148,7 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
             gap: if wide && !short { 15.0 } else { 8.0 }
             pad: ui.Insets { left: 0.0, right: 0.0, top, bottom: 0.0 }
         }) { mut v =>
-            let meta = ui.tokens.fit(headline(m, tile), (width / 8.0).to_u64(), .Right)
+            let meta = feature_metadata(item, tile, (width / 8.0).to_u64(), home)
             v.text_box("meta", meta, .Fill, .Hug, label(mut v, 13.0, ui.FACE_SEMIBOLD, p.accent))
             display_title(m, mut v, title, width, size, home)
             if !status.is_empty() {

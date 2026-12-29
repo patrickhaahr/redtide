@@ -325,3 +325,21 @@ test "short landscape phones expose the primary action" {
         assert box.y + box.h <= 320.0 && box.w >= 44.0 && box.h >= 44.0
     }
 }
+
+test "featured titles keep full ratings and whole fields at every compact and desktop width" {
+    let m = mixed_library()
+    for i in 0..2u64 {
+        m.library.items[i].released = "2026-04-17"
+        m.library.items[i].year = 2026
+        m.library.items[i].rating = "10.0/10"
+        m.library.items[i].format = "MKV"
+        let tile = Tile { index: i, episodes: 123 * i }
+        for state in 0..2u64 {
+            for columns in 30..97u64 {
+                let line = feature_metadata(m.library.items[i], tile, columns, state == 0)
+                assert ui.tokens.str_width_with(line, .Unicode) <= columns
+                assert line.contains("10.0/10") && line.contains("2026") && !line.contains("…")
+            }
+        }
+    }
+}
