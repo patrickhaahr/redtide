@@ -237,13 +237,17 @@ test "library publishes cleaned movie and episode names sorted by show, season a
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         rescan([
-            File { path: "movies/Lumen (2021)/Lumen.2021.1080p.WEB-DL.x264-GROUP.MP4", title: "Lumen.2021.1080p.WEB-DL.x264-GROUP", identity: "movie" },
+            File {
+                path: "movies/Lumen (2021)/Lumen.2021.1080p.WEB-DL.x264-GROUP.MP4", title: "Lumen.2021.1080p.WEB-DL.x264-GROUP"
+                identity: "movie", details: "{\"description\":\"An older synopsis\"}"
+            },
             File { path: "shows/Åben (2018)/Season 2/Åben.S02E10.Closing.Night.720p.WEBRip.mkv", title: "Åben.S02E10.Closing.Night.720p.WEBRip", identity: "later" },
             File { path: "shows/Åben (2018)/Season 2/[Group]Åben_-_02_(10bit_BD1080p_x265).mkv", title: "[Group]Åben_-_02_(10bit_BD1080p_x265)", identity: "earlier" }
         ])?
         let rows = list(1)?
         assert rows.len() == 3
         assert rows[0].title == "Lumen" && rows[0].year == 2021 && rows[0].format == "mp4" && rows[0].series.is_empty()
+        assert rows[0].description == "An older synopsis" && rows[0].cast.is_empty() && rows[0].rating.is_empty()
         assert rows[1].series == "Åben" && rows[1].season == 2 && rows[1].episode == 2 && rows[1].title == "Episode 2"
         assert rows[2].series == "Åben" && rows[2].season == 2 && rows[2].episode == 10 && rows[2].title == "Closing Night"
         assert rows[2].format == "mkv" && rows[2].year == 2018

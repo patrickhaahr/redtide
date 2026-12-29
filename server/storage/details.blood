@@ -19,6 +19,8 @@ pub struct Details {
     pub series_year: u32 = 0
     pub poster: str = ""
     pub fanart: str = ""
+    pub cast: str = ""
+    pub rating: str = ""
 }
 
 priv fn read_details(raw: str) -> Details {

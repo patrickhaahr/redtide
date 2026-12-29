@@ -44,6 +44,15 @@ priv fn nfo_field(mut details: storage.Details, tags: [str], attr: str, value: s
     }
 }
 
+priv fn score(value: str, scale: str) -> Option<str> {
+    if value.len > 32 || scale.len > 32 { return .None }
+    let points = std.num.parse_f64(value) ?? return .None
+    let maximum = std.num.parse_f64(scale) ?? return .None
+    if !(points > 0.0 && points <= maximum && maximum >= 1.0 && maximum <= 100.0) { return .None }
+    let tenths = std.f64.round(points * 100.0 / maximum).to_u32()
+    .Some("${tenths / 10}.${tenths % 10}/10")
+}
+
 priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
     let scanner = xml.Scanner.with_options(xml.Options { max_attributes: 64 })
     scanner.push(bytes)
@@ -51,6 +60,9 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
     let tags: Vec<str> = []
     let value = ""
     let attr = ""
+    let actors: Vec<str> = []
+    let scale = "10"
+    let preferred = false
     let closed = false
     let result = storage.Details {}
     loop {
@@ -70,11 +82,27 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
                     let key = if name == "thumb" { "aspect" } else { "type" }
                     attr = if token.attr(bytes, key) is .Some(a) { a.value(bytes) } else { "" }
                 }
-                if tags.len() == 3 && tags[1] == "art" && name == "poster" { value = "" }
+                if name == "rating" && (tags.len() == 2 || (tags.len() == 3 && tags[1] == "ratings")) {
+                    scale = if token.attr(bytes, "max") is .Some(a) { a.value(bytes).trim() } else { "10" }
+                    let flag = if token.attr(bytes, "default") is .Some(a) { a.value(bytes) } else { "" }
+                    preferred = flag.eq_ignore_ascii_case("true") || flag == "1"
+                }
+                if tags.len() == 3 && ((tags[1] == "art" && name == "poster") || (tags[1] == "actor" && name == "name")) {
+                    value = ""
+                }
+                if tags.len() == 4 && tags[1] == "ratings" && tags[2] == "rating" && name == "value" { value = "" }
             }
             .EndTag => {
                 if tags.is_empty() || !std.bytes.eq(token.qualified(bytes), tags[tags.len() - 1]) { return .None }
-                if tags.len() == 2 || (tags.len() == 3 && tags[1] == "art" && tags[2] == "poster") {
+                if tags.len() == 3 && tags[1] == "actor" && tags[2] == "name" && actors.len() < 6 {
+                    let name = std.text.join(value[0..value.floor_char_boundary(96)].split_whitespace(), " ")
+                    if !name.is_empty() && !actors.contains(name) { actors.push(move name) }
+                } else if (tags.len() == 2 && tags[1] == "rating")
+                    || (tags.len() == 4 && tags[1] == "ratings" && tags[2] == "rating" && tags[3] == "value") {
+                    if (preferred || result.rating.is_empty()) && score(value.trim(), scale) is .Some(rating) {
+                        result.rating = move rating
+                    }
+                } else if tags.len() == 2 || (tags.len() == 3 && tags[1] == "art" && tags[2] == "poster") {
                     nfo_field(mut result, tags.view_of(), attr, value.trim())
                 }
                 let _ = tags.pop() ?? return .None
@@ -93,6 +121,7 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
         }
     }
     if !closed { return .None }
+    result.cast = std.text.join(actors, ", ")
     .Some(move result)
 }
 
@@ -118,6 +147,8 @@ priv fn inherit_details(mut result: storage.Details, files: Sidecars, dir: str, 
         result.poster = indexed_image(files, std.path.join(dir, source.poster), mut checks)
     }
     if result.description.is_empty() { result.description = source.description.clone() }
+    if result.cast.is_empty() { result.cast = source.cast.clone() }
+    if result.rating.is_empty() { result.rating = source.rating.clone() }
     if result.year == 0 {
         result.year = source.year
         result.released = source.released.clone()
@@ -145,6 +176,7 @@ priv fn local_details(files: Sidecars, path: str, mut checks: ImageChecks) -> st
     if result.poster.is_empty() { result.poster = indexed_art(files, path, true, mut checks) }
     result.fanart = indexed_art(files, path, false, mut checks)
     if result.title.is_empty() && result.series.is_empty() && result.description.is_empty() && result.year == 0
+        && result.cast.is_empty() && result.rating.is_empty()
         && result.imdb.is_empty() && result.poster.is_empty() && result.fanart.is_empty() { return "" }
     std.json.encode(result)
 }

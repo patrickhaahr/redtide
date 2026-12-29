@@ -70,6 +70,7 @@ priv fn feature_metadata(item: protocol.Video, tile: Tile) -> str {
     let text = if item.series.is_empty() { "MOVIE" } else { "SERIES" }
     let date = movie_date(item)
     if !date.is_empty() { text.push("   ·   $date") }
+    if !item.rating.is_empty() { text.push("   ·   ${item.rating}") }
     if tile.episodes > 0 {
         text.push("   ·   ${std.text.upper(episode_count(tile.episodes))}")
     } else if !item.format.is_empty() {
@@ -98,6 +99,7 @@ priv fn headline(m: Model, tile: Tile) -> str {
     let text = if item.series.is_empty() { "MOVIE" } else { "SERIES" }
     let date = if item.year != 0 { "${item.year}" } else { movie_date(item) }
     if !date.is_empty() { text.push("    ·    $date") }
+    if !item.rating.is_empty() { text.push("    ·    ${item.rating}") }
     if tile.episodes != 0 { text.push("    ·    ${std.text.upper(episode_count(tile.episodes))}") }
     text
 }
@@ -172,6 +174,9 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
             }
             feature_actions(m, mut v, tile, width)
             if home { feature_steps(m, mut v, width) }
+            if !home && !item.cast.is_empty() {
+                wrapped_text(mut v, "cast", "Starring  ${item.cast}", (width / 9.3).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
+            }
             if !home && !item.description.is_empty() {
                 wrapped_text(mut v, "synopsis", item.description, (width / 9.3).to_u64(), v.style(ui.Style {
                     font: ui.Font { line_height: 23.0, ..ui.Font.sized(16.0, ui.FACE_REGULAR) }, color: .Some(p.muted)

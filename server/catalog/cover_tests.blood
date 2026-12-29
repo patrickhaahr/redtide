@@ -1,0 +1,200 @@
+namespace catalog
+
+test "a movie scan prefers its NFO poster and retains conventional artwork after the poster disappears" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-movie-art")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/library.db"
+        let root = "${temp.path()}/media"
+        let folder = "$root/movies/Orbit"
+        std.sys.Fs.make_dir_all("$folder/art")?
+        std.sys.write_text("$folder/film.mp4", "movie")?
+        std.sys.write_text("$folder/movie.nfo", """
+            <movie>
+                <uniqueid type="tmdb">tt9999999</uniqueid>
+                <id>tt1234567</id>
+                <thumb>poster.jpg</thumb>
+                <thumb aspect="poster">art/Night &amp; Day.WEBP</thumb>
+                <thumb aspect="banner">banner.jpg</thumb>
+            </movie>
+        """)?
+        std.sys.write_text("$folder/film.nfo", "<movie><uniqueid type='imdb'>tt01234567</uniqueid></movie>")?
+        std.sys.Fs.write("$folder/art/Night & Day.WEBP", b"RIFF1234WEBPcustom")?
+        std.sys.Fs.write("$folder/film-poster.jpeg", b"\xff\xd8\xffnear")?
+        std.sys.Fs.write("$folder/poster.jpg", b"\xff\xd8\xffshared")?
+        std.sys.Fs.write("$folder/film.fanart.png", b"\x89PNG\r\n\x1a\nwide")?
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            scan(root)?
+            let file = storage.snapshot()?.files[0]
+            let details = std.json.decode<storage.Details>(file.details)?
+            assert details.imdb == "tt01234567" && details.series_year == 0
+            assert details.poster == "movies/Orbit/art/Night & Day.WEBP"
+            assert details.fanart == "movies/Orbit/film.fanart.png"
+            let poster = cover(root, file.path, true, file.details) ?? { assert false; return }
+            defer std.sys.Fs.close_quiet(move poster)
+            assert std.bytes.eq(std.sys.Fs.read_regular_bounded_fd(poster, 32)?.view_of(), b"RIFF1234WEBPcustom")
+            let wide = cover(root, file.path, false, file.details) ?? { assert false; return }
+            defer std.sys.Fs.close_quiet(move wide)
+            assert std.bytes.eq(std.sys.Fs.read_regular_bounded_fd(wide, 32)?.view_of(), b"\x89PNG\r\n\x1a\nwide")
+            std.sys.Fs.remove("$folder/art/Night & Day.WEBP")?
+            let missing = cover(root, file.path, true, file.details) ?? { assert false; return }
+            defer std.sys.Fs.close_quiet(move missing)
+            assert std.bytes.eq(std.sys.Fs.read_regular_bounded_fd(missing, 32)?.view_of(), b"\xff\xd8\xffnear")
+            std.sys.Fs.remove("$folder/film.nfo")?
+            std.sys.Fs.remove("$folder/movie.nfo")?
+            scan(root)?
+            let plain = storage.find(file.id)? ?? fail sql.Error.NotFound
+            assert std.json.decode<storage.Details>(plain.details)?.poster == "movies/Orbit/film-poster.jpeg"
+            let fallback = cover(root, file.path, true, plain.details) ?? { assert false; return }
+            defer std.sys.Fs.close_quiet(move fallback)
+            assert std.bytes.eq(std.sys.Fs.read_regular_bounded_fd(fallback, 32)?.view_of(), b"\xff\xd8\xffnear")
+            std.sys.write_text("$folder/film-poster.jpeg", "not a JPEG")?
+            let inherited = cover(root, file.path, true, plain.details) ?? { assert false; return }
+            defer std.sys.Fs.close_quiet(move inherited)
+            assert std.bytes.eq(std.sys.Fs.read_regular_bounded_fd(inherited, 32)?.view_of(), b"\xff\xd8\xffshared")
+        }
+    }
+}
+
+test "show NFO posters and IMDb ids belong to the show while episode dates stay local" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-show-art")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let folder = "$root/shows/Coast"
+        std.sys.Fs.make_dir_all("$folder/S02")?
+        std.sys.write_text("$folder/S02/E01.mkv", "episode")?
+        std.sys.write_text("$folder/S02/E01.nfo", """
+            <episodedetails><imdbid>tt4444444</imdbid><aired>2026-04-04</aired></episodedetails>
+        """)?
+        std.sys.write_text("$folder/tvshow.nfo", """
+            <tvshow>
+                <id>tt1234567</id><year>2025</year><premiered>2023-02-01</premiered>
+                <art><fanart>wide.png</fanart><poster>series.png</poster></art>
+            </tvshow>
+        """)?
+        std.sys.Fs.write("$folder/series.png", b"\x89PNG\r\n\x1a\nshow")?
+        std.sys.Fs.write("$folder/S02/series.png", b"\x89PNG\r\n\x1a\nother")?
+        std.sys.Fs.write("$folder/S02/E01-poster.jpg", b"\xff\xd8\xffstill")?
+        let episode = discover(root)?.files[0]
+        let info = std.json.decode<storage.Details>(episode.details)?
+        assert info.imdb == "tt1234567" && info.series_year == 2023 && info.year == 2026
+        assert info.poster == "shows/Coast/series.png"
+        let poster = cover(root, episode.path, true, episode.details) ?? { assert false; return }
+        defer std.sys.Fs.close_quiet(move poster)
+        assert std.bytes.eq(std.sys.Fs.read_regular_bounded_fd(poster, 32)?.view_of(), b"\x89PNG\r\n\x1a\nshow")
+        std.sys.write_text("$folder/tvshow.nfo", "<tvshow><imdbid>tt7654321</imdbid><year>2021</year><thumb>series.png</thumb></tvshow>")?
+        let thumb = std.json.decode<storage.Details>(discover(root)?.files[0].details)?
+        assert thumb.poster == info.poster && thumb.imdb == "tt7654321" && thumb.series_year == 2021
+        std.sys.Fs.remove("$folder/tvshow.nfo")?
+        let alone = std.json.decode<storage.Details>(discover(root)?.files[0].details)?
+        assert alone.imdb.is_empty() && alone.series_year == 0 && alone.year == 2026
+        assert alone.poster == "shows/Coast/S02/E01-poster.jpg"
+    }
+}
+
+test "only nearby regular files and valid movie identifiers qualify as NFO artwork metadata" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-art-bounds")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let folder = "$root/movies/Orbit"
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text("$folder/Orbit.mp4", "film")?
+        std.sys.Fs.write("$root/movies/private.png", b"\x89PNG\r\n\x1a\nprivate")?
+        std.sys.Fs.write("$folder/actor.jpg", b"\xff\xd8\xffactor")?
+        std.sys.Fs.symlink("$root/movies/private.png", "$folder/link.png")?
+        std.sys.Fs.symlink("$root/movies", "$folder/linked")?
+        for path in ["../private.png", "/movies/private.png", "https://example.invalid/a.png", "link.png", "linked/private.png", "absent.jpg"] {
+            std.sys.write_text("$folder/movie.nfo", """
+                <movie>
+                    <id>tt123</id><imdbid>tt123456X</imdbid><uniqueid type="tvdb">tt5555555</uniqueid>
+                    <thumb aspect="banner">actor.jpg</thumb><actor><thumb>actor.jpg</thumb></actor>
+                    <thumb aspect="poster">$path</thumb>
+                </movie>
+            """)?
+            assert discover(root)?.files[0].details.is_empty()
+        }
+        std.sys.write_text("$folder/movie.nfo", "<movie><thumb>actor.jpg</thumb></movie>")?
+        let movie = discover(root)?.files[0]
+        std.sys.Fs.remove("$folder/actor.jpg")?
+        std.sys.Fs.symlink("$root/movies/private.png", "$folder/actor.jpg")?
+        let linked = std.json.encode(storage.Details { poster: "movies/Orbit/linked/private.png" })
+        let traversal = std.json.encode(storage.Details { poster: "movies/Orbit/../private.png" })
+        for details in [movie.details.clone(), linked, traversal] {
+            if move cover(root, movie.path, true, details) is .Some(file) {
+                std.sys.Fs.close_quiet(move file)
+                assert false
+            }
+        }
+    }
+}
+
+test "library artwork belongs to one film or a matching title and never to every item in a collection" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-collection-art")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        std.sys.write_text("$root/Orbit.mp4", "first")?
+        std.sys.Fs.write("$root/cover.jpg", b"\xff\xd8\xffsingle")?
+        assert std.json.decode<storage.Details>(discover(root)?.files[0].details)?.poster == "cover.jpg"
+        std.sys.write_text("$root/Luna.mkv", "second")?
+        std.sys.Fs.write("$root/Luna-poster.jpg", b"\xff\xd8\xffnamed")?
+        std.sys.Fs.make_dir_all("$root/movies")?
+        std.sys.write_text("$root/movies/Sky.mp4", "third")?
+        std.sys.Fs.write("$root/movies/poster.jpg", b"\xff\xd8\xffmovies")?
+        std.sys.Fs.make_dir_all("$root/shows")?
+        std.sys.write_text("$root/shows/Coast.mkv", "fourth")?
+        std.sys.Fs.write("$root/shows/folder.jpg", b"\xff\xd8\xffshows")?
+        let files = discover(root)?.files
+        assert files.len() == 4
+        for file in files {
+            if file.path == "Luna.mkv" {
+                assert std.json.decode<storage.Details>(file.details)?.poster == "Luna-poster.jpg"
+                continue
+            }
+            assert file.details.is_empty()
+            if move cover(root, file.path, true) is .Some(image) {
+                std.sys.Fs.close_quiet(move image)
+                assert false
+            }
+        }
+    }
+}
+
+test "a series scan opens each referenced image once and leaves unrelated artwork alone" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-art-reads")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let show = "$root/shows/Coast"
+        std.sys.Fs.make_dir_all("$show/S01")?
+        std.sys.write_text("$show/S01/E01.mkv", "first")?
+        std.sys.write_text("$show/S01/E02.mkv", "second")?
+        std.sys.write_text("$show/tvshow.nfo", "<tvshow><thumb>broken.png</thumb></tvshow>")?
+        std.sys.write_text("$show/broken.png", "corrupt header")?
+        std.sys.Fs.write("$show/poster.jpg", b"\xff\xd8\xffseries")?
+        std.sys.Fs.write("$show/actor.webp", b"RIFF1234WEBPactor")?
+        let watch = std.sys.pal_watch_linux_open()?
+        defer std.sys.pal_watch_linux_close(watch.ifd, watch.ep)
+        let open_and_close = 0x30u32
+        let broken = std.sys.pal_watch_linux_add_watch(watch.ifd, "$show/broken.png", open_and_close)
+        let poster = std.sys.pal_watch_linux_add_watch(watch.ifd, "$show/poster.jpg", open_and_close)
+        assert broken >= 0 && poster >= 0
+        assert std.sys.pal_watch_linux_add_watch(watch.ifd, "$show/actor.webp", open_and_close) >= 0
+        let files = discover(root)?.files
+        assert files.len() == 2
+        for file in files { assert std.json.decode<storage.Details>(file.details)?.poster == "shows/Coast/poster.jpg" }
+        let events: [u8; 128] = [0u8; 128]
+        assert std.sys.pal_watch_linux_read(watch.ifd, mut events) == 64
+        let first = std.bytes.load_u32_le(events, 0)
+        let second = std.bytes.load_u32_le(events, 32)
+        assert first != second && (first == broken.to_u32() || second == broken.to_u32())
+        assert first == poster.to_u32() || second == poster.to_u32()
+        std.sys.Fs.write("$show/broken.png", b"\x89PNG\r\n\x1a\nrepaired")?
+        for file in discover(root)?.files {
+            assert std.json.decode<storage.Details>(file.details)?.poster == "shows/Coast/broken.png"
+        }
+    }
+}

@@ -22,6 +22,8 @@ pub struct Video {
     pub available: bool = true
     pub description: str = ""
     pub released: str = ""
+    pub cast: str = ""
+    pub rating: str = ""
 }
 
 @derive(std.Json)

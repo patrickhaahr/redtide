@@ -46,6 +46,7 @@ priv fn episode_code(item: protocol.Video) -> str {
 
 priv fn matches(item: protocol.Video, query: str) -> bool {
     if query.is_empty() || std.text.lower(item.title).contains(query) { return true }
+    if !item.cast.is_empty() && item.cast.lower().contains(query) { return true }
     if item.year != 0 && "${item.year}".contains(query) { return true }
     if !item.released.is_empty() && item.released.contains(query) { return true }
     !item.series.is_empty() && std.text.lower("${item.series} ${episode_code(item)}").contains(query)
