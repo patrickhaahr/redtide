@@ -66,6 +66,20 @@ deploy:
     systemctl --user enable redtide.service
     systemctl --user restart redtide.service
 
+showcase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p out/showcase
+    cp -R design/library/. out/showcase/
+    for metadata in out/showcase/*/*.nfo; do
+        [[ "${metadata##*/}" != tvshow.nfo ]] || continue
+        video="${metadata%.nfo}.mp4"
+        [[ ! -s "$video" ]] || continue
+        ffmpeg -v error -nostdin -y -loop 1 -framerate 10 -i "${metadata%/*}/fanart.webp" -f lavfi -i anullsrc=r=48000:cl=stereo -t 128 \
+            -vf scale=1280:720 -pix_fmt yuv420p -c:v libx264 -threads 4 -preset veryfast -tune stillimage -g 50 -crf 20 -c:a aac -movflags +faststart "$video.part.mp4"
+        mv "$video.part.mp4" "$video"
+    done
+
 fixture:
     mkdir -p out/library
     test -e out/library/Orbit.mp4 || ffmpeg -hide_banner -loglevel error -nostdin -n -f lavfi -i testsrc2=size=960x540:rate=24 -f lavfi -i sine=frequency=420:sample_rate=48000 -t 128 -af volume=0.07 -c:a aac -c:v libx264 -threads 6 -preset veryfast -crf 22 -pix_fmt yuv420p -g 48 -movflags +faststart out/library/Orbit.mp4
