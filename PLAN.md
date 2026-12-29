@@ -8,6 +8,7 @@ Use Blood for the application, including the browser bridge. Share the UI and pl
 
 | Area | Delivered |
 | --- | --- |
+| Desktop | [Local folders](README.md#watch-local-folders), offline NFO and artwork, in-app playback, private history and a switch to the server library |
 | Accounts | Viewer registration, saved signup policy with deployment overrides, persistent sessions, account management and isolated history |
 | Player | Audio selection, embedded captions and SRT/ASS/SSA sidecars, subtitle timing, volume, mute, speed, keyboard and fullscreen controls |
 | Subtitles | Auto burns styled and supported bitmap tracks on the server. Client and Server overrides persist per viewer. A failed burn retries once without captions. |

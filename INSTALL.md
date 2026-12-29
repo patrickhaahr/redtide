@@ -1,5 +1,7 @@
 # Install Redtide
 
+For a single Linux desktop, follow [Desktop only](deploy/nix.md#desktop-only) and stop there. The player can read folders directly. The rest of this checklist covers shared libraries.
+
 Use one server per library on x86-64 Linux. The server includes the browser player, media tools and the optional **Release details** plugin. All commands below and in the two guides use Nushell. Start in a Redtide Git checkout unless you already have the Docker archive and Compose file.
 
 | Host | Follow this guide | State directory |

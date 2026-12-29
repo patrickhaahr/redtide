@@ -1,6 +1,26 @@
 # Install Redtide with Nix
 
-Follow the [installation checklist](../INSTALL.md) first. Use x86-64 Linux, Nix with flakes enabled and a Git checkout. Run the package commands as the Linux account that owns the library. Replace `alex`, `/mnt/media` and `8787` with your values. The Redtide username and Linux account may differ.
+Use x86-64 Linux, Nix with flakes enabled and a Git checkout. Run the Nushell commands from the repository root.
+
+## Desktop only
+
+On a Wayland desktop with Vulkan and PipeWire or PulseAudio, launch the player as your regular user.
+
+```nu
+nix run $"git+file://(pwd)" -- --local
+```
+
+Select **Choose folder**, open a media directory, then select **Add this folder**. You can also add several folders at launch. Replace the example paths with your own.
+
+```nu
+nix run $"git+file://(pwd)" -- --local ($env.HOME | path join Videos) "/mnt/Films and TV"
+```
+
+For a development build, run `devenv shell -- just desktop` followed by `devenv shell -- ./out/redtide --local`. Both versions use the same [local profile](../README.md#watch-local-folders). To install the launcher declaratively, add the flake's `packages.x86_64-linux.redtide` to your user packages. Leave the service disabled for standalone use.
+
+## Shared library
+
+For server setup, follow the [installation checklist](../INSTALL.md) first. Run the package commands as the Linux account that owns the library. Replace `alex`, `/mnt/media` and `8787` with your values. The Redtide username and Linux account may differ.
 
 ## Build the package
 

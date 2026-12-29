@@ -1,12 +1,21 @@
 # Redtide
 
-Redtide serves a private movie and TV library to a browser, a Linux desktop or an Android phone. Search by title, browse a show by season, switch audio and captions, and continue on another screen. Each account has its own watch history and playback preferences.
+Redtide plays movies and TV shows from folders on your Linux desktop. Choose a folder, browse posters and seasons, and pick up where you left off. You can also [run a private server](#install-redtide) to share a library across a browser, Linux and Android. Each server account gets its own history and preferences.
 
 The server, clients and browser bindings are written in [Blood](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). All clients share the `pkg/ui` screens and player state. The WebAssembly build uses Emscripten's generated JavaScript runtime and Blood's upstream renderer. Native clients use libmpv. Redtide has no handwritten JavaScript, Java, Kotlin or C.
 
+## Watch local folders
+
+On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-only) and select **Choose folder**. Open a directory or paste a path, then choose **Add this folder**. For a first look, try the [fictional Pulse library](design/README.md).
+
+- **Folders** lets you add or remove locations and set autoplay. Redtide scans at launch. Use **Refresh** after adding files or reconnecting a drive. Removing a folder keeps your files and history.
+- Local playback needs no account or server. Redtide reads [artwork and NFO files](#media-and-data), searches titles and cast, and uses video frames for missing artwork. Metadata stays offline.
+- The private desktop profile lives under `$XDG_STATE_HOME/redtide`, normally `~/.local/state/redtide`. It keeps the catalog, progress and preferences in `player.sqlite` and derived images in `art/`. Local history stays separate from server accounts. Closing the window stops scanning and playback.
+- Choose **Connect to server** on the welcome screen or under **Folders**. Choose **Local folders** from sign-in or server settings to switch back. Redtide remembers the in-app choice. Launch with `redtide --local` or `redtide 8787` to open a particular source directly.
+
 ## Install Redtide
 
-Start with the [installation checklist](INSTALL.md). It covers new and existing libraries, creating the first administrator and checking the running server.
+For a shared library, start with the [installation checklist](INSTALL.md). It covers new and existing libraries, the first administrator and server checks.
 
 | Deployment | Guide |
 | --- | --- |
@@ -55,7 +64,7 @@ The desktop player needs Wayland and Vulkan, with PipeWire or PulseAudio for sou
 
 Redtide indexes MP4 and MKV files recursively. It skips hidden entries, symlinks and incomplete downloads. Use folders like `movies/Orbit (2026)/Orbit.mkv` and `shows/Coast (2026)/Season 01/Coast S01E02.mkv` for movie years and grouped seasons. Unnumbered videos keep a readable title. Renaming or moving an unchanged file within a filesystem preserves its identity when the match is unambiguous. Editing, replacing or copying it can create a new item.
 
-Redtide scans at startup and every five minutes. **Settings → Server** shows storage, recent scans, backup status and each configured folder. Use **Scan now** to pick up changes immediately. You can disable a folder without removing its watch history. Disconnected folders keep their catalog entries and are marked offline.
+The server scans at startup and every five minutes. **Settings → Server** shows storage, recent scans, backup status and each configured folder. Use **Scan now** to pick up changes immediately. You can disable a folder without removing its watch history. Disconnected folders keep their catalog entries and are marked offline.
 
 Use matching files beside the video for richer details. These examples show a movie and an episode.
 
@@ -72,11 +81,11 @@ shows/Coast/Season 01/Coast S01E01.en.forced.srt
 shows/Coast/Season 01/Coast S01E01.ja.ass
 ```
 
-Redtide reads local NFO fields including title, plot, premiere or air date, season and episode. It also recognizes `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. Keep the SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
+Redtide reads local NFO fields including title, plot, premiere or air date, season, episode, cast (`<actor><name>Iris Vale</name></actor>`) and rating (`<rating>8.6</rating>`). It also recognizes `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. See [an example movie](design/library/Afterlight/Afterlight.nfo). Keep the server SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
 
 ### Posters
 
-Open a movie or series as an administrator and select **Edit poster**. Search [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) by title or IMDb ID, then select a preview to save it. In a desktop or mobile browser, **Upload image** also accepts JPEG, PNG or WebP up to 8 MiB. A change applies to all viewers and the entire series. **Restore default** removes your choice. Refresh other open clients to see the change.
+On a shared server, open a movie or series as an administrator and select **Edit poster**. Search [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) by title or IMDb ID, then select a preview to save it. In a desktop or mobile browser, **Upload image** also accepts JPEG, PNG or WebP up to 8 MiB. A change applies to all viewers and the entire series. **Restore default** removes your choice. Refresh other open clients to see the change.
 
 Redtide uses your selection first, then local artwork, an automatic match and finally a frame from the video. For local artwork, use `poster.jpg`, `folder.png`, `cover.webp`, a matching filename such as `Orbit-poster.jpg`, or a relative NFO reference such as `<thumb aspect="poster">art/cover.jpg</thumb>`. Put series metadata in `tvshow.nfo`. Local images and media stay read-only. Redtide saves automatic matches, selections and uploads as 480 × 720 WebP images in SQLite. They are included in backups. Local artwork and video frames used as posters get WebP copies in the disk cache.
 
@@ -97,7 +106,8 @@ Place additional WASI modules in a private `plugins` folder next to the SQLite f
 | Client | Delivery |
 | --- | --- |
 | Browser | Compatible H.264 and AAC MP4 plays directly over HTTP ranges. Other supported files stream as fragmented MP4. Auto keeps source resolution where possible. Explicit limits are 480p, 720p and 1080p. |
-| Linux and Android | libmpv plays the original file over HTTP ranges unless the server is rendering subtitles. Redtide fits the video to a canvas capped at 2160p on Linux and 1080p on Android. |
+| Linux with local folders | libmpv plays the file directly. Embedded and matching external subtitles render locally. |
+| Linux and Android with a server | libmpv plays the original file over HTTP ranges unless the server is rendering subtitles. Redtide fits the video to a canvas capped at 2160p on Linux and 1080p on Android. |
 
 For a converted stream, FFmpeg copies compatible tracks when possible. A precise seek or lower resolution can require re-encoding. Video conversion tries VA-API and falls back to software H.264. The server allows three simultaneous converted streams. Media files are read-only.
 

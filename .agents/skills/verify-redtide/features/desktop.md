@@ -1,0 +1,39 @@
+# Local desktop
+
+## Sub-features
+
+Folder selection, indexing, cached artwork, direct playback, local history and switching to a shared server. Limit a run to 30 minutes. Use synthetic media and an isolated profile.
+
+## How to get to it
+
+On x86-64 Linux with Wayland and Vulkan, run the following in Nushell from the repository root. Start the regular build check first.
+
+```nu
+devenv shell -- just desktop showcase fixture-series
+let work = (mktemp -d -t redtide-local.XXXXXXXX)
+let profile = ($work | path join redtide)
+let media = (pwd | path join out showcase)
+with-env {XDG_STATE_HOME: $work} {
+    devenv shell -- ./out/redtide
+}
+```
+
+## Driving it
+
+1. Choose **Choose folder**, open the absolute showcase path and select **Add this folder**. Check the movie and show shelves, posters, two episodes of Coast and the cast and rating on Afterlight. Search for Iris Vale. Clear the query.
+2. In **Folders**, add `out/verification/library` by absolute path. Play the moving test pattern, change audio and subtitles, seek and pause. Close during playback. Reopen with the same profile. Check **Continue watching**, resume, finish and confirm the resume point clears.
+3. Cancel a removal and verify nothing changed. Remove a folder and add it back. Check history and file hashes. Rename only a disposable copy of a folder while the app is closed, then refresh with it absent and after restoring it. Check that offline entries recover.
+4. With the window closed, check that no associated scanner, media tool, listener or player remains. Inspect the database in read-only mode. Expect no account or session tables. The local profile should be private.
+5. For source changes use the separate [temporary server](../SKILL.md). Launch with the test port in place of `--local`. Switch from sign-in, settings and a connection failure to **Local folders**. Switch back through **Folders → Connect to server**. Check the port, the window size and independent histories.
+
+```nu
+^stat -c '%a %n' $profile
+sqlite3 -readonly ($profile | path join player.sqlite) ".tables"
+with-env {XDG_STATE_HOME: $work} {
+    devenv shell -- ./out/redtide --local $media
+}
+```
+
+## Gotchas
+
+Use a fresh private directory for each independent run. Verify startup with a saved library while a slow folder is being scanned. Opening a title and saving progress should work during the scan. Verify the Nix wrapper also finds FFmpeg and ffprobe outside a development shell. Keep generated clips, profiles and captures under ignored output or the temporary directory.

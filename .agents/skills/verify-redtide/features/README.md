@@ -1,7 +1,8 @@
 # Redtide journeys
 
-Use the [launch and doctor](../SKILL.md) before driving a journey. Each one can run independently in a fresh test directory.
+Use the [launch and doctor](../SKILL.md) before driving a server journey. Each journey can run independently in a fresh test directory.
 
+- [Local desktop](desktop.md) covers the picker, direct playback, offline history and switching sources without a persistent service.
 - [Library and search](library.md) covers responsive shelves, details, seasons and offline folders.
 - [Playback](playback.md) covers direct play, conversion, tracks, controls, resume and autoplay.
 - [Accounts and administration](accounts.md) covers sessions, preferences, device access and administration.

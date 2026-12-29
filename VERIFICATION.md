@@ -2,6 +2,21 @@
 
 See the [release checks](PLAN.md#release-checks) for the scope of each client and the [verification guide](.agents/skills/verify-redtide/SKILL.md) for reproduction with generated media.
 
+## Pulse and local desktop on 2026-12-29
+
+The [desktop journey](.agents/skills/verify-redtide/features/desktop.md) used private profiles, generated videos, a headless Wayland display, software Vulkan and a virtual audio sink.
+
+| Check | Observation |
+| --- | --- |
+| Builds | Blood 0.0.25 passed 217 tests with verdict caching disabled and zero lint findings. The standalone playback archive passed 13 tests. The Nix package and service checks passed. The isolated APK build passed 12 tests, signature verification and 16 KiB alignment. |
+| Local playback | The packaged player opened a pasted path, read cast and ratings, found both films starring Iris Vale and played MP4 and MKV files directly from disk. Afterlight resumed at 30.7 seconds after closing the app. Completion cleared the resume point. The desktop database had no account or session tables. |
+| Folder recovery | Two roots held 12 videos. Renaming a read-only test folder simulated a missing drive. Refresh recovered it with progress intact. Removing and re-adding it preserved the same record. Embedded English ASS and external Danish SRT both rendered. Media hashes stayed unchanged. |
+| Process lifetime | Traced local sessions made no IPv4 or IPv6 connections and opened no listeners. The player and media helpers exited on close. The Nix wrapper found FFmpeg and ffprobe outside the development environment. |
+| Shared library | The packaged Linux client paused at 56.67 seconds and mobile Chromium resumed at 56.68. A second account had independent progress. Retry recovered after a test server restart. Ardia resumed the moving fixture and saved progress on pause. |
+| Layout | Checked movie and episode pages in Chromium at 320, 360 and 390 pixels wide, 844 × 390 landscape and 1440 × 940 desktop. Checked Linux source switching at two window sizes. |
+
+This run did not exercise a physical display, speaker output or an Android device.
+
 ## Household release on 2026-12-28
 
 | Check | Observation |
