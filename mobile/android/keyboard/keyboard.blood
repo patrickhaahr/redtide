@@ -18,10 +18,10 @@ priv fn rows(page: Page) -> [str; 4] {
     }
 }
 
-priv fn keycap(mut v: ui.View<app.Msg>, label: str, active: bool) {
+priv fn keycap(p: app.Palette, mut v: ui.View<app.Msg>, label: str, active: bool) {
     let accent = active || label == "Done"
-    let fill = if accent { ui.Color.srgb(255, 119, 104, 1.0) } else { ui.Color.srgb(43, 51, 68, 1.0) }
-    let ink = if accent { ui.Color.srgb(12, 16, 26, 1.0) } else { ui.Color.srgb(250, 247, 241, 1.0) }
+    let fill = if accent { p.action } else { p.panel }
+    let ink = if accent { p.on_action } else { p.ink }
     let style = v.style(ui.Style { bg: .Some(fill), radius: 7.0 })
     v.row("cap", ui.Box { h: .Fill, style, align: .Center }) { mut v =>
         let size: f32 = if label.len() > 2 { 14.0 } else { 18.0 }
@@ -40,7 +40,8 @@ pub fn draw(m: app.Model, mut v: ui.View<app.Msg>, keys: Keyboard) {
     let bars = ui.Insets { top, bottom: 24.0, left: side, right: side }
     v.vw = width - side * 2.0
     v.vh = std.num.max(0.0, height - top - bars.bottom)
-    let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(12, 16, 26, 1.0)) })
+    let p = app.palette()
+    let style = v.style(ui.Style { bg: .Some(p.bg) })
     v.col("android", ui.Box { h: .Fill, style, pad: bars }) { mut v =>
         let .Visible { page, pressed } = keys else { app.draw(m, mut v); return }
         let height = v.height()
@@ -48,7 +49,7 @@ pub fn draw(m: app.Model, mut v: ui.View<app.Msg>, keys: Keyboard) {
         v.vh = std.num.max(0.0, height - keyboard)
         app.draw(m, mut v)
         v.vh = height
-        let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(19, 24, 36, 1.0)) })
+        let style = v.style(ui.Style { bg: .Some(p.field) })
         let width = std.num.min(680.0, v.width())
         v.col("keyboard", ui.Box { h: .Fixed(keyboard), style, align: .Center }) { mut v =>
             let lines = rows(page)
@@ -59,7 +60,7 @@ pub fn draw(m: app.Model, mut v: ui.View<app.Msg>, keys: Keyboard) {
                         let w: ui.Sizing = if label == "Space" { .Fixed(width * 0.4) }
                             else if i == 2 && label.len() > 2 { .Fixed(width / 6.0) } else { .Fill }
                         v.col(label, ui.Box { w, h: .Fill, pad: ui.Insets.all(2.0) }) { mut v =>
-                            keycap(mut v, label, v.scope_id() == pressed || (label == "Shift" && page is .Upper))
+                            keycap(p, mut v, label, v.scope_id() == pressed || (label == "Shift" && page is .Upper))
                         }
                     }
                 }

@@ -25,6 +25,7 @@ struct Shelf {
 }
 
 struct Browse {
+    spotlight: Option<i64> = .None
     location: Location = .Library
     filter: Filter = .All
     query: str = ""
@@ -143,6 +144,11 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
             if prefer_feature(items[tile.index], items[b.feature.index]) { b.feature = tile }
             if tile.episodes != 0 { b.shows.tiles.push(tile) } else { b.movies.tiles.push(tile) }
         }
+        if b.spotlight is .Some(id) {
+            if b.tiles.find_index({ tile => items[tile.index].id == id }) is .Some(at) {
+                b.feature = b.tiles[at]
+            } else { b.spotlight = .None }
+        }
         b.continuing.tiles.sort_by { a, z => items[z.index].updated_at.cmp(items[a.index].updated_at) }
     } else if b.filter is .Continue && b.location is .Library {
         b.tiles.sort_by { a, z => items[z.index].updated_at.cmp(items[a.index].updated_at) }
@@ -175,8 +181,9 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
             b.location = .Library
             b.page = 0
         }
-        .Detail(index) if index < items.len() && b.location is .Library => {
-            b.location = .Detail { index, return_page: b.page }
+        .Detail(index) if index < items.len() && !(b.location is .Series { .. }) => {
+            let from = if b.location is .Detail { return_page, .. } { return_page } else { b.page }
+            b.location = .Detail { index, return_page: from }
             b.page = 0
         }
         .Series(index) if index < items.len() && !items[index].series.is_empty() => {

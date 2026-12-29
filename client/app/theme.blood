@@ -1,0 +1,52 @@
+namespace app
+
+pub struct Palette {
+    pub bg: ui.Color
+    pub ink: ui.Color
+    muted: ui.Color
+    accent: ui.Color
+    pub action: ui.Color
+    pub on_action: ui.Color
+    pub panel: ui.Color
+    pub field: ui.Color
+    edge: ui.Color
+    radius: f32
+}
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+pub fn palette() -> Palette {
+    Palette {
+        bg: rgb(0x09090b), ink: rgb(0xfafafa), muted: rgb(0xaaaab4), accent: rgb(0xff515b)
+        action: rgb(0xd91c34), on_action: rgb(0xffffff), panel: rgb(0x212125), field: rgb(0x141417)
+        edge: rgb(0x56565e), radius: 10.0
+    }
+}
+
+pub const LOGO_SLOT: u32 = 4_000_000_001
+
+pub fn visualizer(m: Model) -> bool { m.session is .SignIn }
+
+priv fn logo(m: Model, mut v: ui.View<Msg>, size: f32) {
+    if m.web {
+        v.surface("logo", LOGO_SLOT, .Fixed(size), .Fixed(size))
+    } else if !m.logo.is_none() {
+        v.image("logo", ui.Size { w: size, h: size }, m.logo)
+    } else {
+        v.spacer("logo", .Fixed(size), .Fixed(size))
+    }
+}
+
+priv fn brand(m: Model, mut v: ui.View<Msg>) {
+    let p = palette()
+    let compact = v.width() < 400.0
+    let size: f32 = if compact { 29.0 } else { 35.0 }
+    let width: f32 = if compact { 112.0 } else { 154.0 }
+    v.row("brand", ui.Box {
+        w: .Fixed(width), h: .Fixed(44.0), align: .Center, gap: if compact { 3.0 } else { 6.0 }
+    }) { mut v =>
+        logo(m, mut v, size)
+        let point: f32 = if compact { 15.0 } else if m.web { 21.0 } else { 19.0 }
+        v.text_box("name", "Redtide", .Fill, .Hug, label(mut v, point, ui.FACE_BOLD, p.ink))
+    }
+}

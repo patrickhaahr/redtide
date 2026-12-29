@@ -1,0 +1,71 @@
+namespace web
+
+fn set_motion(mut s: State, mut js: browser.Scope, preference: browser.Value) needs { browser.Host } {
+    s.reduced = js.get(preference, c"matches") == browser.TRUE
+    s.surface.win.prefer(if s.reduced { .Reduced } else { .Full })
+    s.surface.win.invalidate()
+}
+
+@derive(Copy)
+enum Swipe {
+    Idle
+    Tracking { id: f64, x: f64, y: f64 }
+    Moved
+}
+
+fn pointer(mut s: State, mut js: browser.Scope, event: browser.Value, kind: str) -> bool needs { browser.Host } {
+    if kind == "pointermove" { return tune(mut s, mut js, event) }
+    let before = s.swipe
+    s.swipe = .Idle
+    if kind == "pointercancel" || js.get(event, c"isPrimary") != browser.TRUE { return false }
+    let point = js.read(event, c"pointerId")
+    if kind == "pointerdown" {
+        let target = js.get(event, c"target")
+        if js.read_text(target, c"tagName") != "BUTTON" || js.read(event, c"button") != 0.0 { return false }
+        let label = js.read_text(target, c"ariaLabel")
+        if label.starts_with("Open featured ") {
+            s.swipe = .Tracking { id: point, x: js.read(event, c"clientX"), y: js.read(event, c"clientY") }
+        }
+        return false
+    }
+    let .Tracking { id, x, y } = before else { return false }
+    if id != point { return false }
+    let dx = (js.read(event, c"clientX") - x).to_f32()
+    let dy = (js.read(event, c"clientY") - y).to_f32()
+    if dx.abs() > 9.0 || dy.abs() > 9.0 { s.swipe = .Moved }
+    let msg = app.swipe_pick(s.model, dx, dy) ?? return false
+    let _ = app.on(mut s.model, msg, ui.Cmds.new<app.Msg>())
+    s.surface.win.invalidate()
+    true
+}
+
+priv fn tune(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool needs { browser.Host } {
+    if !s.reactive || s.width < 1.0 { return false }
+    if js.read_text(event, c"pointerType") == "touch" {
+        let target = js.get(event, c"target")
+        let label = js.read_text(target, c"ariaLabel")
+        if label != "Move the tide" { return false }
+    }
+    let x = std.num.clamp(js.read(event, c"clientX") / s.width, 0.0, 1.0)
+    let step = (x * 100.0).to_u32()
+    if step == s.tuning { return false }
+    s.tuning = step
+    let _ = app.on(mut s.model, .Tune(x.to_f32()), ui.Cmds.new<app.Msg>())
+    s.surface.win.invalidate()
+    true
+}
+
+fn presentation(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    let reactive = !s.reduced && app.visualizer(s.model) && s.height >= 580.0
+    if reactive != s.reactive {
+        let area = js.element("controls")
+        js.set(area, c"onpointermove", if reactive { s.listener } else { browser.NULL })
+        s.reactive = reactive
+    }
+    let img = js.element("logo")
+    if s.surface.win.surface(app.LOGO_SLOT) is .Some(slot) && slot.visible {
+        let r = slot.rect
+        js.place(img, r.x, r.y, r.w, r.h)
+        js.set(img, c"hidden", browser.FALSE)
+    } else { js.set(img, c"hidden", browser.TRUE) }
+}

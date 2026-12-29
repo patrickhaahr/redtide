@@ -1,0 +1,44 @@
+namespace app
+
+priv fn tune_control(m: Model, mut v: ui.View<Msg>) {
+    v.on_click(.Tune(if m.tuning > 0.7 { 0.08 } else { m.tuning + 0.26 }))
+    v.describe_click_label("Move the tide")
+    if !m.web {
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+            if ev.kind is .Cancel { .None } else { .Some(.Tune(ev.ratio_x())) }
+        })
+    }
+}
+
+priv fn pulse(m: Model, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let tune = v.spring("swell", m.tuning, motion.SETTLE)
+    let ink = rgb(0xff2038)
+    let rise = std.num.min(320.0, h * (if w < 640.0 { 0.155 } else { 0.31 }))
+    v.canvas_static("ribbon", ui.Size { w, h }) { mut c =>
+        for i in 0..38u64 {
+            let t = i.to_f32() / 37.0
+            let start = pt(0.0, h - rise * (0.95 - 0.65 * t + 0.25 * tune))
+            let a = pt(w * 0.105, start.y - rise * (0.24 - 0.58 * t))
+            let b = pt(w * (0.19 + 0.17 * tune), h - rise * (0.08 + 0.52 * t))
+            let c1 = pt(w * (0.46 + 0.08 * tune), h - rise * (0.15 - 0.16 * t))
+            let d = pt(w * (0.67 + 0.15 * tune), h - rise * (0.36 - 0.14 * t))
+            let e = pt(w * 0.92, h - rise * (0.2 + 0.66 * t + 0.22 * (1.0 - tune)))
+            let end = pt(w, h - rise * (0.46 + 0.62 * t + 0.29 * (1.0 - tune)))
+            let line = ui.canvas.StrokeStyle { width: 1.0, ink: ink.with_alpha(0.16 + 0.5 * t) }
+            c.quad_bezier(start, a, midpoint(a, b), line)
+            c.quad_bezier(midpoint(a, b), b, midpoint(b, c1), line)
+            c.quad_bezier(midpoint(b, c1), c1, midpoint(c1, d), line)
+            c.quad_bezier(midpoint(c1, d), d, midpoint(d, e), line)
+            c.quad_bezier(midpoint(d, e), e, end, line)
+        }
+    }
+    v.col("ripple", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        v.row("water", ui.Box { h: .Fixed(std.num.clamp((h - 540.0) * 0.38, 44.0, rise)) }) { mut v =>
+            tune_control(m, mut v)
+        }
+    }
+}
+
+priv fn midpoint(a: ui.canvas.Pt, b: ui.canvas.Pt) -> ui.canvas.Pt {
+    pt((a.x + b.x) * 0.5, (a.y + b.y) * 0.5)
+}

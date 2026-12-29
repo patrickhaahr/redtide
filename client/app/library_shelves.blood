@@ -29,17 +29,21 @@ priv fn card_subtitle(item: protocol.Video, tile: Tile) -> str {
     if !item.format.is_empty() { std.text.upper(item.format) } else { "Movie" }
 }
 
+priv fn card_name(item: protocol.Video, tile: Tile) -> str {
+    if tile.episodes != 0 || item.series.is_empty() { return video_name(item) }
+    "${item.series} · ${item.title}"
+}
+
 priv fn card(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32, landscape: bool) {
+    let p = palette()
     let item = m.library.items[tile.index]
-    let name = if tile.episodes != 0 { item.series.clone() } else if item.series.is_empty() {
-        item.title.clone()
-    } else { "${item.series} · ${item.title}" }
+    let name = card_name(item, tile)
     let detail = card_subtitle(item, tile)
     let size: f32 = if width < 168.0 { 14.0 } else { 16.0 }
     let show = tile.episodes != 0
-    let resume = landscape && item.available && resumable(item)
+    let resume = landscape && !show && item.available && resumable(item)
     let action = if resume { "Resume" } else { "Open" }
-    v.col_ix(tile.index, ui.Box { w: .Fixed(width), gap: 8.0, style: navigation_style(mut v) }) { mut v =>
+    v.col_ix(tile.index, ui.Box { w: .Fixed(width), gap: 8.0, style: navigation_style(p, mut v) }) { mut v =>
         v.on_click(if show { .Series(tile.index) } else if resume { .Select(tile.index) } else { .Detail(tile.index) })
         v.describe_click_label("$action $name, $detail")
         if landscape {
@@ -47,16 +51,45 @@ priv fn card(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32, landscape: b
         } else {
             cover(m, mut v, tile.index, .Poster, width, width * 1.5)
         }
+        if tile.watched > 0 && tile.episodes != 0 {
+            position_line(p, mut v, width, tile.watched, tile.episodes)
+        }
         v.col("details", ui.Box {
             gap: 3.0, pad: ui.Insets { left: 2.0, right: 2.0, top: 0.0, bottom: 6.0 }
         }) { mut v =>
             let columns = ((width - 4.0) / (size * 0.64)).to_u64()
             let text = ui.tokens.fit(name, columns * 2, .Right)
-            wrapped_text(mut v, "name", text, columns, label(mut v, size, ui.FACE_SEMIBOLD, paper()))
-            let ink = if !item.available || resumable(item) { coral() } else { muted() }
+            wrapped_text(mut v, "name", text, columns, label(mut v, size, ui.FACE_SEMIBOLD, p.ink))
+            let ink = if !item.available || resumable(item) { p.accent } else { p.muted }
             v.text_box("info", detail, .Fill, .Hug, label(mut v, 13.0, ui.FACE_MEDIUM, ink))
         }
     }
+}
+
+priv fn position_line(p: Palette, mut v: ui.View<Msg>, width: f32, position: u64, duration: u64) {
+    let fraction = std.num.min(1.0, position.to_f32() / duration.to_f32())
+    v.canvas_static("progress", ui.Size { w: width, h: 4.0 }) { mut c =>
+        c.line(pt(0.0, 2.0), pt(width, 2.0), ui.canvas.StrokeStyle { width: 3.0, ink: p.edge.with_alpha(0.48) })
+        c.line(pt(0.0, 2.0), pt(width * fraction, 2.0), ui.canvas.StrokeStyle { width: 4.0, ink: p.accent })
+    }
+}
+
+priv fn more_movies(m: Model, mut v: ui.View<Msg>, index: u64, content: f32) {
+    let items = m.library.items
+    let picks: Vec<Tile> = []
+    let columns = columns_for(content, true)
+    for offset in 1..items.len() {
+        let next = (index + offset) % items.len()
+        if items[next].available && items[next].series.is_empty() {
+            picks.push(Tile { index: next })
+            if picks.len() == columns { break }
+        }
+    }
+    if picks.is_empty() { return }
+    let p = palette()
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(p.edge.with_alpha(0.52)) }) })
+    library_heading(p, mut v, "More movies", 21.0)
+    card_row(m, mut v, picks, 0, picks.len(), content, true)
 }
 
 priv fn columns_for(content: f32, landscape: bool) -> u64 {
@@ -76,6 +109,7 @@ priv fn card_row(m: Model, mut v: ui.View<Msg>, tiles: Vec<Tile>, from: u64, las
 }
 
 priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, filter: Filter, row: u32, content: f32) {
+    let p = palette()
     let count = row_items.tiles.len()
     if count == 0 { return }
     let name = collection_name(filter)
@@ -84,24 +118,29 @@ priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, filter: Filter, r
     let total = (count + columns - 1) / columns
     let page = std.num.min(row_items.page, total - 1)
     v.col_ix(row.to_u64(), ui.Box { gap: 8.0 }) { mut v =>
-        v.row("section", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
-            v.row("all", ui.Box { h: .Fixed(44.0), align: .Center, gap: 4.0, style: navigation_style(mut v) }) { mut v =>
+        v.row("section", ui.Box { align: .Center, gap: if content < 540.0 { 4.0 } else { 14.0 } }) { mut v =>
+            v.row("all", ui.Box { h: .Fixed(44.0), align: .Center, gap: 4.0, style: navigation_style(p, mut v) }) { mut v =>
                 v.on_click(.Filter(filter))
                 v.describe_click_label("$name, view all")
                 let size: f32 = if content < 335.0 { 16.0 } else if content < 400.0 { 17.0 } else { 22.0 }
-                v.text("heading", name, label(mut v, size, ui.FACE_BOLD, paper()))
+                v.text_box("heading", name, .Fill, .Hug, label(mut v, size, ui.FACE_BOLD, p.ink))
                 v.describe_heading()
-                icon(mut v, .Right, coral())
+                if content >= 540.0 {
+                    v.text_box("more", "View all", .Fixed(64.0), .Hug, v.style(ui.Style {
+                        font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Right), color: .Some(p.accent)
+                    }))
+                }
+                if total < 2 { icon(mut v, .Right, p.accent) }
             }
             if total > 1 {
                 if content >= 540.0 {
-                    v.text("page", "${page + 1} / $total", label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+                    v.text("page", "${page + 1} / $total", label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
                 }
                 if page > 0 {
-                    navigation_icon(mut v, "prev", "Previous in $name", .Left, .Shelf { row, page: page - 1 })
+                    navigation_icon(p, mut v, "prev", "Previous in $name", .Left, .Shelf { row, page: page - 1 })
                 }
                 if page + 1 < total {
-                    navigation_icon(mut v, "next", "Next in $name", .Right, .Shelf { row, page: page + 1 })
+                    navigation_icon(p, mut v, "next", "Next in $name", .Right, .Shelf { row, page: page + 1 })
                 }
             }
         }
@@ -109,7 +148,39 @@ priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, filter: Filter, r
     }
 }
 
+priv fn single_result(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
+    let p = palette()
+    let item = m.library.items[tile.index]
+    let title = card_name(item, tile)
+    let detail = card_subtitle(item, tile)
+    let narrow = content < 560.0
+    let gap = std.num.min(54.0, content * 0.05)
+    let cover_w = std.num.min(328.0, content * 0.42)
+    let width = std.num.min(564.0, content - cover_w - gap)
+    v.row("result", ui.Box {
+        w: .Fixed(cover_w + gap + width), gap, align: .Center, style: navigation_style(p, mut v)
+    }) { mut v =>
+        v.on_click(if tile.episodes != 0 { .Series(tile.index) } else { .Detail(tile.index) })
+        v.describe_click_label("Open $title, $detail")
+        cover(m, mut v, tile.index, .Poster, cover_w, cover_w * 1.5)
+        v.col("summary", ui.Box { gap: if narrow { 10.0 } else { 18.0 } }) { mut v =>
+            v.text_box("meta", detail, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
+            display_title(m, mut v, title, width, std.num.min(54.0, width * 0.14), true)
+            if !item.description.is_empty() {
+                let columns = (width / if narrow { 8.0 } else { 9.0 }).to_u64()
+                let text = preview_text(item.description, columns, if narrow { 3u64 } else { 5u64 })
+                wrapped_text(mut v, "description", text, columns, label(mut v, if narrow { 14.0 } else { 16.0 }, ui.FACE_REGULAR, p.muted))
+            }
+            v.row("link", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+                v.text("action", if tile.episodes != 0 { "Episodes" } else { "Details" }, label(mut v, 15.0, ui.FACE_SEMIBOLD, p.accent))
+                icon(mut v, .Arrow, p.accent)
+            }
+        }
+    }
+}
+
 priv fn grid(m: Model, mut v: ui.View<Msg>, content: f32) {
+    let p = palette()
     let landscape = m.browse.filter is .Continue
     let columns = columns_for(content, landscape)
     let first = m.browse.page * PAGE_SIZE
@@ -119,8 +190,12 @@ priv fn grid(m: Model, mut v: ui.View<Msg>, content: f32) {
     v.scroll(key, ui.Box { h: .Fill, gap: if content < 560.0 { 12.0 } else { 20.0 } }) { mut v =>
         v.row("heading", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
             let title = if m.browse.query.trim().is_empty() { collection_name(m.browse.filter) } else { "Search results" }
-            library_heading(mut v, title, if content < 500.0 { 21.0 } else { 28.0 })
-            v.text("count", "${m.browse.tiles.len()}", label(mut v, 16.0, ui.FACE_MEDIUM, muted()))
+            library_heading(p, mut v, title, if content < 500.0 { 21.0 } else { 28.0 })
+            v.text("count", "${m.browse.tiles.len()}", label(mut v, 16.0, ui.FACE_MEDIUM, p.muted))
+        }
+        if !landscape && m.browse.tiles.len() == 1 {
+            single_result(m, mut v, m.browse.tiles[0], content)
+            return
         }
         for row in 0..rows {
             card_row(m, mut v, m.browse.tiles, first + columns * row, last, content, landscape)

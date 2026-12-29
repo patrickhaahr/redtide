@@ -85,16 +85,16 @@ fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     if js.read_text(notice, c"textContent") != text { js.set_text(notice, c"textContent", text) }
     artwork(mut s, mut js)
     if s.playback.current() is .Some((video, _)) {
-        let visible = !s.surface.surfaces.is_empty()
-        js.set(video.element, c"hidden", if visible { browser.FALSE } else { browser.TRUE })
-        if visible {
-            let frame = s.surface.surfaces[0]
+        if s.surface.win.surface(1) is .Some(slot) && slot.visible {
+            let frame = slot.rect
             js.place(video.element, frame.x, frame.y, frame.w, frame.h)
-        }
+            js.set(video.element, c"hidden", browser.FALSE)
+        } else { js.set(video.element, c"hidden", browser.TRUE) }
     }
     let form = js.element("controls")
     let before = js.get(form, c"firstElementChild")
     for node in s.surface.controls {
+        if node.w < 1.0 || node.h < 1.0 { continue }
         let label = name(s.surface, node)
         let toggle = node.role == ui.engine.Role.Switch.raw() || node.role == ui.engine.Role.RadioButton.raw()
         if !toggle && node.role != ui.engine.Role.TextField.raw() && node.role != ui.engine.Role.Button.raw() { continue }
@@ -105,7 +105,7 @@ fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
         if !js.same(el, before) { let _ = js.call(form, c"insertBefore", [el, before]) }
         before = js.get(el, c"nextElementSibling")
         if node.role == ui.engine.Role.TextField.raw() {
-            js.set_text(el, c"placeholder", if search_field(label) || s.height < 420.0 { label } else { "" })
+            js.set_text(el, c"placeholder", if search_field(label) || s.height < app.COMPACT_LOGIN.to_f64() { label } else { "" })
         }
         if label == "Username" || search_field(label) {
             let names = s.surface.win.a11y.curr.name_bytes()
@@ -296,9 +296,14 @@ fn input(mut s: State, mut js: browser.Scope, kind: str, event: browser.Value) -
         "keydown" => key(mut s, mut js, event)
         "input" | "change" | "cancel" => {
             let target = js.get(event, c"target")
+            if kind == "change" && js.get(target, c"media") != browser.UNDEFINED {
+                set_motion(mut s, mut js, target)
+                return false
+            }
             edit(mut s, mut js, kind, target)
         }
         "click" => {
+            if s.swipe is .Moved && js.read(event, c"detail") > 0.0 { s.swipe = .Idle; return false }
             let target = js.get(event, c"target")
             let id = target_id(mut js, target)
             let _ = step(mut s, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_PRESS, id.to_i32(), (id >> 32).to_i32())

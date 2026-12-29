@@ -162,6 +162,7 @@ pub fn Scope.read(mut s: Scope, target: Value, name: std.ffi.CStr) -> f64 needs 
 }
 
 pub fn Scope.as_text(mut s: Scope, value: Value) -> str needs { Host } {
+    if value == NULL || value == UNDEFINED { return "" }
     let len = s.read(value, c"length")
     if len <= 0.0 || len > 33554432.0 { return "" }
     let room = len.to_u64() * 3 + 1

@@ -62,100 +62,103 @@ priv fn quality_name(height: u32) -> str {
     if height == 0 { "Auto" } else { "Up to ${height}p" }
 }
 
-priv fn setting_row(mut v: ui.View<Msg>, width: f32, menu: Menu, value: str) {
+priv fn setting_row(p: Palette, mut v: ui.View<Msg>, width: f32, menu: Menu, value: str) {
     let title = menu_title(menu)
     v.row(title, ui.Box {
-        h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: button_style(mut v, false)
+        h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: button_style(p, mut v, false)
     }) { mut v =>
         v.on_click(.Menu(menu))
         v.describe_click_label("$title, $value")
-        v.text_box("label", title, .Fixed(96.0), .Hug, label(mut v, 15.0, ui.FACE_SEMIBOLD, paper()))
+        v.text_box("label", title, .Fixed(96.0), .Hug, label(mut v, 15.0, ui.FACE_SEMIBOLD, p.ink))
         let text = ui.tokens.fit(value, ((width - 160.0) / 9.0).to_u64(), .Right)
         v.text_box("value", text, .Fill, .Hug, v.style(ui.Style {
-            font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Right), color: .Some(muted())
+            font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Right), color: .Some(p.muted)
         }))
-        icon(mut v, if v.rtl() { .Left } else { .Right }, muted())
+        icon(mut v, if v.rtl() { .Left } else { .Right }, p.muted)
     }
 }
 
 priv fn playback_menu(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let p = palette()
     let opt = m.options
     v.row("level", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
         mute_button(m, mut v)
         volume_slider(m, mut v, width - 120.0)
         let level = if opt.muted { "Muted" } else { "${opt.volume}%" }
-        v.text_box("percent", level, .Fixed(52.0), .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, paper()))
+        v.text_box("percent", level, .Fixed(52.0), .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.ink))
     }
     let audio = selected_track(m.info.audio, opt.audio, "Default")
     let subtitle = selected_track(m.info.subtitles, opt.subtitle, "Off")
-    setting_row(mut v, width, .Audio, audio)
-    setting_row(mut v, width, .Subtitles, subtitle)
-    setting_row(mut v, width, .Speed, speed_name(opt.speed))
-    if m.web { setting_row(mut v, width, .Quality, quality_name(opt.height)) }
-    autoplay_switch(mut v, m.library.preferences.autoplay)
+    setting_row(p, mut v, width, .Audio, audio)
+    setting_row(p, mut v, width, .Subtitles, subtitle)
+    setting_row(p, mut v, width, .Speed, speed_name(opt.speed))
+    if m.web { setting_row(p, mut v, width, .Quality, quality_name(opt.height)) }
+    autoplay_switch(p, mut v, m.library.preferences.autoplay)
     if next_episode(m).is_some() {
-        button(mut v, "next", "Next episode", width, .Next, false)
+        button(p, mut v, "next", "Next episode", width, .Next, false)
     }
 }
 
-priv fn choice(mut v: ui.View<Msg>, width: f32, key: str, name: str, detail: str, selected: bool, msg: Msg) {
+priv fn choice(p: Palette, mut v: ui.View<Msg>, width: f32, key: str, name: str, detail: str, selected: bool, msg: Msg) {
     let tall = !detail.is_empty()
     v.row(key, ui.Box {
         h: .Fixed(if tall { 58.0 } else { 46.0 }), align: .Center, gap: 12.0
-        pad: ui.Insets.xy(14.0, 0.0), style: button_style(mut v, false)
+        pad: ui.Insets.xy(14.0, 0.0), style: button_style(p, mut v, false)
     }) { mut v =>
         v.on_click(msg.clone())
         let title = if tall { "$name, $detail" } else { name.clone() }
         v.describe_click_label(if selected { "$title, selected" } else { title })
         v.col("text", ui.Box { gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let text = ui.tokens.fit(name, ((width - 60.0) / 9.5).to_u64(), .Right)
-            v.text_box("name", text, .Fill, .Fixed(20.0), label(mut v, 15.0, ui.FACE_SEMIBOLD, if selected { coral() } else { paper() }))
+            v.text_box("name", text, .Fill, .Fixed(20.0), label(mut v, 15.0, ui.FACE_SEMIBOLD, if selected { p.accent } else { p.ink }))
             if tall {
                 let info = ui.tokens.fit(detail, ((width - 60.0) / 8.0).to_u64(), .Middle)
-                v.text_box("info", info, .Fill, .Fixed(18.0), label(mut v, 13.0, ui.FACE_MEDIUM, muted()))
+                v.text_box("info", info, .Fill, .Fixed(18.0), label(mut v, 13.0, ui.FACE_MEDIUM, p.muted))
             }
         }
-        if selected { icon(mut v, .Check, coral()) }
+        if selected { icon(mut v, .Check, p.accent) }
     }
 }
 
 priv fn subtitle_rendering(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let p = palette()
     let title = if m.options.subtitle == 0 { "Subtitle rendering" }
         else if m.options.burn { "Subtitle rendering · Server burn-in" }
         else { "Subtitle rendering · Client" }
-    v.text_box("rendering-label", title, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+    v.text_box("rendering-label", title, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
     v.describe_live_polite()
     v.row("rendering", ui.Box { gap: 4.0 }) { mut v =>
         for name in ["Auto", "Client", "Server"] {
             let mode = name.ascii_lower_str()
             let selected = mode == m.library.preferences.rendering
-            navigation_tab(mut v, selected, name, "$name subtitle rendering", (width - 8.0) / 3.0, .Rendering(move mode))
+            navigation_tab(p, mut v, selected, name, "$name subtitle rendering", (width - 8.0) / 3.0, .Rendering(move mode))
         }
     }
 }
 
-priv fn subtitle_timing(mut v: ui.View<Msg>, delay: i32) {
-    v.text_box("timing-label", "Subtitle timing in 100 ms steps", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+priv fn subtitle_timing(p: Palette, mut v: ui.View<Msg>, delay: i32) {
+    v.text_box("timing-label", "Subtitle timing in 100 ms steps", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
     v.row("timing", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-        button(mut v, "earlier", "Earlier", 66.0, .Delay(delay - 100), false)
+        button(p, mut v, "earlier", "Earlier", 66.0, .Delay(delay - 100), false)
         let text = if delay > 0 { "+$delay ms" } else { "$delay ms" }
         v.text_box("delay", text, .Fill, .Hug, v.style(ui.Style {
-            font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center), color: .Some(paper())
+            font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center), color: .Some(p.ink)
         }))
         v.describe_live_polite()
-        button(mut v, "later", "Later", 60.0, .Delay(delay + 100), false)
-        button(mut v, "reset", "Reset", 64.0, .Delay(0), false)
+        button(p, mut v, "later", "Later", 60.0, .Delay(delay + 100), false)
+        button(p, mut v, "reset", "Reset", 64.0, .Delay(0), false)
     }
 }
 
 priv fn track_menu(m: Model, mut v: ui.View<Msg>, width: f32, tracks: Vec<protocol.Track>, captions: bool) {
+    let p = palette()
     let id = if captions { m.options.subtitle } else { m.options.audio }
     if captions {
         subtitle_rendering(m, mut v, width)
-        if id != 0 { subtitle_timing(mut v, m.options.delay_ms) }
-        choice(mut v, width, "off", "Off", "", id == 0, .Subtitle(0))
+        if id != 0 { subtitle_timing(p, mut v, m.options.delay_ms) }
+        choice(p, mut v, width, "off", "Off", "", id == 0, .Subtitle(0))
     } else {
-        choice(mut v, width, "default", "Default", "", id == 0, .Audio(0))
+        choice(p, mut v, width, "default", "Default", "", id == 0, .Audio(0))
     }
     let count = 0u64
     for track in tracks {
@@ -169,27 +172,28 @@ priv fn track_menu(m: Model, mut v: ui.View<Msg>, width: f32, tracks: Vec<protoc
         if track.preferred { detail.push(" · Default") }
         if !track.title.is_empty() && track.title != name { detail.push(" · ${track.title}") }
         let msg: Msg = if captions { .Subtitle(track.id) } else { .Audio(track.id) }
-        choice(mut v, width, "track-${track.id}", name, detail, track.id == id, msg)
+        choice(p, mut v, width, "track-${track.id}", name, detail, track.id == id, msg)
     }
     if count == 0 {
         let text = if !captions { "No audio tracks available" }
             else if !tracks.is_empty() && m.library.preferences.rendering != "auto" { "No tracks in this mode. Try Auto." }
             else { "No subtitles available" }
-        v.text_box("empty", text, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+        v.text_box("empty", text, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
     }
 }
 
 priv fn menu_panel(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let p = palette()
     let content = std.num.min(440.0, width - 24.0)
     let title = menu_title(m.menu)
     v.col("panel", ui.Box { w: .Fixed(width), h: .Fixed(height), align: .Center, gap: 8.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
         v.row("header", ui.Box { w: .Fixed(content), align: .Center, gap: 12.0 }) { mut v =>
             if !(m.menu is .Playback) {
-                icon_button(mut v, "back", "Back to playback settings", if v.rtl() { .Right } else { .Left }, .Menu(.Playback), false)
+                icon_button(p, mut v, "back", "Back to playback settings", if v.rtl() { .Right } else { .Left }, .Menu(.Playback), false)
             }
-            v.text_box("title", title, .Fill, .Hug, label(mut v, 20.0, ui.FACE_BOLD, paper()))
+            v.text_box("title", title, .Fill, .Hug, label(mut v, 20.0, ui.FACE_BOLD, p.ink))
             v.describe_heading()
-            icon_button(mut v, "done", "Close settings", .Clear, .Menu(.Closed), false)
+            icon_button(p, mut v, "done", "Close settings", .Clear, .Menu(.Closed), false)
         }
         v.scroll(title, ui.Box { w: .Fixed(content), h: .Fill, gap: 8.0 }) { mut v =>
             let _ = player_warning(m, mut v, content)
@@ -199,10 +203,10 @@ priv fn menu_panel(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
                 .Audio => track_menu(m, mut v, content, m.info.audio, false)
                 .Subtitles => track_menu(m, mut v, content, m.info.subtitles, true)
                 .Speed => for rate in [50u32, 75, 100, 125, 150, 175, 200] {
-                    choice(mut v, content, "rate-$rate", speed_name(rate), "", rate == m.options.speed, .Speed(rate))
+                    choice(p, mut v, content, "rate-$rate", speed_name(rate), "", rate == m.options.speed, .Speed(rate))
                 }
                 .Quality => for h in [0u32, 1080, 720, 480] {
-                    choice(mut v, content, "quality-$h", quality_name(h), "", h == m.options.height, .Quality(h))
+                    choice(p, mut v, content, "quality-$h", quality_name(h), "", h == m.options.height, .Quality(h))
                 }
             }
         }

@@ -37,6 +37,10 @@ struct State {
     height: f64 = 0.0
     scale: f64 = 1.0
     touch: Option<Scroll> = .None
+    swipe: Swipe = .Idle
+    reduced: bool = false
+    reactive: bool = false
+    tuning: u32 = 0
 }
 
 priv const DETACHED: u32 = 0
@@ -53,6 +57,7 @@ priv const START: u32 = 10
 priv const ADAPTER: u32 = 11
 const PLAY_FAILED: u32 = 12
 priv const SCROLLED: u32 = 13
+priv const FONT_READY: u32 = 14
 
 fn callback(mut js: browser.Scope, handle: u64, kind: u32) -> browser.Value needs { browser.Host } {
     let dispatch = js.module(c"dispatch")
@@ -122,6 +127,13 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     js.set(window, c"onkeydown", s.listener)
     js.set(window, c"onpagehide", s.listener)
     js.set(window, c"onpopstate", s.listener)
+    js.set(window, c"onpointerdown", s.listener)
+    js.set(window, c"onpointerup", s.listener)
+    js.set(window, c"onpointercancel", s.listener)
+    let rule = js.text("(prefers-reduced-motion: reduce)")
+    let preference = js.call(window, c"matchMedia", [rule])
+    js.set(preference, c"onchange", s.listener)
+    set_motion(mut s, mut js, preference)
     let viewport = js.get(window, c"visualViewport")
     if viewport != browser.NULL && viewport != browser.UNDEFINED {
         js.set(viewport, c"onresize", s.listener)
@@ -129,6 +141,11 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     }
     let doc = js.global(c"document")
     js.set(doc, c"onfullscreenchange", s.listener)
+    let fonts = js.get(doc, c"fonts")
+    let ready = callback(mut js, handle, FONT_READY)
+    let face = js.text("600 16px Inter")
+    let loaded = js.call(fonts, c"load", [face])
+    let _ = js.call(loaded, c"then", [ready, s.detached])
     let controls = js.element("controls")
     js.set(controls, c"onsubmit", s.listener)
     js.set(controls, c"onwheel", s.listener)
@@ -215,13 +232,17 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         }
         INPUT => {
             let event = js.read_text(data, c"type")
-            if event == "load" || event == "error" {
-                let target = js.get(data, c"target")
-                if js.read_text(target, c"tagName") == "IMG" {
-                    return image_result(mut s, mut js, target, event == "load")
+            if event.starts_with("pointer") {
+                if !pointer(mut s, mut js, data, event) { return }
+            } else {
+                if event == "load" || event == "error" {
+                    let target = js.get(data, c"target")
+                    if js.read_text(target, c"tagName") == "IMG" {
+                        return image_result(mut s, mut js, target, event == "load")
+                    }
                 }
+                leaving = input(mut s, mut js, event, data)
             }
-            leaving = input(mut s, mut js, event, data)
         }
         SCROLLED => {
             let target = js.get(data, c"target")
@@ -230,6 +251,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         SUBTITLE => subtitle_event(mut s, mut js, data)
         RECEIVED | BODY | OFFLINE => receive(mut s, mut js, kind, data)
         TICK => s.timer = 0.0
+        FONT_READY => s.surface.win.invalidate()
         _ => playback_error(mut s, mut js, kind, data)
     }
     if leaving {
@@ -250,6 +272,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         }
     }
     paint(mut js, s.surface, s.renderer, s.width, s.height, s.scale)
+    presentation(mut s, mut js)
     controls(mut s, mut js)
     sync_scroll(mut s, mut js, kind == SCROLLED)
     schedule(mut s, mut js, handle)

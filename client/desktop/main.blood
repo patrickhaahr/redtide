@@ -1,5 +1,14 @@
 namespace desktop
 
+priv fn logo(host: u64) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? return ui.ImageId.none()
+    let bin = std.path.parent(exe) ?? return ui.ImageId.none()
+    let root = std.path.parent(bin) ?? return ui.ImageId.none()
+    let bytes = std.sys.Fs.read_regular_bounded("$root/share/redtide/web/icon-192.png", 256 * 1024)
+        ?? std.sys.Fs.read_regular_bounded("$root/client/web/icon-192.png", 256 * 1024) ?? return ui.ImageId.none()
+    art.logo(host, bytes.view_of())
+}
+
 priv fn state_directory() -> str needs { std.sys.Fs, std.sys.Env } {
     let base = std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? ""
     if !base.starts_with("/") {
@@ -31,6 +40,7 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
     let player = playback.start(.Desktop)
     defer playback.destroy(move player)
     let handle = window.host_handle()
+    model.logo = logo(handle)
     let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let running = true
     let ticking = false

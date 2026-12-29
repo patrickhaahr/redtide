@@ -1,0 +1,79 @@
+namespace app
+
+priv fn spotlight(b: Browse) -> u64 {
+    b.tiles.find_index({ tile => tile.index == b.feature.index }) ?? 0
+}
+
+pub fn swipe_pick(m: Model, dx: f32, dy: f32) -> Option<Msg> {
+    if dx.abs() < 36.0 || dx.abs() < dy.abs() * 1.5 || !can_browse(m)
+        || !home_screen(m.browse) || !(m.posters.phase is .Closed) { return .None }
+    let b = m.browse
+    let n = b.tiles.len()
+    if n < 2 { return .None }
+    .Some(.Spotlight((spotlight(b) + if dx < 0.0 { 1 } else { n - 1 }) % n))
+}
+
+priv fn preview_target(m: Model, mut v: ui.View<Msg>, tap: Msg, label: str) {
+    v.on_click(tap.clone())
+    v.describe_click_label(label)
+    if !m.web && m.browse.tiles.len() > 1 {
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+            if !(ev.kind is .End) { return .None }
+            if ev.dx.abs() < 9.0 && ev.dy.abs() < 9.0 && ev.rect.contains(ev.x, ev.y) { return .Some(tap.clone()) }
+            swipe_pick(m, ev.dx, ev.dy)
+        })
+    }
+}
+
+priv fn featured_art(m: Model, mut v: ui.View<Msg>, tile: Tile, w: f32, h: f32) {
+    v.col("preview", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        if home_screen(m.browse) {
+            let tap: Msg = if tile.episodes != 0 { .Series(tile.index) } else { .Detail(tile.index) }
+            let title = video_name(m.library.items[tile.index])
+            preview_target(m, mut v, tap, "Open featured $title")
+        }
+        cover(m, mut v, tile.index, .Backdrop, w, h)
+    }
+}
+
+priv fn feature_keys(b: Browse, mut v: ui.View<Msg>) {
+    let count = b.tiles.len()
+    if count < 2 { return }
+    let at = spotlight(b)
+    v.key(.Left, ui.Mods {}, .Spotlight((at + count - 1) % count))
+    v.key(.Right, ui.Mods {}, .Spotlight((at + 1) % count))
+}
+
+priv fn feature_steps(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let count = m.browse.tiles.len()
+    if count < 2 { return }
+    let p = palette()
+    let at = spotlight(m.browse)
+    let offset = v.spring("cursor", at.to_f32() / (count - 1).to_f32(), motion.SNAP)
+    v.row("focus", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        navigation_icon(p, mut v, "previous", "Previous pick", .Left, .Spotlight((at + count - 1) % count))
+        let length = std.num.min(width - 94.0, 92.0)
+        v.canvas_static("meter", ui.Size { w: length, h: 12.0 }) { mut c =>
+            let x = 2.0 + offset * (length - 23.0)
+            c.line(pt(2.0, 6.0), pt(length - 2.0, 6.0), ui.canvas.StrokeStyle { width: 3.0, ink: p.edge.with_alpha(0.52), caps: ui.CAP_ROUND })
+            c.line(pt(x, 6.0), pt(x + 19.0, 6.0), ui.canvas.StrokeStyle { width: 4.0, ink: p.accent, caps: ui.CAP_ROUND })
+        }
+        if width >= 328.0 && count <= 999 {
+            v.text_box("counter", "${two_digits(at + 1)} / ${two_digits(count)}", .Fixed(82.0), .Hug, v.style(ui.Style {
+                font: ui.Font.aligned(13.0, ui.FACE_MONO, .Center), color: .Some(p.muted)
+            }))
+        }
+        navigation_icon(p, mut v, "next", "Next pick", .Right, .Spotlight((at + 1) % count))
+    }
+}
+
+priv fn video_name(item: protocol.Video) -> str {
+    if item.series.is_empty() { item.title.clone() } else { item.series.clone() }
+}
+
+priv fn showcase(m: Model, mut v: ui.View<Msg>, w: f32) {
+    feature(m, mut v, m.browse.feature, w)
+    shelf(m, mut v, m.browse.continuing, .Continue, 0, w)
+    shelf(m, mut v, m.browse.movies, .Movies, 1, w)
+    shelf(m, mut v, m.browse.shows, .Shows, 2, w)
+}

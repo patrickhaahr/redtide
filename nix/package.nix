@@ -44,7 +44,7 @@ stdenvNoCC.mkDerivation {
     install -Dm755 -t "$out/bin" out/redtide out/redtide-server
     install -Dm644 -t "$out/share/redtide/web" out/web/*
     install -Dm644 -t "$out/share/redtide/plugins" out/plugins/release-details.wasm
-    install -Dm644 client/web/icon.svg "$out/share/icons/hicolor/scalable/apps/redtide.svg"
+    install -Dm644 client/web/icon-512.png "$out/share/icons/hicolor/512x512/apps/redtide.png"
     wrapProgram "$out/bin/redtide-server" \
       --prefix PATH : ${tools.env.REDTIDE_RUNTIME}/bin \
       --set-default CURL_CA_BUNDLE ${tools.env.REDTIDE_RUNTIME}/ca-bundle.crt \

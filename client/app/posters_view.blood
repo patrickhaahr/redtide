@@ -31,8 +31,9 @@ priv fn source_description(info: protocol.PosterInfo) -> str {
 }
 
 priv fn current_poster(m: Model, mut v: ui.View<Msg>, width: f32) {
-    let p = m.posters
-    let item = m.library.items[p.index]
+    let p = palette()
+    let editor = m.posters
+    let item = m.library.items[editor.index]
     let series = !item.series.is_empty()
     let title = if series { item.series.clone() } else { item.title.clone() }
     let small = width < 510.0
@@ -40,32 +41,32 @@ priv fn current_poster(m: Model, mut v: ui.View<Msg>, width: f32) {
     let gap: f32 = if small { 12.0 } else { 24.0 }
     let cols = width - art - gap
     let size: f32 = if small { 20.0 } else { 29.0 }
-    let reset = p.info.source == "chosen" || p.info.source == "upload"
+    let reset = editor.info.source == "chosen" || editor.info.source == "upload"
     v.row("current", ui.Box { align: .Center, gap }) { mut v =>
-        if p.phase is .Pending { job: .Choose(index), .. } {
+        if editor.phase is .Pending { job: .Choose(index), .. } {
             cover(m, mut v, index, .Candidate, art, art * 1.5)
         } else {
-            cover(m, mut v, p.index, .Poster, art, art * 1.5)
+            cover(m, mut v, editor.index, .Poster, art, art * 1.5)
         }
         v.col("summary", ui.Box { gap: if small { 8.0 } else { 12.0 } }) { mut v =>
-            v.text_box("scope", if series { "ENTIRE SERIES" } else { "MOVIE" }, .Fill, .Hug, label(mut v, 12.0, ui.FACE_BOLD, coral()))
+            v.text_box("scope", if series { "ENTIRE SERIES" } else { "MOVIE" }, .Fill, .Hug, label(mut v, 12.0, ui.FACE_BOLD, p.accent))
             let columns = (cols / (size * 0.61)).to_u64()
-            wrapped_text(mut v, "name", ui.tokens.fit(title, columns * 3, .Right), columns, label(mut v, size, ui.FACE_BOLD, paper()))
-            let source = if p.phase is .Pending { job: .Choose(index), .. } {
-                p.matches[index].title.clone()
-            } else { source_description(p.info) }
+            wrapped_text(mut v, "name", ui.tokens.fit(title, columns * 3, .Right), columns, label(mut v, size, ui.FACE_BOLD, p.ink))
+            let source = if editor.phase is .Pending { job: .Choose(index), .. } {
+                editor.matches[index].title.clone()
+            } else { source_description(editor.info) }
             if !source.is_empty() {
-                wrapped_text(mut v, "source", source, (cols / 8.4).to_u64(), label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+                wrapped_text(mut v, "source", source, (cols / 8.4).to_u64(), label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
             }
-            if p.phase is .Ready {
+            if editor.phase is .Ready {
                 if cols >= 280.0 {
                     v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
-                        if m.web { button(mut v, "upload", "Upload image", 132.0, .Posters(.Upload), false) }
-                        if reset { button(mut v, "reset", "Restore default", 134.0, .Posters(.Reset), false) }
+                        if m.web { button(p, mut v, "upload", "Upload image", 132.0, .Posters(.Upload), false) }
+                        if reset { button(p, mut v, "reset", "Restore default", 134.0, .Posters(.Reset), false) }
                     }
                 } else {
-                    if m.web { button(mut v, "upload", "Upload image", 132.0, .Posters(.Upload), false) }
-                    if reset { button(mut v, "reset", "Restore default", 134.0, .Posters(.Reset), false) }
+                    if m.web { button(p, mut v, "upload", "Upload image", 132.0, .Posters(.Upload), false) }
+                    if reset { button(p, mut v, "reset", "Restore default", 134.0, .Posters(.Reset), false) }
                 }
             }
         }
@@ -73,25 +74,26 @@ priv fn current_poster(m: Model, mut v: ui.View<Msg>, width: f32) {
 }
 
 priv fn poster_grid(m: Model, mut v: ui.View<Msg>, width: f32) {
-    let p = m.posters
+    let p = palette()
+    let editor = m.posters
     let cols = std.num.clamp((width / 152.0).to_u64(), 2u64, 4u64)
     let gap: f32 = if width < 480.0 { 12.0 } else { 18.0 }
     let w = (width - gap * (cols - 1).to_f32()) / cols.to_f32()
-    for row in 0..((p.matches.len() + cols - 1) / cols) {
+    for row in 0..((editor.matches.len() + cols - 1) / cols) {
         v.row_ix(row, ui.Box { gap }) { mut v =>
             for col in 0..cols {
                 let index = row * cols + col
-                if index >= p.matches.len() { break }
-                let item = p.matches[index]
+                if index >= editor.matches.len() { break }
+                let item = editor.matches[index]
                 let date = if item.year == 0 { item.imdb.clone() } else { "${item.year}" }
-                v.col_ix(index, ui.Box { w: .Fixed(w), gap: 6.0, style: navigation_style(mut v) }) { mut v =>
+                v.col_ix(index, ui.Box { w: .Fixed(w), gap: 6.0, style: navigation_style(p, mut v) }) { mut v =>
                     v.on_click(.Posters(.Choose(index)))
                     v.describe_click_label("Use poster for ${item.title}, $date")
                     cover(m, mut v, index, .Candidate, w, w * 1.5)
                     let cols = (w / 9.0).to_u64()
                     wrapped_text(mut v, "name", ui.tokens.fit(item.title, cols * 2, .Right), cols,
-                        label(mut v, 15.0, ui.FACE_SEMIBOLD, paper()))
-                    v.text_box("year", date, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+                        label(mut v, 15.0, ui.FACE_SEMIBOLD, p.ink))
+                    v.text_box("year", date, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
                 }
             }
         }
@@ -99,32 +101,33 @@ priv fn poster_grid(m: Model, mut v: ui.View<Msg>, width: f32) {
 }
 
 priv fn poster_view(m: Model, mut v: ui.View<Msg>, width: f32) {
-    let p = m.posters
+    let p = palette()
+    let editor = m.posters
     let pad: f32 = if v.height() < 460.0 { 4.0 } else if width < 510.0 { 10.0 } else { 20.0 }
     v.key(.Escape, ui.Mods {}, .Back)
     v.col("posters", ui.Box { w: .Fixed(width), h: .Fill, gap: pad, pad: ui.Insets.xy(0.0, pad) }) { mut v =>
         v.row("top", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            navigation_icon(mut v, "back", "Back to details", .Left, .Back)
-            library_heading(mut v, "Edit poster", 24.0)
+            navigation_icon(p, mut v, "back", "Back to details", .Left, .Back)
+            library_heading(p, mut v, "Edit poster", 24.0)
         }
         v.scroll("choices", ui.Box { h: .Fill, gap: if width < 510.0 { 15.0 } else { 21.0 } }) { mut v =>
             current_poster(m, mut v, width)
             let help = if m.web { "JPEG, PNG or WebP up to 8 MiB. Changes apply to everyone." }
                 else { "Changes apply to everyone. Use Redtide on the web to upload an image." }
-            wrapped_text(mut v, "help", help, (width / 8.2).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, muted()))
+            wrapped_text(mut v, "help", help, (width / 8.2).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
             v.col("online", ui.Box { gap: 10.0 }) { mut v =>
-                settings_heading(mut v, "online", "Search Cinemeta")
-                settings_text(mut v, "hint", "Enter a title or IMDb ID.")
+                settings_heading(p, mut v, "online", "Search Cinemeta")
+                settings_text(p, mut v, "hint", "Enter a title or IMDb ID.")
                 v.row("query", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                    search(p.query, mut v, width - 94.0, true)
-                    button(mut v, "submit", "Search", 84.0, .Posters(.Search), true)
+                    search(p, editor.query, mut v, width - 94.0, true)
+                    button(p, mut v, "submit", "Search", 84.0, .Posters(.Search), true)
                 }
             }
-            if !p.notice.is_empty() || p.phase is .Pending { .. } || !p.matches.is_empty() {
-                wrapped_text(mut v, "notice", poster_announcement(p), (width / 8.8).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, coral()))
+            if !editor.notice.is_empty() || editor.phase is .Pending { .. } || !editor.matches.is_empty() {
+                wrapped_text(mut v, "notice", poster_announcement(editor), (width / 8.8).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, p.accent))
                 v.describe_live_polite()
             }
-            if !p.matches.is_empty() && !(p.phase is .Pending { job: .Choose(_), .. }) { poster_grid(m, mut v, width) }
+            if !editor.matches.is_empty() && !(editor.phase is .Pending { job: .Choose(_), .. }) { poster_grid(m, mut v, width) }
         }
     }
 }

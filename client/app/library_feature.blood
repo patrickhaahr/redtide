@@ -13,53 +13,55 @@ priv fn play_label(item: protocol.Video) -> str {
     if item.watched { "Replay" } else if resumable(item) { "Resume" } else { "Play" }
 }
 
-priv fn mark_button(mut v: ui.View<Msg>, index: u64, item: protocol.Video, width: f32) {
+priv fn mark_button(p: Palette, mut v: ui.View<Msg>, index: u64, item: protocol.Video, width: f32) {
     let action = if item.watched { "Mark unwatched" } else { "Mark watched" }
     if width < 142.0 {
-        icon_button(mut v, "mark", "$action, ${item.title}", if item.watched { .Check } else { .Unchecked }, .Mark(index), item.watched)
+        icon_button(p, mut v, "mark", "$action, ${item.title}", if item.watched { .Check } else { .Unchecked }, .Mark(index), item.watched)
     } else {
-        button(mut v, "mark", action, width, .Mark(index), false, "$action, ${item.title}")
+        button(p, mut v, "mark", action, width, .Mark(index), false, "$action, ${item.title}")
     }
 }
 
-priv fn feature_action(mut v: ui.View<Msg>, key: str, text: str, kind: Icon, width: f32, msg: Msg, primary: bool) {
-    let ink = if primary { background() } else { paper() }
+priv fn feature_action(p: Palette, mut v: ui.View<Msg>, key: str, text: str, kind: Icon, width: f32, msg: Msg, primary: bool) {
+    let ink = if primary { p.on_action } else { p.ink }
     v.row(key, ui.Box {
-        w: .Fixed(width), h: .Fixed(46.0), align: .Center, justify: .Center, gap: 7.0, style: button_style(mut v, primary)
+        w: .Fixed(width), h: .Fixed(46.0), align: .Center, justify: .Center, gap: 7.0, style: button_style(p, mut v, primary)
     }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
         icon(mut v, kind, ink)
-        let label_width = std.num.min(width - 30.0, text.len().to_f32() * 10.0 + 8.0)
+        let advance = v.measure_text(text, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
+        let label_width = std.num.min(width - 28.0, std.num.max(advance + 4.0, text.len().to_f32() * 8.0 + 6.0))
         v.text_box("text", text, .Fixed(label_width), .Hug, label(mut v, 15.0, ui.FACE_SEMIBOLD, ink))
     }
 }
 
 priv fn feature_actions(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32) {
+    let p = palette()
     let item = m.library.items[tile.index]
     let home = home_screen(m.browse)
     let edit = !home && m.library.admin && item.available
     let play_width: f32 = if edit && width < 340.0 { 100.0 } else if width < 340.0 { 116.0 } else { 134.0 }
     v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
         if item.available {
-            feature_action(mut v, "play", play_label(item), .Play, play_width, .Select(tile.index), true)
+            feature_action(p, mut v, "play", play_label(item), .Play, play_width, .Select(tile.index), true)
         }
         if home {
             if tile.episodes != 0 {
-                feature_action(mut v, "episodes", "Episodes", .Episodes, 132.0, .Series(tile.index), false)
+                feature_action(p, mut v, "episodes", "Episodes", .Episodes, 132.0, .Series(tile.index), false)
             } else {
-                feature_action(mut v, "details", "Details", .Info, 116.0, .Detail(tile.index), false)
+                feature_action(p, mut v, "details", "Details", .Info, 116.0, .Detail(tile.index), false)
             }
         } else if item.available {
             let edit_width: f32 = if width < 276.0 { 80.0 } else { 108.0 }
             let reserved = if edit { edit_width + 10.0 } else { 0.0 }
-            mark_button(mut v, tile.index, item, std.num.min(166.0, width - play_width - 10.0 - reserved))
+            mark_button(p, mut v, tile.index, item, std.num.min(166.0, width - play_width - 10.0 - reserved))
             if edit {
-                button(mut v, "poster", if width < 276.0 { "Poster" } else { "Edit poster" }, edit_width,
+                button(p, mut v, "poster", if width < 276.0 { "Poster" } else { "Edit poster" }, edit_width,
                     .Posters(.Open(tile.index)), false, "Edit poster")
             }
         } else {
-            button(mut v, "retry", "Refresh library", 154.0, .Refresh, false)
+            button(p, mut v, "retry", "Refresh library", 154.0, .Refresh, false)
         }
     }
 }
@@ -90,41 +92,89 @@ priv fn split_feature(width: f32, height: f32) -> bool {
     width >= 760.0 || (width >= 600.0 && height < 460.0)
 }
 
-priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
+priv fn headline(m: Model, tile: Tile) -> str {
     let item = m.library.items[tile.index]
-    let title = if item.series.is_empty() { item.title.clone() } else { item.series.clone() }
+    if !home_screen(m.browse) { return feature_metadata(item, tile) }
+    let text = if item.series.is_empty() { "MOVIE" } else { "SERIES" }
+    let date = if item.year != 0 { "${item.year}" } else { movie_date(item) }
+    if !date.is_empty() { text.push("    ·    $date") }
+    if tile.episodes != 0 { text.push("    ·    ${std.text.upper(episode_count(tile.episodes))}") }
+    text
+}
+
+priv fn preview_text(text: str, width: u64, lines: u64) -> str {
+    let at = 0u64
+    for i in 0..lines {
+        let line = ui.tokens.next_wrapped_line(text, width, mut at)
+        if at >= text.len() { return text.clone() }
+        if i + 1 == lines { return "${text[0..line.end]}…" }
+    }
+    ""
+}
+
+priv fn display_title(m: Model, mut v: ui.View<Msg>, title: str, width: f32, size: f32, home: bool) {
+    let p = palette()
+    let avg: f32 = 0.61
+    let cells = ui.tokens.str_width_with(title, .Unicode)
+    let advance = v.measure_text(title, ui.Font.sized(size, ui.FACE_BOLD))
+    let limit = if m.web { cells.to_f32() * size * avg } else { advance }
+    let point = std.num.clamp(size * (width - 6.0) / std.num.max(1.0, limit), size * 0.75, size)
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(point, ui.FACE_BOLD), color: .Some(p.ink)
+    })
+    let height: ui.Sizing = .Fixed(point * 1.25)
+    if limit * point <= size * width {
+        v.text_box("title", title, .Fill, height, style)
+    } else {
+        let columns = std.num.max(4u64, (width / (point * avg)).to_u64())
+        let name = if home { preview_text(title, columns - 1, 2) } else { title.clone() }
+        wrapped_text(mut v, "title", name, columns, style, height)
+    }
+    v.describe_heading()
+}
+
+priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
+    let p = palette()
+    let item = m.library.items[tile.index]
+    let title = video_name(item)
     let status = feature_status(item)
     let wide = split_feature(v.width(), v.height())
     let home = home_screen(m.browse)
-    let image_w = if wide { std.num.min(content * 0.58, content - 290.0) } else { content }
+    let short = v.height() < 460.0
+    let gap: f32 = 14.0
+    let image_w = if wide { std.num.min(content * 0.61, content - 270.0 - gap) } else { content }
     let image_h = image_w * 9.0 / 16.0
-    let width = if wide { content - image_w - 8.0 } else { content }
-    let size = if wide { std.num.min(62.0, content * 0.047) } else { std.num.min(40.0, content * 0.103) }
-    let name = if home { ui.tokens.fit(title, (width / (size * 0.64)).to_u64() * 2, .Right) } else { title }
-    let top: f32 = if wide { 0.0 } else { image_h + 8.0 }
+    let width = if wide { content - image_w - gap } else { content }
+    let size = if wide { std.num.min(64.0, content * 0.047) } else { std.num.min(40.0, content * 0.103) }
+    let top: f32 = if wide { 0.0 } else { image_h + 10.0 }
     v.stack("feature", ui.Box {}) { mut v =>
         v.row("backdrop", ui.Box { justify: .End }) { mut v =>
-            cover(m, mut v, tile.index, .Backdrop, image_w, image_h)
+            featured_art(m, mut v, tile, image_w, image_h)
         }
         v.col("copy", ui.Box {
-            w: .Fixed(width), min_h: image_h, justify: .Center, gap: if wide && v.height() >= 460.0 { 14.0 } else { 9.0 }
+            w: .Fixed(width), min_h: image_h, justify: .Center
+            gap: if wide && !short { 15.0 } else { 8.0 }
             pad: ui.Insets { left: 0.0, right: 0.0, top, bottom: 0.0 }
         }) { mut v =>
-            v.text_box("meta", feature_metadata(item, tile), .Fill, .Hug, label(mut v, 13.0, ui.FACE_BOLD, coral()))
-            wrapped_text(mut v, "title", name, (width / (size * 0.64)).to_u64(), label(mut v, size, ui.FACE_BOLD, paper()))
-            v.describe_heading()
+            let meta = ui.tokens.fit(headline(m, tile), (width / 8.0).to_u64(), .Right)
+            v.text_box("meta", meta, .Fill, .Hug, label(mut v, 13.0, ui.FACE_SEMIBOLD, p.accent))
+            display_title(m, mut v, title, width, size, home)
             if !status.is_empty() {
                 let text = if home { ui.tokens.fit(status, (width / 9.4).to_u64(), .Right) } else { status }
-                wrapped_text(mut v, "state", text, (width / 9.4).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, paper()))
+                wrapped_text(mut v, "state", text, (width / 9.4).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
             }
-            if home && wide && v.height() >= 460.0 && !item.description.is_empty() {
-                let summary = ui.tokens.fit(item.description, (width / 9.3).to_u64() * 2, .Right)
-                wrapped_text(mut v, "summary", summary, (width / 9.3).to_u64(), label(mut v, 16.0, ui.FACE_REGULAR, muted()))
+            if home && wide && !short && !item.description.is_empty() {
+                let limit = (width / 9.0).to_u64()
+                let summary = preview_text(item.description, limit - 1, 3)
+                wrapped_text(mut v, "summary", summary, limit, v.style(ui.Style {
+                    font: ui.Font { line_height: 23.0, ..ui.Font.sized(16.0, ui.FACE_REGULAR) }, color: .Some(p.muted)
+                }))
             }
             feature_actions(m, mut v, tile, width)
+            if home { feature_steps(m, mut v, width) }
             if !home && !item.description.is_empty() {
                 wrapped_text(mut v, "synopsis", item.description, (width / 9.3).to_u64(), v.style(ui.Style {
-                    font: ui.Font { line_height: 23.0, ..ui.Font.sized(16.0, ui.FACE_REGULAR) }, color: .Some(muted())
+                    font: ui.Font { line_height: 23.0, ..ui.Font.sized(16.0, ui.FACE_REGULAR) }, color: .Some(p.muted)
                 }))
             }
         }
@@ -132,6 +182,7 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
 }
 
 priv fn episode_row(m: Model, mut v: ui.View<Msg>, index: u64, content: f32) {
+    let p = palette()
     let item = m.library.items[index]
     let wide = content >= 640.0
     let width = std.num.min(218.0, content * 0.32)
@@ -141,47 +192,48 @@ priv fn episode_row(m: Model, mut v: ui.View<Msg>, index: u64, content: f32) {
     } else { "" }
     let info = if state.is_empty() { episode_code(item) } else { "${episode_code(item)}  ·  $state" }
     v.row_ix(index, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-        v.row("episode", ui.Box { align: .Center, gap: if wide { 20.0 } else { 10.0 }, style: navigation_style(mut v) }) { mut v =>
+        v.row("episode", ui.Box { align: .Center, gap: if wide { 20.0 } else { 10.0 }, style: navigation_style(p, mut v) }) { mut v =>
             if item.available {
                 v.on_click(.Select(index))
                 v.describe_click_label("$action ${item.title}, $info")
             }
             cover(m, mut v, index, .Frame, width, width * 9.0 / 16.0)
             v.col("info", ui.Box { gap: 5.0 }) { mut v =>
-                v.text_box("code", info, .Fill, .Hug, label(mut v, 13.0, ui.FACE_MEDIUM, if state.is_empty() { muted() } else { coral() }))
+                v.text_box("code", info, .Fill, .Hug, label(mut v, 13.0, ui.FACE_MEDIUM, if state.is_empty() { p.muted } else { p.accent }))
                 let columns = ((content - width - if wide { 232.0 } else { 64.0 }) / if wide { 11.0 } else { 9.5 }).to_u64()
-                wrapped_text(mut v, "name", item.title, columns, label(mut v, if wide { 18.0 } else { 15.0 }, ui.FACE_SEMIBOLD, paper()))
+                wrapped_text(mut v, "name", item.title, columns, label(mut v, if wide { 18.0 } else { 15.0 }, ui.FACE_SEMIBOLD, p.ink))
                 if wide && !item.description.is_empty() {
                     let limit = ((content - width - 260.0) / 9.0).to_u64()
                     wrapped_text(mut v, "description", ui.tokens.fit(item.description, limit * 2, .Right), limit,
-                        label(mut v, 14.0, ui.FACE_REGULAR, muted()))
+                        label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
                 }
             }
-            if wide && item.available { icon(mut v, .Play, paper()) }
+            if wide && item.available { icon(mut v, .Play, p.ink) }
         }
-        if item.available { mark_button(mut v, index, item, if wide { 158.0 } else { 44.0 }) }
+        if item.available { mark_button(p, mut v, index, item, if wide { 158.0 } else { 44.0 }) }
     }
 }
 
 priv fn episodes(m: Model, mut v: ui.View<Msg>, season: u32, content: f32) {
+    let p = palette()
     let options = m.browse.seasons
     v.row("seasons", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
         if options.len() > 1 && options.len().to_f32() * 122.0 <= content {
             for number in options {
                 let name = if number == 0 { "Specials" } else { "Season $number" }
-                navigation_tab(mut v, number == season, name, name, 116.0, .Season(number))
+                navigation_tab(p, mut v, number == season, name, name, 116.0, .Season(number))
             }
             return
         }
         let title = if season == 0 { "Specials" } else { "Season $season" }
-        library_heading(mut v, title, 21.0)
+        library_heading(p, mut v, title, 21.0)
         if content >= 440.0 {
-            v.text("count", episode_count(m.browse.tiles.len()), label(mut v, 14.0, ui.FACE_MEDIUM, muted()))
+            v.text("count", episode_count(m.browse.tiles.len()), label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
         }
         for i in 0..options.len() {
             if options[i] != season { continue }
-            if i > 0 { icon_button(mut v, "prev", "Previous season", .Left, .Season(options[i - 1]), false) }
-            if i + 1 < options.len() { icon_button(mut v, "next", "Next season", .Right, .Season(options[i + 1]), false) }
+            if i > 0 { icon_button(p, mut v, "prev", "Previous season", .Left, .Season(options[i - 1]), false) }
+            if i + 1 < options.len() { icon_button(p, mut v, "next", "Next season", .Right, .Season(options[i + 1]), false) }
             break
         }
     }

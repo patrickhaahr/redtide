@@ -1,6 +1,7 @@
 namespace app
 
 priv const DOT: str = "•"
+pub const COMPACT_LOGIN: f32 = 425.0
 
 priv fn mask(field: ui.TextField) -> ui.TextField {
     let anchor = field.value[0..field.selection.anchor].grapheme_count() * DOT.len()
@@ -33,75 +34,119 @@ priv fn password_edit(mut field: ui.TextField, change: ui.FieldChange) {
     })
 }
 
-priv fn illustration(mut v: ui.View<Msg>, width: f32, height: f32) {
-    let style = v.style(ui.Style { clip_children: true, radius: 24.0 })
-    v.stack("illustration", ui.Box { style, w: .Fixed(width), h: .Fixed(height) }) { mut v =>
-        seascape(mut v, width, height, 10, true)
+priv fn sign_in_heading(m: Model, mut v: ui.View<Msg>, w: f32, compact: bool) {
+    let p = palette()
+    let creating = m.signup is .Creating
+    if !compact {
+        v.col("identity", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+            logo(m, mut v, 68.0)
+            v.text_box("name", "Redtide", .Fill, .Hug, v.style(ui.Style {
+                font: ui.Font.aligned(36.0, ui.FACE_BOLD, .Center), color: .Some(p.ink)
+            }))
+            v.describe_heading()
+            v.text_box("line", if creating { "Create a viewer account" } else { "Sign in to your library" }, .Fill, .Hug, v.style(ui.Style {
+                font: ui.Font.aligned(16.0, ui.FACE_REGULAR, .Center), color: .Some(p.muted)
+            }))
+        }
+        return
+    }
+    let heading = if creating { "Create account" } else { "Sign in" }
+    let point = std.num.min(25.0, w / (heading.len().to_f32() * 0.59))
+    v.text_box("heading", heading, .Fill, .Hug, label(mut v, point, ui.FACE_BOLD, p.ink))
+    v.describe_heading()
+}
+
+priv fn sign_in_actions(m: Model, mut v: ui.View<Msg>, w: f32, compact: bool) {
+    let p = palette()
+    let creating = m.signup is .Creating
+    let label_text = if creating { "Create account" } else { "Sign in" }
+    if !(m.signup is .Available | .Creating) {
+        button(p, mut v, "submit", label_text, w, .Login, true)
+        return
+    }
+    let other = if creating { "Back to sign in" } else { "Create account" }
+    if compact {
+        let half = (w - 8.0) / 2.0
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            button(p, mut v, "submit", label_text, half, .Login, true)
+            button(p, mut v, "switch", other, half, .SwitchAuth, false)
+        }
+        return
+    }
+    v.col("actions", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("submit", ui.Box {
+            h: .Fixed(52.0), justify: .Center, align: .Center, gap: 8.0, style: button_style(p, mut v, true)
+        }) { mut v =>
+            v.on_click(.Login)
+            v.describe_click_label(label_text)
+            v.text("label", label_text, label(mut v, 16.0, ui.FACE_SEMIBOLD, p.on_action))
+            icon(mut v, .Arrow, p.on_action)
+        }
+        v.row("switch", ui.Box { h: .Fixed(44.0), align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+            v.on_click(.SwitchAuth)
+            v.describe_click_label(other)
+            if !creating {
+                v.text("prompt", "New here?", label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+            }
+            v.text("action", other, label(mut v, 14.0, ui.FACE_SEMIBOLD, p.accent))
+        }
     }
 }
 
-priv fn credentials(m: Model, mut v: ui.View<Msg>, width: f32, banner: bool) {
-    let height = v.height()
-    let compact = height < 420.0
+priv fn credentials(m: Model, mut v: ui.View<Msg>, w: f32, small: bool) {
+    let p = palette()
+    let h = v.height()
+    let compact = h < COMPACT_LOGIN
     let creating = m.signup is .Creating
     let secret = if creating { "New password" } else { "Password" }
     let field = ui.FieldSpec {
         h: .Fixed(if compact { 44.0 } else { 50.0 })
         style: v.style(ui.Style {
-            bg: .Some(ui.Color.srgb(24, 30, 44, 1.0))
-            color: .Some(paper())
-            caret_ink: .Some(coral())
-            font: ui.Font.sized(16.0, ui.FACE_REGULAR)
-            radius: 12.0
-            border: .Some(ui.Color.srgb(95, 106, 127, 1.0))
-            border_w: 1.0
+            bg: .Some(p.field), color: .Some(p.ink), caret_ink: .Some(p.accent)
+            font: ui.Font.sized(16.0, ui.FACE_REGULAR), radius: p.radius
+            border: .Some(p.edge), border_w: 1.0
             pad: ui.Insets.xy(14.0, if compact { 10.0 } else { 14.0 })
         })
     }
-    v.col("login", ui.Box { w: .Fixed(width), gap: if compact { 10.0 } else { 24.0 } }) { mut v =>
-        if banner { illustration(mut v, width, std.num.min(196.0, height - 460.0)) }
-        if height >= 240.0 { brand(mut v) }
-        if height >= 320.0 {
-            let size: f32 = if width >= 340.0 { 28.0 } else { 23.0 }
-            let heading = if creating { "Create a viewer account" } else { "Sign in to your library" }
-            v.text_box("heading", heading, .Fill, .Hug, label(mut v, size, ui.FACE_BOLD, paper()))
-            v.describe_heading()
-        }
-        v.col("fields", ui.Box { gap: 10.0 }) { mut v =>
-            if !compact { v.text_box("username", "Username", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted())) }
+    let inset = (v.width() - w) * 0.5
+    v.col("login", ui.Box {
+        h: .Fill, pad: ui.Insets { left: inset, right: inset, top: if small { 44.0 } else { 0.0 }, bottom: 0.0 }, justify: .Center
+        gap: if compact { 10.0 } else if small { 14.0 } else { 26.0 }
+    }) { mut v =>
+        if h >= 320.0 { sign_in_heading(m, mut v, w, small) }
+        v.col("fields", ui.Box { gap: if compact { 6.0 } else { 8.0 } }) { mut v =>
+            if !compact { v.text_box("username", "Username", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.ink)) }
             v.field("user", "Username", m.username, field) { move value => .Username(move value) }
             v.on_key(.Enter, ui.Mods {}, .Login)
-            if !compact { v.text_box("secret", secret, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, muted())) }
+            if !compact {
+                if !small { v.spacer("air", .Fixed(1.0), .Fixed(4.0)) }
+                v.text_box("secret", secret, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.ink))
+            }
             let dots = mask(m.password)
             v.text_field(if creating { "new-password" } else { "password" }, secret, dots, field) { move change => .Password(move change) }
             v.on_key(.Enter, ui.Mods {}, .Login)
             if !m.notice.is_empty() {
-                v.text_box("error", m.notice, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, coral()))
+                wrapped_text(mut v, "error", m.notice, (w / 8.0).to_u64(), label(mut v, 14.0, ui.FACE_MEDIUM, p.accent))
                 v.describe_live_polite()
             }
         }
-        if m.signup is .Available | .Creating {
-            let half = (width - 12.0) / 2.0
-            v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
-                button(mut v, "submit", if creating { "Create account" } else { "Sign in" }, half, .Login, true)
-                button(mut v, "switch", if creating { "Back to sign in" } else { "Create account" }, half, .SwitchAuth, false)
-            }
-        } else {
-            button(mut v, "submit", "Sign in", width, .Login, true)
-        }
+        sign_in_actions(m, mut v, w, compact)
     }
 }
 
 priv fn sign_in(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
-    let form_width = std.num.min(364.0, width - pad * 2.0)
-    let height = v.height()
+    let h = v.height()
+    let small = h < 660.0
+    let form = std.num.min(360.0, width - 2.0 * std.num.max(pad, width * 0.065))
     if m.signup is .Closed | .Checking(_) { v.key(.Enter, ui.Mods {}, .Login) }
     if m.signup is .Creating { v.key(.Escape, ui.Mods {}, .SwitchAuth) }
-    let wide = width >= 860.0 && height >= 470.0
-    v.row("welcome", ui.Box { align: .Center, justify: .Center, gap: width * 0.065 }) { mut v =>
-        if wide {
-            illustration(mut v, std.num.min(540.0, width * 0.43), std.num.min(height * 0.84, 640.0))
+    v.stack("welcome", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
+        if h >= 580.0 { pulse(m, mut v, width, h) }
+        credentials(m, mut v, form, small)
+        if small {
+            v.row("identity", ui.Box {
+                h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(if width < 600.0 { 14.0 } else { 28.0 }, 0.0)
+            }) { mut v => brand(m, mut v) }
         }
-        credentials(m, mut v, form_width, !wide && height >= 580.0)
     }
 }

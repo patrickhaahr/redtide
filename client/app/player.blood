@@ -26,6 +26,8 @@ pub enum Action {
 }
 
 pub enum Msg {
+    Tune(f32)
+    Spotlight(u64)
     Username(str)
     Password(ui.FieldChange)
     SwitchAuth
@@ -85,6 +87,8 @@ pub struct Artwork {
 enum Controls { Visible, Hidden }
 
 pub struct Model {
+    tuning: f32 = 0.42
+    pub logo: ui.ImageId = ui.ImageId.none()
     controls: Controls = .Visible
     settings: SettingsState = SettingsState {}
     menu: Menu = .Closed
@@ -178,6 +182,11 @@ priv fn transition(mut m: Model, msg: Msg) {
         return
     }
     match msg {
+        .Tune(value) => if visualizer(m) { m.tuning = value }
+        .Spotlight(at) => if can_browse(m) && home_screen(m.browse) && at < m.browse.tiles.len() {
+            m.browse.feature = m.browse.tiles[at]
+            m.browse.spotlight = .Some(m.library.items[m.browse.feature.index].id)
+        }
         .Username(value) => if m.session is .SignIn { m.username = value.clone() }
         .Password(change) => if m.session is .SignIn { password_edit(mut m.password, change) }
         .SwitchAuth => if m.session is .SignIn {

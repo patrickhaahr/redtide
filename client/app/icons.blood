@@ -1,12 +1,32 @@
 namespace app
 
 @derive(Copy)
-priv enum Icon { Refresh, Search, Clear, Left, Right, First, Last, Fullscreen, Play, Pause, Settings, Check, Unchecked, Info, Episodes }
+priv enum Icon { Film, Arrow, Refresh, Search, Clear, Left, Right, First, Last, Fullscreen, Play, Pause, Settings, Check, Unchecked, Info, Episodes }
 
 priv fn icon(mut v: ui.View<Msg>, kind: Icon, ink: ui.Color) {
     v.canvas_static("icon", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
         let line = ui.canvas.StrokeStyle { ink, width: 1.9, caps: ui.CAP_ROUND }
         match kind {
+            .Film => {
+                c.line(pt(2.0, 3.0), pt(2.0, 17.0), line)
+                c.line(pt(18.0, 3.0), pt(18.0, 17.0), line)
+                for i in 0..2u64 {
+                    let y = 3.0 + i.to_f32() * 14.0
+                    c.line(pt(2.0, y), pt(18.0, y), line)
+                    let x = 6.0 + i.to_f32() * 8.0
+                    c.line(pt(x, 3.0), pt(x, 17.0), line)
+                }
+                for i in 0..3u64 {
+                    let y = 6.5 + i.to_f32() * 3.5
+                    c.line(pt(2.0, y), pt(6.0, y), line)
+                    c.line(pt(14.0, y), pt(18.0, y), line)
+                }
+            }
+            .Arrow => {
+                c.line(pt(3.0, 10.0), pt(17.0, 10.0), line)
+                c.line(pt(11.0, 4.0), pt(17.0, 10.0), line)
+                c.line(pt(11.0, 16.0), pt(17.0, 10.0), line)
+            }
             .Refresh => {
                 c.arc(pt(10.0, 10.0), 7.0, -0.5, 4.95, line)
                 c.line(pt(11.5, 3.2), pt(8.8, 0.9), line)
@@ -63,9 +83,11 @@ priv fn icon(mut v: ui.View<Msg>, kind: Icon, ink: ui.Color) {
                 }
             }
             .Play => {
-                c.line(pt(5.0, 3.0), pt(5.0, 17.0), line)
-                c.line(pt(5.0, 3.0), pt(17.0, 10.0), line)
-                c.line(pt(5.0, 17.0), pt(17.0, 10.0), line)
+                for i in 0..12u64 {
+                    let x = 5.0 + i.to_f32()
+                    let half = 6.8 - i.to_f32() * 0.58
+                    c.line(pt(x, 10.0 - half), pt(x, 10.0 + half), line)
+                }
             }
             .Pause => {
                 let bar = ui.canvas.StrokeStyle { ink, width: 3.5, caps: ui.CAP_ROUND }
@@ -76,12 +98,12 @@ priv fn icon(mut v: ui.View<Msg>, kind: Icon, ink: ui.Color) {
     }
 }
 
-priv fn icon_button(mut v: ui.View<Msg>, key: str, text: str, kind: Icon, msg: Msg, primary: bool) {
+priv fn icon_button(p: Palette, mut v: ui.View<Msg>, key: str, text: str, kind: Icon, msg: Msg, primary: bool) {
     v.row(key, ui.Box {
-        w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: button_style(mut v, primary)
+        w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: button_style(p, mut v, primary)
     }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
-        icon(mut v, kind, if primary { background() } else { paper() })
+        icon(mut v, kind, if primary { p.on_action } else { p.ink })
     }
 }

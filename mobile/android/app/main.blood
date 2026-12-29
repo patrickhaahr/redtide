@@ -4,6 +4,7 @@ priv layer Native = { mpv.Host, playback.TrustFile, ui.WindowHost, std.os.Libc, 
 
 priv linear struct State {
     model: app.Model
+    pending_logo: Vec<u8>
     keys: keyboard.Keyboard = .Hidden
     scroll: keyboard.Scroll = .Idle
     surface: ui.android.Surface<app.Msg>
@@ -30,6 +31,7 @@ pub fn open(_snapshot: [u8]) -> u64 {
         model.fullscreen_available = true
         let state = State {
             model: move model
+            pending_logo: std.enc.base64_decode_vec(LOGO, .Standard) ?? []
             surface: ui.android.Surface.new<app.Msg>(256, .Dark)
             client: move client
             player: playback.start(.Android, subtitle_fonts(directory))
@@ -93,6 +95,11 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         if background { app.suspend_playback(mut s.model) }
         perform(mut s, handle, background)
         if kind == ui.engine.EV_TICK {
+            if !s.pending_logo.is_empty() {
+                let bytes = std.mem.take(mut s.pending_logo)
+                s.model.logo = art.logo(handle, bytes.view_of())
+                s.surface.inner.window.invalidate()
+            }
             if playback.update(mut s.player, mut s.model, handle, mut s.surface.inner.window, s.client.token) { s.surface.inner.window.invalidate() }
             needs_frame = s.surface.inner.window.wants_frame_now()
             let keys = s.keys

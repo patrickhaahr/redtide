@@ -1,0 +1,75 @@
+namespace app
+
+test "swiping and opening a featured film preserves the selection through playback" {
+    let m = mixed_library()
+    m.library.items.push(protocol.Video { id: 104, title: "Blue Hour", year: 1999, position_ms: 0 })
+    update_tiles(mut m.browse, m.library.items)
+    let w = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let root = ui.key("home")
+    let library = root.child("library")
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert m.browse.feature.index == 0
+    let slot = art_slot(0, .Backdrop)
+    let .Some(image) = w.surface(slot) else { assert false; return }
+    let x = image.rect.x + image.rect.w * 0.6
+    let y = image.rect.y + image.rect.h * 0.5
+    w.input_with(mut m, .Down { x, y }, draw, on)
+    w.input_with(mut m, .Move { x: x - 40.0, y }, draw, on)
+    w.input_with(mut m, .Up { x: x - 80.0, y: y + 6.0 }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert home_screen(m.browse) && m.browse.feature.index == 2
+    w.input_with(mut m, .Key { key: .Right }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert m.browse.feature.index == 4 && m.browse.spotlight == .Some(104)
+    let frame = art_slot(4, .Backdrop)
+    let .Some(art) = w.surface(frame) else { assert false; return }
+    let dx = art.rect.x + art.rect.w / 2.0
+    let dy = art.rect.y + art.rect.h / 2.0
+    w.input_with(mut m, .Down { x: dx, y: dy }, draw, on)
+    w.input_with(mut m, .Up { x: dx, y: dy }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert m.browse.location is .Detail { index: 4, .. }
+    let play = library.child("detail-4").child("feature").child("copy").child("actions").child("play")
+    w.input_with(mut m, .Activate { id: play }, draw, on)
+    assert m.session is .Watching(4)
+    send(mut m, .Back)
+    send(mut m, .Back)
+    w.invalidate()
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert home_screen(m.browse) && m.browse.feature.index == 4
+    w.input_with(mut m, .Key { key: .Right }, draw, on)
+    assert m.browse.feature.index == 0
+}
+
+test "all sign in actions stay usable over the whole phone keyboard height range" {
+    let m = start(false)
+    m.signup = .Creating
+    send(mut m, .Login)
+    assert !m.notice.is_empty()
+    let w = ui.Scene.open<Msg>(256, 320.0, 250.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let form = ui.key("home").child("welcome").child("login")
+    for h in 250u32..821u32 {
+        let height = h.to_f32()
+        w.input_with(mut m, .Resize { width: 320.0, height }, draw, on)
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let .Some(a) = w.rect_of(form.child("fields").child("user")) else { assert false; return }
+        let .Some(b) = w.rect_of(form.child("fields").child("new-password")) else { assert false; return }
+        let .Some(c) = w.rect_of(form.child("actions").child("submit")) else { assert false; return }
+        let .Some(e) = w.rect_of(form.child("actions").child("switch")) else { assert false; return }
+        for rect in [a, b, c, e] {
+            assert rect.y >= 0.0 && rect.x >= 0.0 && rect.y + rect.h <= height && rect.x + rect.w <= 320.01
+            assert rect.h >= 44.0 && rect.w >= 44.0
+        }
+        assert a.y + a.h <= b.y && b.y + b.h <= c.y
+        assert c.y + c.h <= e.y || c.x + c.w <= e.x
+        if h >= 580 {
+            let water = ui.key("home").child("welcome").child("ripple").child("water")
+            let .Some(wave) = w.rect_of(water) else { assert false; return }
+            assert wave.h >= 44.0 && e.y + e.h <= wave.y
+        }
+    }
+}

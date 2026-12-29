@@ -64,9 +64,9 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
             "/" => return .Static(media.open(req, web_root, "index.html"))
             "/redtide.apk" => return .Static(media.open(req, "out", "redtide.apk", "application/vnd.android.package-archive"))
             "/app.webmanifest" => return .Static(media.open(req, web_root, "app.webmanifest", "application/manifest+json"))
-            "/icon.svg" => return .Static(media.open(req, web_root, "icon.svg", "image/svg+xml"))
             "/icon-192.png" | "/icon-512.png" => return .Static(media.open(req, web_root, path[1..], "image/png"))
-            "/redtide.js" | "/renderer.js" | "/ui.wgsl" | "/LICENSE.blood-ui" => {
+            "/inter.woff2" => return .Static(media.open(req, web_root, path[1..], "font/woff2"))
+            "/redtide.js" | "/renderer.js" | "/ui.wgsl" | "/LICENSE.blood-ui" | "/LICENSE.inter" => {
                 return .Static(media.open(req, web_root, path[1..]))
             }
             _ => return status(404)
