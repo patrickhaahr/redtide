@@ -97,8 +97,8 @@ pub fn prefetchable_art(id: i64) -> bool {
     id != 0 && id > -BACKDROP && id < BACKDROP
 }
 
-priv fn shelf_poster(m: Model, shelf: Shelf, i: u64, mut page: Vec<i64>) {
-    if shelf.page != 0 || i >= shelf.tiles.len() || page.len() == PAGE_SIZE { return }
+priv fn shelf_poster(m: Model, shelf: Shelf, i: u64, mut page: Vec<i64>, limit: u64) {
+    if shelf.page != 0 || i >= shelf.tiles.len() || page.len() == limit { return }
     let id = art_id(m, art_slot(shelf.tiles[i].index, .Poster)) ?? return
     if !page.contains(id) { page.push(id) }
 }
@@ -106,16 +106,21 @@ priv fn shelf_poster(m: Model, shelf: Shelf, i: u64, mut page: Vec<i64>) {
 pub fn thumbnail_page(m: Model, slots: [ui.engine.SurfacePlacement], mut page: Vec<i64>) {
     page.clear()
     if !can_browse(m) || !(m.posters.phase is .Closed) { return }
+    if m.browse.rotation is .Waiting { next, .. } && home_screen(m.browse) {
+        let slot = art_slot(m.browse.tiles[next].index, .Backdrop)
+        if art_id(m, slot) is .Some(id) { page.push(id) }
+    }
+    let limit = page.len() + PAGE_SIZE
     for slot in slots {
         let id = art_id(m, slot.slot_id) ?? continue
         if prefetchable_art(id) && !page.contains(id) { page.push(id) }
-        if page.len() == PAGE_SIZE { return }
+        if page.len() == limit { return }
     }
     if page.is_empty() || !home_screen(m.browse) { return }
     for i in 0..PAGE_SIZE {
-        shelf_poster(m, m.browse.movies, i, mut page)
-        shelf_poster(m, m.browse.shows, i, mut page)
-        if page.len() == PAGE_SIZE { break }
+        shelf_poster(m, m.browse.movies, i, mut page, limit)
+        shelf_poster(m, m.browse.shows, i, mut page, limit)
+        if page.len() == limit { break }
     }
 }
 
@@ -135,6 +140,15 @@ priv fn backdrop_fade(p: Palette, mut v: ui.View<Msg>, width: f32, height: f32) 
     }
 }
 
+priv fn art_image(m: Model, id: i64) -> ui.ImageId {
+    if id != 0 {
+        for art in m.artwork {
+            if retained_art(m, art.epoch, art.item_id) == id { return art.image }
+        }
+    }
+    ui.ImageId.none()
+}
+
 priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f32, h: f32) {
     let p = palette()
     let slot = art_slot(index, kind)
@@ -143,9 +157,7 @@ priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f
     let radius = p.radius
     let shape = v.style(ui.Style { radius, clip_children: true })
     v.stack("cover", ui.Box { w: .Fixed(w), h: .Fixed(h), style: shape }) { mut v =>
-        let image = for art in m.artwork {
-            if id != 0 && retained_art(m, art.epoch, art.item_id) == id { break art.image }
-        } else { ui.ImageId.none() }
+        let image = art_image(m, id)
         if image.is_none() {
             v.col("blank", ui.Box {
                 h: .Fill, align: .Center, justify: .Center

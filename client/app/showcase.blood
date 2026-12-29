@@ -1,7 +1,71 @@
 namespace app
 
+priv const PICK_INTERVAL_NS: u64 = 7_000_000_000
+
+@derive(Copy)
+enum Rotation { Ready, Waiting { deadline: u64, next: u64 }, Paused }
+
+priv fn reset_rotation(mut b: Browse) {
+    if !(b.rotation is .Paused) { b.rotation = .Ready }
+    b.departing = .None
+}
+
+priv fn pick(mut m: Model, at: u64) {
+    m.browse.feature = m.browse.tiles[at]
+    m.browse.spotlight = .Some(m.library.items[m.browse.feature.index].id)
+}
+
 priv fn spotlight(b: Browse) -> u64 {
     b.tiles.find_index({ tile => tile.index == b.feature.index }) ?? 0
+}
+
+priv fn selecting(feature: ui.Id, id: ui.Id) -> bool {
+    if id.is_none() { return false }
+    let actions = feature.child("copy").child("actions")
+    id == feature.child("backdrop").child("preview") || id == actions.child("play")
+        || id == actions.child("details") || id == actions.child("episodes")
+}
+
+pub fn feature_due(m: Model, now_ns: u64) -> bool {
+    m.browse.rotation is .Waiting { deadline, .. } && now_ns >= deadline
+}
+
+@derive(Copy)
+pub struct FeatureInput {
+    root: ui.Id = ui.Id.root()
+    suspended: bool = false
+    pressed: bool = false
+    target: ui.Id = ui.Id.none()
+    focus: ui.Id = ui.Id.none()
+}
+
+pub fn rotate_feature(mut m: Model, mut scene: ui.Scene<Msg>, now_ns: u64, input: FeatureInput = FeatureInput {}) -> Option<u64> {
+    if m.browse.rotation is .Paused { return .None }
+    let home = input.root.child(m.viewer_root).child("library").child("home")
+    if input.suspended || !(scene.motion.pref is .Full) || !(m.session is .Library) || !(m.posters.phase is .Closed)
+        || !home_screen(m.browse) || m.browse.tiles.len() < 2 || scene.scroll_of(home) > 0.0 {
+        reset_rotation(mut m.browse)
+        return .None
+    }
+    let deadline = now_ns.saturating_add(PICK_INTERVAL_NS)
+    if m.browse.rotation is .Waiting { deadline: due, next } {
+        if now_ns < due { return .Some(due) }
+        let feature = home.child("feature")
+        if input.pressed || !scene.pressed().is_none() || scene.is_dragging()
+            || selecting(feature, input.target) || selecting(feature, input.focus)
+            || (scene.focus_visible() && selecting(feature, scene.focused())) {
+            m.browse.rotation = .Waiting { deadline, next }
+            return .Some(deadline)
+        }
+        let previous = m.browse.feature.index
+        pick(mut m, next)
+        let slot = art_slot(m.browse.feature.index, .Backdrop)
+        m.browse.departing = if m.web || !art_image(m, art_id(m, slot) ?? 0).is_none() { .Some(previous) } else { .None }
+        scene.invalidate()
+    }
+    let next = (spotlight(m.browse) + 1) % m.browse.tiles.len()
+    m.browse.rotation = .Waiting { deadline, next }
+    .Some(deadline)
 }
 
 pub fn swipe_pick(m: Model, dx: f32, dy: f32) -> Option<Msg> {
@@ -26,11 +90,20 @@ priv fn preview_target(m: Model, mut v: ui.View<Msg>, tap: Msg, label: str) {
 }
 
 priv fn featured_art(m: Model, mut v: ui.View<Msg>, tile: Tile, w: f32, h: f32) {
-    v.col("preview", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("preview", ui.Box { w: .Fixed(w), h: .Fixed(h), style: clip }) { mut v =>
         if home_screen(m.browse) {
             let tap: Msg = if tile.episodes != 0 { .Series(tile.index) } else { .Detail(tile.index) }
             let title = video_name(m.library.items[tile.index])
             preview_target(m, mut v, tap, "Open featured $title")
+            let target = tile.index.to_f32()
+            let position = v.spring("slide", target, motion.SETTLE)
+            if m.browse.departing is .Some(previous) && position != target && previous != tile.index {
+                let part = std.num.clamp((position - target) / (previous.to_f32() - target), 0.0, 1.0)
+                v.row("outgoing", ui.Box { w: .Fixed(w * part), h: .Fixed(h), justify: .End, style: clip }) { mut v =>
+                    cover(m, mut v, previous, .Backdrop, w, h)
+                }
+            }
         }
         cover(m, mut v, tile.index, .Backdrop, w, h)
     }
@@ -52,18 +125,24 @@ priv fn feature_steps(m: Model, mut v: ui.View<Msg>, width: f32) {
     let offset = v.spring("cursor", at.to_f32() / (count - 1).to_f32(), motion.SNAP)
     v.row("focus", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
         navigation_icon(p, mut v, "previous", "Previous pick", .Left, .Spotlight((at + count - 1) % count))
-        let length = std.num.min(width - 94.0, 92.0)
+        let counter = width >= 328.0 && count <= 999
+        let length = std.num.min(width - if counter { 246.0 } else { 156.0 }, 92.0)
         v.canvas_static("meter", ui.Size { w: length, h: 12.0 }) { mut c =>
             let x = 2.0 + offset * (length - 23.0)
             c.line(pt(2.0, 6.0), pt(length - 2.0, 6.0), ui.canvas.StrokeStyle { width: 3.0, ink: p.edge.with_alpha(0.52), caps: ui.CAP_ROUND })
             c.line(pt(x, 6.0), pt(x + 19.0, 6.0), ui.canvas.StrokeStyle { width: 4.0, ink: p.accent, caps: ui.CAP_ROUND })
         }
-        if width >= 328.0 && count <= 999 {
+        if counter {
             v.text_box("counter", "${two_digits(at + 1)} / ${two_digits(count)}", .Fixed(82.0), .Hug, v.style(ui.Style {
                 font: ui.Font.aligned(13.0, ui.FACE_MONO, .Center), color: .Some(p.muted)
             }))
         }
         navigation_icon(p, mut v, "next", "Next pick", .Right, .Spotlight((at + 1) % count))
+        if v.springs.pref is .Full {
+            let paused = m.browse.rotation is .Paused
+            navigation_icon(p, mut v, "rotate", if paused { "Resume featured picks" } else { "Pause featured picks" },
+                if paused { .Play } else { .Pause }, .ToggleRotation)
+        }
     }
 }
 

@@ -68,7 +68,7 @@ priv fn remember(mut cache: Cache, id: i64, move img: image.Image) {
 }
 
 priv fn store(mut cache: Cache, id: i64, move bytes: Vec<u8>) {
-    if !app.prefetchable_art(id) || bytes.is_empty() { return }
+    if (!app.prefetchable_art(id) && id <= 0) || bytes.is_empty() { return }
     let size = bytes.len()
     for entry in cache.recent { size += entry.bytes.len() }
     while size > 12 * 1024 * 1024 || cache.recent.len() >= 64 {
@@ -186,7 +186,7 @@ priv fn prefetch(mut cache: Cache, model: app.Model) {
         if cache.posters.any({ poster => poster.id == id }) { continue }
         if cache.loaders.any({ loader => loader.load == .Fetching(id) }) { continue }
         if model.artwork.any({ entry => entry.item_id == id }) {
-            if cache.platform is .Desktop || !cache.recent.any({ entry => entry.id == id }) { continue }
+            if cache.platform is .Desktop || !app.prefetchable_art(id) || !cache.recent.any({ entry => entry.id == id }) { continue }
         }
         schedule(mut cache, id)
         busy += 1
@@ -255,7 +255,8 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
         let visible = cache.visible.contains(id)
         if move reply is .Some(Decoded { image: img, bytes }) {
             store(mut cache, id, move bytes)
-            if (visible || (cache.platform is .Desktop && cache.page.contains(id))) && !model.artwork.any({ entry => entry.item_id == id }) {
+            let warm = cache.page.contains(id) && (cache.platform is .Desktop || !app.prefetchable_art(id))
+            if (visible || warm) && !model.artwork.any({ entry => entry.item_id == id }) {
                 if upload(cache, mut model, host, id, img) { changed = true }
             }
             if cache.platform is .Android && cache.page.contains(id) { remember(mut cache, id, move img) }

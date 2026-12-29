@@ -141,6 +141,7 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     }
     let doc = js.global(c"document")
     js.set(doc, c"onfullscreenchange", s.listener)
+    js.set(doc, c"onvisibilitychange", s.listener)
     let fonts = js.get(doc, c"fonts")
     let ready = callback(mut js, handle, FONT_READY)
     let face = js.text("600 16px Inter")
@@ -191,7 +192,7 @@ priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool)
     send(mut s, mut js, leaving)
 }
 
-priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64) needs { browser.Host } {
+priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64, rotation: Option<u64>) needs { browser.Host } {
     let window = js.global(c"window")
     if s.timer != 0.0 {
         let timer = js.number(s.timer)
@@ -204,7 +205,8 @@ priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64) needs { brows
         .At { deadline_ns } => std.num.max(1.0, deadline_ns.to_f64() / 1000000.0 - browser.Host.now())
     }
     let picker_due: Option<f64> = if s.picker is .Some(picker) { .Some(picker.deadline) } else { .None }
-    for due in [s.playback.deadline(), picker_due] {
+    let feature: Option<f64> = if rotation is .Some(ns) { .Some(ns.to_f64() / 1000000.0) } else { .None }
+    for due in [s.playback.deadline(), picker_due, feature] {
         let .Some(due_ms) = due else { continue }
         let wait = std.num.max(1.0, due_ms - browser.Host.now())
         delay = if delay == 0.0 { wait } else { std.num.min(delay, wait) }
@@ -259,6 +261,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         s.page_art.clear()
         app.exit(mut s.model)
     }
+    let rotation = rotate(mut s, mut js)
     let _ = step(mut s, ui.engine.EV_TICK, 0, 0, 0)
     perform(mut s, mut js, handle, leaving)
     if leaving { return }
@@ -276,7 +279,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
     presentation(mut s, mut js)
     controls(mut s, mut js)
     sync_scroll(mut s, mut js, kind == SCROLLED)
-    schedule(mut s, mut js, handle)
+    schedule(mut s, mut js, handle, rotation)
 }
 
 @c_fn("redtide_dispatch")

@@ -44,6 +44,7 @@ The desktop player needs Wayland and Vulkan, with PipeWire or PulseAudio for sou
 
 ## Watching
 
+- Home rotates featured titles every seven seconds. Use the pause icon to hold a pick, or browse with the arrows or a swipe. The info icon opens movie details.
 - Choose **Play** on Home or open a title to see its details and mark it watched or unwatched. Episodes offer a next episode button and a countdown when **Settings → Account → Autoplay next episode** is enabled.
 - Open **Playback settings** to choose audio, playback speed and subtitles. The web client also has a quality limit. Redtide remembers language choices, [subtitle rendering](#subtitles), web quality and autoplay per account.
 - Press Space or K to play or pause, J or Left to go back ten seconds, L or Right to go forward ten seconds, Up or Down to change volume, M to mute, C for subtitles and F for fullscreen where available. Escape closes the menu, exits fullscreen or returns to the library.

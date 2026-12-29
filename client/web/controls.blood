@@ -142,6 +142,27 @@ priv fn target_id(mut js: browser.Scope, el: browser.Value) -> u64 needs { brows
     std.num.parse_u64(id.strip_prefix("ui-") ?? "") ?? 0
 }
 
+priv fn button_id(mut js: browser.Scope, doc: browser.Value, selector: str) -> ui.Id needs { browser.Host } {
+    let query = js.text(selector)
+    let el = js.call(doc, c"querySelector", [query])
+    if el == browser.NULL { ui.Id.none() } else { ui.Id { bits: target_id(mut js, el) } }
+}
+
+fn rotate(mut s: State, mut js: browser.Scope) -> Option<u64> needs { browser.Host } {
+    let now = now_ns()
+    let doc = js.global(c"document")
+    let input = app.FeatureInput { suspended: js.get(doc, c"hidden") == browser.TRUE }
+    if app.feature_due(s.model, now) {
+        let window = js.global(c"window")
+        let rule = js.text("(hover: hover)")
+        let hover = js.call(window, c"matchMedia", [rule])
+        if js.get(hover, c"matches") == browser.TRUE { input.target = button_id(mut js, doc, "button:hover") }
+        input.focus = button_id(mut js, doc, "button:focus-visible")
+        input.pressed = !button_id(mut js, doc, "button:active").is_none()
+    }
+    app.rotate_feature(mut s.model, mut s.surface.win, now, input)
+}
+
 priv fn edit(mut s: State, mut js: browser.Scope, kind: str, el: browser.Value) needs { browser.Host } {
     let control = js.read_text(el, c"type")
     if control == "file" { return picker_event(mut s, mut js, kind, el) }

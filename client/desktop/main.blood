@@ -82,6 +82,8 @@ fn run<C: ?Discard>(mut window: ui.Window, mut viewport: ui.Size, mut model: app
         }
         if !running || model.desktop != source { break }
         if playback.update(mut player, mut model, handle, mut scene, token) { scene.invalidate() }
+        let hovered = scene.hovered()
+        let _ = app.rotate_feature(mut model, mut scene, ui.WindowHost.now_ns(), target: hovered)
         let kind = scene.step_host_with(model, mut window, app.draw)
         let pending = playback.pending(player)
         let resting = model.status is .Paused && !pending

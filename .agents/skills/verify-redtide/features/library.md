@@ -12,6 +12,8 @@ Sign in, browse Home, select Movies or Shows, then open a title. Use Search libr
 
 At desktop and phone widths, fill Search library one letter at a time with Orbit. Verify focus stays in the field and the result opens a film with a poster, backdrop, release date and plot. Clear search and open Coast through Shows. Expect two regular episodes. Add a second season and enough distinct films in a disposable second root to check season switching and shelf paging. Toggle Mark watched and refresh to verify the check mark survives.
 
+On Home, let the [showcase](../../../../design/README.md) rotate every seven seconds. Check that the eight picks wrap to Afterlight without another backdrop request. Pause, swipe, open **Details** with the info icon, then go back. The selection should stay paused. Resume, scroll down for eight seconds and return. Check the same pick and a fresh interval. With reduced motion on, expect manual navigation only.
+
 Start with a second folder supplied before the port. Hide and show that folder in Settings. Rename only that scratch folder, rescan, and check offline entries cannot play. Put it back and confirm that refresh recovers the original progress.
 
 Delay the rescan while scrolled down Movies. Keep the covers and scroll position in view and check that a second refresh cannot start. Fail the request and retry. Search and open a title during the retry. If its position in the response changes, the same movie should remain open. On a 401 the cached library must disappear.
@@ -38,7 +40,7 @@ Keep the header and search field fixed while the cards move. Compare a fully vis
 
 On an idle Movies page with poster images, record scroll events, image loads and batches of `aria-label` mutations under `#controls` while scrolling through new rows. Each scroll position should update the controls once. Loaded posters should appear without another update to the controls. Repeat with CPU throttling to check frame pacing.
 
-On a 390 × 844 phone viewport with 120 movies, start with an empty client cache and disable the browser HTTP cache. On Home, wait without scrolling. The visible covers and backdrop should load first, followed by up to two low-priority requests at a time until 20 posters are ready. Opening Movies should need no additional poster requests. With mixed shelves, count both shows and movies in that budget. Opening a poster search must never prefetch remote candidates.
+On a 390 × 844 phone viewport with 120 movies, start with an empty client cache and disable the browser HTTP cache. On Home, wait without scrolling. The visible covers and backdrop should load first, followed by up to two low-priority requests at a time until 20 posters are ready. Rotation can prefetch one upcoming backdrop in addition to those 20 posters. Opening Movies should need no additional poster requests. With mixed shelves, count both shows and movies in that budget. Opening a poster search must never prefetch remote candidates.
 
 Remember the first four image elements. Scroll to the last row in steps of 300 px and back. The original four must be visible on the first frame back with no new image loads or poster requests. Delay one background response while scrolling it into view and away. It must remain hidden on completion and reappear without another request. A failed cover should allow other requests to proceed and retry on visible reentry.
 

@@ -26,6 +26,8 @@ struct Shelf {
 
 struct Browse {
     spotlight: Option<i64> = .None
+    rotation: Rotation = .Ready
+    departing: Option<u64> = .None
     location: Location = .Library
     filter: Filter = .All
     query: str = ""
@@ -99,6 +101,7 @@ priv fn refreshed_location(location: Location, before: Vec<protocol.Video>, item
 }
 
 priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
+    reset_rotation(mut b)
     b.tiles.clear()
     b.seasons.clear()
     b.continuing.tiles.clear()

@@ -1,5 +1,108 @@
 namespace app
 
+test "Home cycles through films and grouped shows and lets the viewer pause, browse and resume" {
+    let s = SettingsScreen { m: mixed_library(), w: ui.Scene.open<Msg>(512, 390.0, 844.0) }
+    for i in 1..s.m.library.items.len() { s.m.library.items[i].series = "The Last Lighthouse Beyond the Horizon" }
+    update_tiles(mut s.m.browse, s.m.library.items)
+    let home = ui.key("home").child("library").child("home")
+    let copy = home.child("feature").child("copy")
+    let controls = copy.child("focus")
+    let toggle = controls.child("rotate")
+    let info = copy.child("actions").child("details")
+    let page: Vec<i64> = []
+    let step = 7_000_000_000u64
+    settings_frame(mut s)
+    let .Some(first) = s.w.rect_of(toggle) else { assert false; return }
+    assert rotate_feature(mut s.m, mut s.w, 0) == .Some(step)
+    thumbnail_page(s.m, s.w.surfaces(), mut page)
+    assert page.contains(1_000_000_000_102)
+    assert rotate_feature(mut s.m, mut s.w, step - 1) == .Some(step)
+    assert s.m.browse.feature.index == 0
+    assert rotate_feature(mut s.m, mut s.w, step) == .Some(step * 2)
+    settings_frame(mut s)
+    assert s.m.browse.feature.index == 2 && s.w.rect_of(copy.child("actions").child("episodes")).is_some()
+    let .Some(second) = s.w.rect_of(toggle) else { assert false; return }
+    assert first.y == second.y
+    settings_tap(mut s, toggle)
+    assert rotate_feature(mut s.m, mut s.w, step * 3).is_none()
+    thumbnail_page(s.m, s.w.surfaces(), mut page)
+    assert !page.contains(1_000_000_000_100)
+    settings_tap(mut s, controls.child("next"))
+    assert s.m.browse.feature.index == 0
+    assert rotate_feature(mut s.m, mut s.w, step * 4).is_none()
+    let .Some(box) = s.w.rect_of(info) else { assert false; return }
+    assert box.w == 44.0 && box.h == 44.0
+    settings_tap(mut s, info)
+    assert s.m.browse.location is .Detail { index: 0, .. }
+    send(mut s.m, .Back)
+    settings_frame(mut s)
+    settings_tap(mut s, toggle)
+    assert rotate_feature(mut s.m, mut s.w, step * 5) == .Some(step * 6)
+    assert rotate_feature(mut s.m, mut s.w, step * 6, target: info) == .Some(step * 7)
+    assert s.m.browse.feature.index == 0
+    assert rotate_feature(mut s.m, mut s.w, step * 7) == .Some(step * 8)
+    assert s.m.browse.feature.index == 2
+    assert rotate_feature(mut s.m, mut s.w, step * 12) == .Some(step * 13)
+    assert s.m.browse.feature.index == 0 && s.m.outbox.is_empty()
+}
+
+test "rotating Home keeps the next backdrop in addition to the entire first Movies page" {
+    let s = SettingsScreen { m: signed_in(), w: ui.Scene.open<Msg>(512, 390.0, 844.0) }
+    s.m.library.items.clear()
+    for i in 1..121u64 {
+        s.m.library.items.push(protocol.Video { id: i.to_i64(), title: "Flight $i", position_ms: 0 })
+    }
+    update_tiles(mut s.m.browse, s.m.library.items)
+    let page: Vec<i64> = []
+    settings_frame(mut s)
+    let _ = rotate_feature(mut s.m, mut s.w, 0)
+    thumbnail_page(s.m, s.w.surfaces(), mut page)
+    let first = page.clone()
+    let movies = ui.key("home").child("library").child("filters").child("Movies")
+    settings_tap(mut s, movies)
+    thumbnail_page(s.m, s.w.surfaces(), mut page)
+    assert page.len() == PAGE_SIZE
+    for id in page { assert first.contains(id) }
+    assert first.len() == PAGE_SIZE + 1
+}
+
+test "a cold native hero releases the old backdrop as soon as the next title appears" {
+    let s = SettingsScreen { m: mixed_library(), w: ui.Scene.open<Msg>(512, 800.0, 1280.0) }
+    settings_frame(mut s)
+    let .Some(due) = rotate_feature(mut s.m, mut s.w, 0) else { assert false; return }
+    assert s.w.surface(art_slot(0, .Backdrop)).is_some()
+    let _ = rotate_feature(mut s.m, mut s.w, due)
+    settings_frame(mut s)
+    assert s.w.surface(art_slot(0, .Backdrop)).is_none()
+    assert s.w.surface(art_slot(2, .Backdrop)) is .Some(ui.engine.SurfacePlacement { visible: true, .. })
+}
+
+test "Home gives a fresh interval after a manual pick or scrolling and respects reduced motion" {
+    let s = SettingsScreen { m: mixed_library(), w: ui.Scene.open<Msg>(512, 390.0, 844.0) }
+    let controls = ui.key("home").child("library").child("home").child("feature").child("copy").child("focus")
+    settings_frame(mut s)
+    let .Some(due) = rotate_feature(mut s.m, mut s.w, 0) else { assert false; return }
+    settings_tap(mut s, controls.child("next"))
+    assert rotate_feature(mut s.m, mut s.w, due - 1) == .Some(2 * due - 1)
+    assert rotate_feature(mut s.m, mut s.w, due) == .Some(2 * due - 1) && s.m.browse.feature.index == 2
+    s.w.input_with(mut s.m, .Wheel { x: 150.0, y: 240.0, dy: 260.0 }, draw, on)
+    assert rotate_feature(mut s.m, mut s.w, due * 3).is_none() && s.m.browse.feature.index == 2
+    s.w.input_with(mut s.m, .Wheel { x: 150.0, y: 240.0, dy: -260.0 }, draw, on)
+    assert rotate_feature(mut s.m, mut s.w, due * 4) == .Some(due * 5)
+    s.w.prefer(.Reduced)
+    settings_frame(mut s)
+    assert s.w.rect_of(controls.child("rotate")).is_none()
+    assert rotate_feature(mut s.m, mut s.w, due * 5).is_none()
+    settings_tap(mut s, controls.child("previous"))
+    assert s.m.browse.feature.index == 0
+    s.w.prefer(.Full)
+    send(mut s.m, .Search("Flight"))
+    assert rotate_feature(mut s.m, mut s.w, due * 6).is_none()
+    s.m = signed_in()
+    settings_frame(mut s)
+    assert rotate_feature(mut s.m, mut s.w, due * 7).is_none() && s.w.rect_of(controls.child("rotate")).is_none()
+}
+
 test "swiping and opening a featured film preserves the selection through playback" {
     let m = mixed_library()
     m.library.items.push(protocol.Video { id: 104, title: "Blue Hour", year: 1999, position_ms: 0 })

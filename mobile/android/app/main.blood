@@ -7,6 +7,7 @@ priv linear struct State {
     pending_logo: Vec<u8>
     keys: keyboard.Keyboard = .Hidden
     scroll: keyboard.Scroll = .Idle
+    idle_until_ns: u64 = 0
     surface: ui.android.Surface<app.Msg>
     client: network.Client
     player: playback.Player
@@ -86,13 +87,17 @@ pub fn snapshot(_handle: u64, mut _out: [u8]) -> u64 { 0 }
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, _text: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer std.hot.box_put<State>(handle, move s)
+    if kind == ui.engine.EV_TICK && !reduce_motion && now_ns < s.idle_until_ns { return ui.android.REQ_WANTS_FRAME }
+    s.idle_until_ns = 0
     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
     keyboard.route(mut s.keys, mut s.scroll, mut s.surface.inner.window, mut s.model, ev, reduce_motion)
     let needs_frame = true
+    let rotation: Option<u64> = .None
     provide { std.sys.SystemFs } { provide { Native } {
         if network.poll(mut s.client, mut s.model) { s.surface.inner.window.invalidate() }
         let background = kind == ui.engine.EV_BLUR && a == 0 && b == 0
         if background { app.suspend_playback(mut s.model) }
+        rotation = keyboard.rotate_feature(mut s.model, mut s.surface.inner.window, now_ns, s.scroll, background)
         perform(mut s, handle, background)
         if kind == ui.engine.EV_TICK {
             if !s.pending_logo.is_empty() {
@@ -111,6 +116,9 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
     } }
     let flags = s.surface.requests(0, false)
     if s.scroll is .Gliding { .. } || network.pending(s.client) || playback.pending(s.player) || art.pending(s.cache) || !s.model.outbox.is_empty() {
+        flags | ui.android.REQ_WANTS_FRAME
+    } else if rotation is .Some(due) {
+        if flags & ui.android.REQ_WANTS_FRAME == 0 { s.idle_until_ns = due }
         flags | ui.android.REQ_WANTS_FRAME
     } else if s.model.status is .Paused && !needs_frame && !s.surface.inner.window.wants_frame_now()
         && s.keys is .Hidden && s.surface.inner.window.pressed().is_none() && !s.surface.inner.window.is_dragging() {
