@@ -1,0 +1,27 @@
+namespace catalog
+
+priv fn open_file(root: str, path: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    if !visible_relative_path(path) { return .None }
+    let folder = open_dir(root, std.path.parent(path) ?? return .None) ?? return .None
+    defer std.sys.Fs.close_quiet(move folder)
+    let name = std.path.file_name(path) ?? return .None
+    let fd = std.sys.Fs.open("/proc/self/fd/${folder.borrow().raw_fd()}/$name", .ReadNonBlockNoFollow) ?? return .None
+    if (try std.sys.Fs.stat_fd(fd)) is .Ok(stat) && stat.kind is .File && stat.len > 0 { return .Some(move fd) }
+    std.sys.Fs.close_quiet(move fd)
+    .None
+}
+
+pub fn open_video(item: storage.Stored) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    if !item.online { return .None }
+    let file = open_file(item.root, item.path) ?? return .None
+    if (try fingerprint(file, item.path)) is .Ok(key) && item.identity == key { return .Some(move file) }
+    std.sys.Fs.close_quiet(move file)
+    .None
+}
+
+pub fn open_caption(root: str, sidecar: Sidecar, limit: u64) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    let file = open_file(root, sidecar.path) ?? return .None
+    if (try std.sys.Fs.size(file)) is .Ok(size) && size <= limit { return .Some(move file) }
+    std.sys.Fs.close_quiet(move file)
+    .None
+}

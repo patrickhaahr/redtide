@@ -1,0 +1,34 @@
+namespace storage
+
+test "the desktop database retains viewing history and preferences without accounts or sessions" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-player")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let db = "$root/watch.sqlite"
+        let media = provide { sql.sqlite.Open(db, .{}) } {
+            migrate_player(db)?
+            assert sql"SELECT count(*) FROM sqlite_schema WHERE name IN ('users', 'sessions')".scalar<u64>()? == 0
+            assert folders()?.is_empty() && player_library()?.items.is_empty()
+            configure_folders([root.clone()])?
+            sync(snapshot()?, [File { identity: "unique", path: "Film.mp4", title: "Film" }], false)?
+            let media = player_library()?.items[0].id
+            assert player_progress(media, 12700, false)?
+            assert player_preferences(protocol.Preferences { audio: "dan", autoplay: false })?
+            media
+        }
+        provide { sql.sqlite.Open(db, .{}) } {
+            migrate_player(db)?
+            let saved = player_library()?
+            assert saved.items[0].id == media && saved.items[0].position_ms == 12700
+            assert !saved.preferences.autoplay && saved.preferences.audio == "dan" && saved.preferences.rendering == "client"
+            assert forget_folder(root)? && folders()?.is_empty() && player_library()?.items.is_empty()
+            assert !player_progress(media, 0, true)?
+            configure_folders([root.clone()])?
+            let again = player_library()?.items[0]
+            assert again.position_ms == 12700 && !again.watched && !again.available
+            assert player_progress(media, 0, true)?
+            assert player_library()?.items[0].watched
+        }
+    }
+}

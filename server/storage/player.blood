@@ -1,0 +1,54 @@
+namespace storage
+
+pub fn migrate_player(db: str)
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    let tables = """
+        CREATE TABLE media (
+            id INTEGER PRIMARY KEY,
+            identity TEXT NOT NULL UNIQUE,
+            path TEXT UNIQUE,
+            title TEXT NOT NULL,
+            changed_ns INTEGER NOT NULL DEFAULT 0,
+            details TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE library (marked INTEGER PRIMARY KEY);
+        CREATE TABLE progress (
+            media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL DEFAULT 0 CHECK (user_id = 0),
+            position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
+            watched INTEGER NOT NULL CHECK (watched IN (0, 1)),
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE player (id INTEGER PRIMARY KEY CHECK(id = 1), preferences TEXT NOT NULL);
+        INSERT INTO player VALUES (1, '{}');
+    """
+    let folders = folder_migration()
+    apply(db, [sql.Migration { version: 1, name: "desktop", up: "$tables\n${folders.up}" }])?
+}
+
+pub fn player_library() -> protocol.Library needs { sql.Db } fails { sql.Error } {
+    let saved = sql"SELECT preferences FROM player WHERE id = 1".scalar<str>()?
+    let preferences = std.json.decode<protocol.Preferences>(saved) ?? protocol.Preferences {}
+    preferences.rendering = "client"
+    protocol.Library { username: "", items: list(0)?, preferences: move preferences }
+}
+
+pub fn player_preferences(prefs: protocol.Preferences) -> bool needs { sql.Db } fails { sql.Error } {
+    let data = std.json.encode(prefs)
+    sql"UPDATE player SET preferences = $data WHERE id = 1".exec()? == 1
+}
+
+pub fn player_progress(media: i64, position_ms: u64, watched: bool) -> bool
+    needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    sql"""
+        INSERT INTO progress(media_id, position_ms, watched, updated_at)
+        SELECT id, $position_ms, $watched, $now FROM library WHERE id = $media
+        ON CONFLICT(media_id) DO UPDATE SET position_ms = excluded.position_ms,
+            watched = excluded.watched, updated_at = excluded.updated_at
+    """.exec()? == 1
+}
+
+pub fn forget_folder(root: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"UPDATE folders SET ordinal = NULL, online = 0 WHERE root = $root AND ordinal IS NOT NULL AND root != ''".exec()? == 1
+}

@@ -1,0 +1,34 @@
+namespace catalog
+
+test "playback pins the scanned video and subtitles and ignores replacement files and links" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-selected")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let folder = "$root/movies"
+        let path = "$folder/Moon.mp4"
+        std.sys.Fs.create_dir(folder)?
+        std.sys.write_text(path, "video")?
+        std.sys.write_text("$folder/Moon.en.srt", "subtitle")?
+        provide { sql.sqlite.Memory } {
+            storage.migrate_player(":memory:")?
+            scan(root)?
+            let item = storage.find(storage.player_library()?.items[0].id)? ?? fail sql.Error.NotFound
+            let video = open_video(item) ?? fail sql.Error.NotFound
+            defer std.sys.Fs.close_quiet(move video)
+            let subs = sidecars(root, item.path, 1024)
+            assert subs.len() == 1
+            let text = open_caption(root, subs[0], 1024) ?? fail sql.Error.NotFound
+            defer std.sys.Fs.close_quiet(move text)
+            std.sys.Fs.rename(path, "$folder/saved")?
+            std.sys.write_text(path, "other")?
+            if move open_video(item) is .Some(fd) { std.sys.Fs.close_quiet(move fd); assert false }
+            std.sys.Fs.rename(folder, "$root/replaced")?
+            std.sys.Fs.symlink("$root/replaced", folder)?
+            assert sidecars(root, item.path, 1024).is_empty()
+            if move open_caption(root, subs[0], 1024) is .Some(fd) { std.sys.Fs.close_quiet(move fd); assert false }
+            assert std.bytes.eq(std.sys.Fs.read_exact_at(video, 0, 5)?.view_of(), b"video")
+            assert std.bytes.eq(std.sys.Fs.read_exact_at(text, 0, 8)?.view_of(), b"subtitle")
+        }
+    }
+}
