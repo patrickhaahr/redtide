@@ -1,0 +1,137 @@
+namespace app
+
+@derive(Copy, Eq)
+pub enum Desktop { Local, Server }
+
+pub enum LocalJob {
+    Scan(Vec<str>)
+    Forget(str)
+    Read
+    Visit(str)
+    Inspect(i64)
+    Progress { media: i64, position_ms: u64, watched: bool }
+    Preferences(protocol.Preferences)
+}
+
+pub enum FolderAction {
+    Choose
+    Visit(str)
+    Path(str)
+    Go
+    Add
+    Page(u64)
+    Confirm(u64)
+    Forget
+}
+
+@derive(Copy)
+enum FolderScreen { Overview, Confirm(u64), Reading(u32), Picker }
+
+pub struct Directory {
+    pub path: str = ""
+    pub names: Vec<str> = []
+    pub videos: u64 = 0
+}
+
+struct FolderState {
+    roots: Vec<protocol.Folder> = []
+    screen: FolderScreen = .Overview
+    directory: Directory = Directory {}
+    path: str = ""
+    page: u64 = 0
+    error: str = ""
+}
+
+priv fn local(m: Model) -> bool { m.desktop == .Some(.Local) }
+
+priv fn enqueue(mut m: Model, move job: LocalJob) -> u32 {
+    m.next_id += 1
+    m.outbox.push(.Local { id: m.next_id, job: move job })
+    m.next_id
+}
+
+pub fn start_local(move paths: Vec<str> = []) -> Model {
+    let m = start(false)
+    m.desktop = .Some(.Local)
+    m.session = .Scanning(enqueue(mut m, .Scan(move paths)))
+    move m
+}
+
+priv fn visit(mut m: Model, path: str) {
+    m.folders.error = ""
+    m.session = .Settings
+    m.folders.screen = .Reading(enqueue(mut m, .Visit(path.clone())))
+}
+
+priv fn folder_action(mut m: Model, action: FolderAction) {
+    if !local(m) || !(m.session is .Library | .Settings | .Unavailable) { return }
+    match action {
+        .Choose => visit(mut m, m.folders.directory.path)
+        .Visit(path) => visit(mut m, path)
+        .Path(path) if m.folders.screen is .Picker => {
+            m.folders.path = path.clone()
+            m.folders.error = ""
+        }
+        .Go if m.folders.screen is .Picker => visit(mut m, m.folders.path)
+        .Add if m.folders.screen is .Picker => {
+            if m.folders.path != m.folders.directory.path || m.folders.path.is_empty() {
+                visit(mut m, m.folders.path)
+                return
+            }
+            m.folders.error = ""
+            m.session = .Scanning(enqueue(mut m, .Scan([m.folders.path.clone()])))
+        }
+        .Page(page) if m.folders.screen is .Picker && page <= m.folders.directory.names.len().saturating_sub(1) / PAGE_SIZE => {
+            m.folders.page = page
+        }
+        .Confirm(i) if m.session is .Settings && i < m.folders.roots.len() => m.folders.screen = .Confirm(i)
+        .Forget => {
+            let .Confirm(i) = m.folders.screen else { return }
+            if i >= m.folders.roots.len() { return }
+            m.folders.error = ""
+            m.session = .Scanning(enqueue(mut m, .Forget(m.folders.roots[i].root.clone())))
+        }
+        _ => {}
+    }
+}
+
+priv fn leave_folders(mut m: Model) {
+    m.folders.error = ""
+    if m.folders.screen is .Overview || m.folders.roots.is_empty() { return_to_library(mut m) }
+    m.folders.screen = .Overview
+}
+
+pub fn directory_loaded(mut m: Model, id: u32, move listing: Option<Directory>) {
+    if !local(m) || !(m.session is .Settings) || !(m.folders.screen is .Reading(pending) && id == pending) { return }
+    m.folders.screen = .Picker
+    if move listing is .Some(data) {
+        m.folders.directory = move data
+        m.folders.path = m.folders.directory.path.clone()
+        m.folders.page = 0
+    } else { m.folders.error = "Can’t open this folder. Check the path and read access." }
+}
+
+pub fn local_library(mut m: Model, id: u32, move folders: Vec<protocol.Folder>, move library: protocol.Library) {
+    if !local(m) || !(m.session is .Scanning(pending) | .Fetching { id: pending, .. } && id == pending) { return }
+    let scanning = library.indexing
+    m.folders = FolderState { roots: move folders }
+    install_library(mut m, move library)
+    if scanning {
+        m.library_stale = true
+        m.session = .Scanning(id)
+    }
+}
+
+pub fn library_error(mut m: Model, id: u32, message: str) {
+    if !local(m) || !(m.session is .Scanning(pending) | .Fetching { id: pending, .. } && id == pending) { return }
+    m.library_stale = false
+    m.library.indexing = false
+    m.folders.error = message.clone()
+    m.session = if m.folders.screen is .Picker | .Confirm(_) { .Settings } else { .Unavailable }
+}
+
+pub fn local_info(mut m: Model, id: u32, move info: protocol.Info) {
+    if !local(m) || m.inspection != .Some(id) { return }
+    m.inspection = .None
+    open_movie(mut m, move info)
+}

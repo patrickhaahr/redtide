@@ -1,0 +1,47 @@
+namespace desktop
+
+linear struct Files {
+    video: std.os.Fd
+    captions: Vec<std.os.Fd>
+}
+
+fn release_files(move files: Files) needs { std.sys.Fs } {
+    let Files { video, captions } = move files
+    std.sys.Fs.close_quiet(move video)
+    for fd in move captions { std.sys.Fs.close_quiet(move fd) }
+}
+
+fn inspect(media: i64) -> Option<(protocol.Info, Files)> needs { sql.Db, std.sys.Fs, std.sys.Process } {
+    let .Some(item) = storage.find(media) ?? return .None else { return .None }
+    let video = catalog.open_video(item) ?? return .None
+    let mp4 = (std.path.extension(item.path) ?? "").eq_ignore_ascii_case("mp4")
+    let info = previews.inspect(descriptor(video), mp4) ?? {
+        std.sys.Fs.close_quiet(move video)
+        return .None
+    }
+    if info.duration_ms == 0 {
+        std.sys.Fs.close_quiet(move video)
+        return .None
+    }
+    let captions = Vec.new_linear<std.os.Fd>()
+    for sidecar in move catalog.sidecars(item.root, item.path, previews.CAPTION_LIMIT) {
+        let fd = catalog.open_caption(item.root, sidecar, previews.CAPTION_LIMIT) ?? continue
+        sidecar.track.id = catalog.FIRST_SIDECAR + captions.len().to_u32()
+        sidecar.track.burn = false
+        info.subtitles.push(move sidecar.track)
+        captions.push(move fd)
+    }
+    .Some((move info, Files { video: move video, captions: move captions }))
+}
+
+fn play(files: Option<Files>, mut player: playback.Player, action: app.Action, mut model: app.Model, handle: u64)
+    needs { mpv.Host, playback.TrustFile, std.sys.TlsRoots, ui.WindowHost } {
+    let .Some(open) = files else {
+        app.feedback(mut model, model.epoch, .Failed, 0, 0)
+        return
+    }
+    let path = "/proc/self/fd/${open.video.borrow().raw_fd()}"
+    let subtitles: Vec<str> = []
+    for fd in open.captions { subtitles.push("/proc/self/fd/${fd.borrow().raw_fd()}") }
+    playback.load_local(mut player, action, mut model, handle, path, move subtitles)
+}

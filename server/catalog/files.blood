@@ -25,3 +25,10 @@ pub fn open_caption(root: str, sidecar: Sidecar, limit: u64) -> Option<std.os.Fd
     std.sys.Fs.close_quiet(move file)
     .None
 }
+
+pub fn open_folder(path: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    let dir = open_dir(path, "") ?? return .None
+    if (try std.sys.Fs.stat_fd(dir)) is .Ok(info) && info.kind is .Dir { return .Some(move dir) }
+    std.sys.Fs.close_quiet(move dir)
+    .None
+}

@@ -24,18 +24,36 @@ priv fn state_directory() -> str needs { std.sys.Fs, std.sys.Env } {
     directory
 }
 
-priv fn run(mut client: network.Client, move cache: art.Cache)
-    -> u8 needs { ui.WindowHost, mpv.Host, playback.TrustFile, std.sys.TlsRoots, std.sys.Stdio, std.sys.Fs } {
-    let window = ui.Window.open(1100.0, 760.0, "Redtide", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
-    let model = app.start()
-    model.device = "Linux"
-    if !window.is_open() {
-        art.close(move cache, mut model, 0)
-        std.sys.Stdio.eprintln("Redtide could not open a window. Check Wayland and Vulkan.")
-        return 2
+priv fn receive(mut client: network.Client, mut model: app.Model, mut token: str) -> bool needs { std.sys.Fs } {
+    let changed = network.poll(mut client, mut model)
+    if token != client.token {
+        std.text.zeroize(mut token)
+        token = client.token.clone()
     }
-    defer window.close()
-    let scene = ui.Scene.new<app.Msg>(1100.0, 760.0)
+    changed
+}
+
+priv fn send(mut client: network.Client, move action: app.Action, mut player: playback.Player, mut model: app.Model, handle: u64,
+    running: bool) needs { std.sys.Fs, mpv.Host, playback.TrustFile, std.sys.TlsRoots, ui.WindowHost } {
+    match move action {
+        .Request { id, method, path, body } => network.submit(mut client, mut model, id, method, path, move body, !running)
+        event => if running {
+            let source = if event is .Load { path, .. } { network.media_url(client, path) } else { "" }
+            playback.command(mut player, event, mut model, handle, source, client.token)
+        }
+    }
+}
+
+@inline
+fn run<C: ?Discard>(mut window: ui.Window, mut viewport: ui.Size, mut model: app.Model, move cache: art.Cache, mut client: C,
+    receive_updates: (mut C, mut app.Model, mut str) -> bool, waiting: (C) -> bool,
+    execute: (mut C, move app.Action, mut playback.Player, mut app.Model, u64, bool) -> ())
+    -> bool needs { ui.WindowHost, mpv.Host, playback.TrustFile, std.sys.TlsRoots, std.sys.Fs } {
+    let source = model.desktop
+    let token = ""
+    defer std.text.zeroize(mut token)
+    model.device = "Linux"
+    let scene = ui.Scene.new<app.Msg>(viewport.w, viewport.h)
     model.fullscreen_available = true
     let player = playback.start(.Desktop)
     defer playback.destroy(move player)
@@ -45,30 +63,25 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
     let running = true
     let ticking = false
     loop {
-        if network.poll(mut client, mut model) { scene.invalidate() }
+        if receive_updates(mut client, mut model, mut token) { scene.invalidate() }
         if !running { app.exit(mut model) }
         let actions = std.mem.take(mut model.outbox)
         for action in move actions {
             match move action {
-                .Request { id, method, path, body } => {
-                    network.submit(mut client, mut model, id, method, path, move body, !running)
-                }
                 .Fullscreen => {
                     if ui.WindowHost.toggle_fullscreen(handle) != 0 { model.fullscreen = !model.fullscreen }
                 }
                 event => {
-                    if !running { continue }
                     if event is .Close && model.fullscreen && ui.WindowHost.toggle_fullscreen(handle) != 0 {
                         model.fullscreen = false
                     }
-                    let source = if event is .Load { path, .. } { network.media_url(client, path) } else { "" }
-                    playback.command(mut player, event, mut model, handle, source, client.token)
+                    execute(mut client, move event, mut player, mut model, handle, running)
                 }
             }
             scene.invalidate()
         }
-        if !running { break }
-        if playback.update(mut player, mut model, handle, mut scene, client.token) { scene.invalidate() }
+        if !running || model.desktop != source { break }
+        if playback.update(mut player, mut model, handle, mut scene, token) { scene.invalidate() }
         let kind = scene.step_host_with(model, mut window, app.draw)
         let pending = playback.pending(player)
         let resting = model.status is .Paused && !pending
@@ -77,11 +90,11 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
             let _ = window.present(mut scene, kind, active)
             ticking = active
         }
-        if art.update(mut cache, mut model, handle, scene, client.token) { scene.invalidate() }
+        if art.update(mut cache, mut model, handle, scene, token) { scene.invalidate() }
         let wait: u64 = if pending && model.status is .Paused { 3 }
             else if pending || scene.wants_frame_now() { 12 }
             else if !resting { 50 }
-            else if !(kind is .Idle) || network.pending(client) || art.pending(cache) || !model.outbox.is_empty() { 12 }
+            else if !(kind is .Idle) || waiting(client) || art.pending(cache) || !model.outbox.is_empty() { 12 }
             else { 500 }
         if resting && scene.next_deadline_ns() is .Some(deadline_ns) {
             wait = ui.Wakeup.wait_ms(.At { deadline_ns }, ui.WindowHost.now_ns(), wait)
@@ -93,22 +106,134 @@ priv fn run(mut client: network.Client, move cache: art.Cache)
             if now_ns >= deadline { scene.input_with(mut model, .Tick { now_ns }, app.draw, app.on) }
         }
     }
+    viewport = scene.vp()
     playback.close(mut player, mut model, handle)
     art.close(move cache, mut model, handle)
-    0
+    running
+}
+
+priv fn receive_local(mut disk: Disk, mut model: app.Model, mut _token: str) -> bool needs { std.sys.Fs } {
+    poll(mut disk, mut model)
+}
+
+priv fn standalone(mut window: ui.Window, mut viewport: ui.Size, move paths: Vec<str>, directory: str)
+    -> bool needs { sql.Db, std.tasks.Tasks, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost,
+        mpv.Host, playback.TrustFile, std.sys.TlsRoots } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? "/"
+    let model = app.start_local(move paths)
+    let jobs = std.sync.Channel.unbounded<Request>()
+    defer std.sync.Channel.release(move jobs)
+    let scans = std.sync.Channel.unbounded<Request>()
+    defer std.sync.Channel.release(move scans)
+    let replies = std.sync.Channel.unbounded<Reply>()
+    let sender = replies.sink()
+    defer std.sync.Sink.release(move sender)
+    let disk = Disk { jobs: jobs.sink(), scans: scans.sink(), replies: move replies }
+    defer release(move disk)
+    let root = "$directory/art"
+    std.sys.Fs.create_dir_mode(root, 0o700) ?? ()
+    let (cache, workers) = art.local()
+    defer workers.close_drain(art.release)
+    scope {
+        let task = fork { process(home, jobs, sender) }
+        let scanner = fork { process(home, scans, sender) }
+        let loaders: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        let n = workers.len()
+        for _ in 0..n {
+            let loader = fork {
+                if workers.try_recv() is .Ok(worker) {
+                    defer art.release(move worker)
+                    art.read_files(worker) { id => picture(root, id) }
+                }
+            }
+            loaders.push(move loader)
+        }
+        let again = run(mut window, mut viewport, mut model, move cache, mut disk, receive_local, { d => d.pending > 0 }, submit)
+        jobs.close()
+        scans.close()
+        std.tasks.scope_token().cancel()
+        std.tasks.Task.join_ok(move task)
+        std.tasks.Task.join_ok(move scanner)
+        for loader in move loaders { std.tasks.Task.join_ok(move loader) }
+        while jobs.try_recv() is .Ok(request) { let _ = save(request.job) }
+        again
+    }
+}
+
+@derive(Copy, std.Json)
+priv struct Source {
+    server: bool = false
+    port: u16 = 8787
+}
+
+priv fn saved_source(directory: str) -> Source needs { std.sys.Fs } {
+    if directory.is_empty() { return Source {} }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$directory/source", 128) ?? return Source {}
+    let data = std.bytes.Bytes.into_str(move bytes) ?? return Source {}
+    let source = std.json.decode<Source>(data) ?? return Source {}
+    if source.port == 0 { return Source {} }
+    move source
+}
+
+priv fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Usage: redtide [--local [FOLDER ...] | PORT]")
+    2
 }
 
 pub fn main() -> u8 {
-    provide { network.Live, ui.WindowHost, mpv.Host, playback.TrustFile } {
-        let args = std.os.args()
-        let port: u16 = if args.is_empty() { 8787 } else { std.num.parse_u16(args[0]) ?? 0 }
-        if args.len() > 1 || port == 0 {
-            std.sys.Stdio.eprintln("Usage: redtide [PORT]")
+    provide { network.Live, ui.WindowHost, mpv.Host, playback.TrustFile, std.tasks.PoolTasks } {
+        let directory = state_directory()
+        let paths = std.os.args()
+        let source = saved_source(directory)
+        if !paths.is_empty() {
+            let parsed: Option<u16> = try std.num.parse_u16(paths[0])
+            source.server = false
+            if paths[0] == "--local" {
+                let _ = paths.remove(0) ?? return usage()
+            } else if parsed is .Some(value) {
+                if paths.len() != 1 || value == 0 { return usage() }
+                source.port = value
+                source.server = true
+                paths.clear()
+            } else if paths[0].starts_with("-") { return usage() }
+        }
+        let viewport = ui.Size { w: 1100.0, h: 760.0 }
+        let window = ui.Window.open(viewport.w, viewport.h, "Redtide", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !window.is_open() {
+            std.sys.Stdio.eprintln("Redtide could not open a window. Check Wayland and Vulkan.")
             return 2
         }
-        let client = network.start("http://127.0.0.1:$port", state_directory())
-        defer network.close(move client)
-        let cache = art.start(network.origin(client))
-        run(mut client, move cache)
+        defer window.close()
+        loop {
+            let again = if source.server {
+                let model = app.start()
+                model.desktop = .Some(.Server)
+                let client = network.start("http://127.0.0.1:${source.port}", directory)
+                defer network.close(move client)
+                let cache = art.start(network.origin(client))
+                run(mut window, mut viewport, mut model, move cache, mut client, receive, network.pending, send)
+            } else {
+                if directory.is_empty() {
+                    std.sys.Stdio.eprintln("Redtide needs a private writable state directory. Set XDG_STATE_HOME or start with a server port.")
+                    return 2
+                }
+                let db = "$directory/player.sqlite"
+                let result: Option<bool> = try {
+                    provide { sql.sqlite.Open(db, readers: 4, busy_ms: 2500) } {
+                        storage.migrate_player()?
+                        standalone(mut window, mut viewport, std.mem.take(mut paths), directory)
+                    }
+                }
+                result ?? {
+                    std.sys.Stdio.eprintln("Redtide couldn’t open the local library in $directory.")
+                    return 2
+                }
+            }
+            if !again { return 0 }
+            source.server = !source.server
+            if !directory.is_empty() {
+                std.sys.Fs.write_atomic("$directory/source", std.json.encode(source)) ?? ()
+            }
+        }
     }
 }

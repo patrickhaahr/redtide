@@ -1,0 +1,95 @@
+namespace desktop
+
+test "folders, art, subtitles and progress work with the scanner paused and no server or account" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.PoolTasks,
+        mpv.Host, playback.TrustFile, ui.WindowHost, std.sys.TlsRoots.Empty } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-personal")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let home = temp.path()
+        let root = "$home/My Videos"
+        let path = "$root/Blue Hour.mp4"
+        std.sys.Fs.make_dir_all("$root/Drama")?
+        std.sys.Fs.make_dir_all("$root/.private")?
+        std.sys.Fs.symlink("$root/Drama", "$root/Link")?
+        std.sys.write_text("$root/Blue Hour.srt", "1\n00:00:00,000 --> 00:00:04,000\nNight\n")?
+        std.sys.write_text("$root/Blue Hour.nfo", "<movie><rating>8.6</rating><actor><name>Ada Lane</name></actor></movie>")?
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-v", "error", "-f", "lavfi", "-i", "color=s=320x180:r=10:d=6", "-threads", "1", "-c:v", "libx264", path.clone()]
+        cmd.timeout_ns = 10_000_000_000
+        let _ = std.sys.Process.run(cmd)?
+        let db = "$home/player.sqlite"
+        let key = provide { sql.sqlite.Open(db, readers: 2) } {
+            storage.migrate_player()?
+            assert !add_folders(["/"], home)?.is_empty()
+            assert !add_folders(["$root/Link"], home)?.is_empty()
+            assert add_folders([root.clone()], home)?.is_empty()
+            assert add_folders([root.clone()], home)?.is_empty()
+            assert !add_folders(["$root/Drama"], home)?.is_empty()
+            catalog.scan_folders(.Desktop)?
+            let (roots, data) = library()?
+            assert roots.len() == 1 && data.items.len() == 1 && data.username.is_empty()
+            let movie = data.items[0]
+            assert movie.cast == "Ada Lane" && movie.rating == "8.6/10" && movie.available
+            let key = movie.id
+            let poster = picture(home, -key) ?? { assert false; return }
+            assert previews.image_source(poster.view_of()) is .Some(.Webp)
+            let poster2 = picture(home, -key) ?? { assert false; return }
+            assert std.bytes.eq(poster.view_of(), poster2.view_of())
+            std.sys.Fs.make_dir_all("$home/Shows")?
+            assert add_folders(["$home/Shows"], home)?.is_empty()
+            let (pending, cached) = library(true)?
+            assert pending.len() == 2 && cached.indexing && cached.items[0].available
+            assert cached.items[0].id == key
+            key
+        }
+        provide { sql.sqlite.Open(db, readers: 2) } {
+            storage.migrate_player()?
+            let jobs = std.sync.Channel.unbounded<Request>()
+            defer std.sync.Channel.release(move jobs)
+            let scans = std.sync.Channel.unbounded<Request>()
+            defer std.sync.Channel.release(move scans)
+            let replies = std.sync.Channel.unbounded<Reply>()
+            let sender = replies.sink()
+            defer std.sync.Sink.release(move sender)
+            let disk = Disk { jobs: jobs.sink(), scans: scans.sink(), replies: move replies }
+            defer release(move disk)
+            let player = playback.start(.Desktop)
+            defer playback.destroy(move player)
+            let model = app.start_local()
+            submit(mut disk, model.outbox.remove(0)?, mut player, mut model, 0, true)
+            submit(mut disk, .Local { id: 2, job: .Visit("~/My Videos") }, mut player, mut model, 0, true)
+            submit(mut disk, .Local { id: 3, job: .Inspect(key) }, mut player, mut model, 0, true)
+            submit(mut disk, .Local { id: 4, job: .Progress { media: key, position_ms: 1730, watched: false } },
+                mut player, mut model, 0, true)
+            let results = Vec.new_linear<Reply>()
+            scope {
+                let task = fork { process(home, jobs, sender) }
+                for _ in 0..3u64 {
+                    let .Ok(reply) = disk.replies.recv_timeout(10_000_000_000) else { break }
+                    results.push(move reply)
+                }
+                jobs.close()
+                std.tasks.Task.join_ok(move task)
+            }
+            assert scans.len() == 1 && results.len() == 3
+            for reply in move results {
+                match move reply {
+                    .Listing { id, data } => {
+                        let .Some(dir) = move data else { assert false; return }
+                        assert id == 2 && dir.path == root && dir.videos == 1
+                        assert dir.names.len() == 1 && dir.names[0] == "Drama"
+                    }
+                    .Movie { id, data } => {
+                        let .Some((info, files)) = move data else { assert false; return }
+                        defer release_files(move files)
+                        assert id == 3 && info.duration_ms == 6000 && info.subtitles.len() == 1
+                        assert files.captions.len() == 1 && info.subtitles[0].id == catalog.FIRST_SIDECAR
+                    }
+                    .Saved { id, success } => assert id == 4 && success
+                    .Library { .. } | .Error { .. } => assert false
+                }
+            }
+            assert storage.player_library()?.items[0].position_ms == 1730
+        }
+    }
+}

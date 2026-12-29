@@ -39,7 +39,7 @@ pub struct Folder {
     pub bytes: u64
 }
 
-pub fn configure_folders(roots: [str]) needs { sql.Db } fails { sql.Error } {
+pub fn configure_folders(roots: [str], keep_online: bool = false) needs { sql.Db } fails { sql.Error } {
     if roots.len == 0 { fail sql.Error.Usage }
     sql.tx_write() { mut tx =>
         if roots.len > 1 && tx.scalar<bool>(sql"""
@@ -48,7 +48,7 @@ pub fn configure_folders(roots: [str]) needs { sql.Db } fails { sql.Error } {
                 AND (marked OR EXISTS(SELECT 1 FROM media))
             )
         """)? { fail sql.Error.Usage }
-        let _ = tx.exec(sql"UPDATE folders SET ordinal = NULL, online = 0")?
+        let _ = tx.exec(sql"UPDATE folders SET ordinal = NULL, online = online AND $keep_online AND root != ''")?
         let _ = tx.exec(sql"UPDATE folders SET root = ${roots[0]} WHERE id = 1 AND root = ''")?
         for i in 0..roots.len {
             let _ = tx.exec(sql"""

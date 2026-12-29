@@ -11,7 +11,7 @@ test "playback pins the scanned video and subtitles and ignores replacement file
         std.sys.write_text(path, "video")?
         std.sys.write_text("$folder/Moon.en.srt", "subtitle")?
         provide { sql.sqlite.Memory } {
-            storage.migrate_player(":memory:")?
+            storage.migrate_player()?
             scan(root)?
             let item = storage.find(storage.player_library()?.items[0].id)? ?? fail sql.Error.NotFound
             let video = open_video(item) ?? fail sql.Error.NotFound

@@ -6,7 +6,7 @@ priv const ART_BAND: u32 = 1_000_000_000
 priv const BACKDROP: i64 = 1_000_000_000_000
 
 @derive(Copy)
-priv enum ArtworkKind { Poster, Frame, Backdrop, Candidate }
+pub enum ArtworkKind { Poster, Frame, Backdrop, Candidate }
 
 enum ArtworkChange {
     Reset
@@ -73,14 +73,24 @@ pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
     }
 }
 
+pub fn art_key(id: i64) -> (ArtworkKind, i64) {
+    if id < -BACKDROP { return (.Candidate, -BACKDROP - id) }
+    if id < 0 { return (.Poster, -id) }
+    if id >= BACKDROP { return (.Backdrop, id - BACKDROP) }
+    (.Frame, id)
+}
+
 pub fn art_path(id: i64) -> str {
-    if id < -BACKDROP {
-        let encoded = "${-BACKDROP - id}"
-        return "/api/posters/preview/tt${encoded[1..]}"
+    let (kind, key) = art_key(id)
+    match kind {
+        .Candidate => {
+            let encoded = "$key"
+            "/api/posters/preview/tt${encoded[1..]}"
+        }
+        .Poster => "/api/poster/$key"
+        .Backdrop => "/api/backdrop/$key"
+        .Frame => "/api/art/$key"
     }
-    if id < 0 { return "/api/poster/${-id}" }
-    if id >= BACKDROP { return "/api/backdrop/${id - BACKDROP}" }
-    "/api/art/$id"
 }
 
 pub fn prefetchable_art(id: i64) -> bool {

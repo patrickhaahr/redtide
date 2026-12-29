@@ -156,11 +156,16 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
                 navigation_icon(p, mut v, "refresh", if m.session is .Unavailable { "Retry" } else { "Refresh" }, .Refresh, .Refresh)
             }
             if content >= (if inline { 1330.0 } else { 900.0 }) {
-                v.text("account", ui.tokens.fit(m.library.username, 10, .Right), label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
+                v.text("account", if local(m) { if m.library.indexing { "Scanning…" } else { "On this device" } } else { ui.tokens.fit(m.library.username, 10, .Right) }, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
             }
-            navigation_icon(p, mut v, "settings", "Settings", .Settings, .Settings)
+            if !local(m) { navigation_icon(p, mut v, "settings", "Settings", .Settings, .Settings) }
         }
-        button(p, mut v, "logout", "Sign out", if content < 360.0 { 78.0 } else { 88.0 }, .Logout, false)
+        if local(m) {
+            if can_browse(m) { button(p, mut v, "folders", "Folders", 92.0, .Settings, false, "Manage local folders") }
+            else { button(p, mut v, "server", "Connect to server", 154.0, .SwitchSource, false) }
+        } else {
+            button(p, mut v, "logout", "Sign out", if content < 360.0 { 78.0 } else { 88.0 }, .Logout, false)
+        }
     }
     if browsing {
         if !wide { search(p, m.browse.query, mut v, content) }
@@ -169,7 +174,7 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
     if available && m.session is .Unavailable {
         v.text_box("offline", "Refresh failed · Showing your last library", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.accent))
         v.describe_live_polite()
-    } else if available && m.library.indexing {
+    } else if available && m.library.indexing && !local(m) {
         v.text_box("indexing", "Scanning folders · Refresh for updates", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
         v.describe_live_polite()
     }
@@ -188,6 +193,7 @@ priv fn empty_library(m: Model, mut v: ui.View<Msg>) {
         if m.session is .Unavailable {
             v.text("offline", "Library offline", label(mut v, 22.0, ui.FACE_BOLD, p.ink))
             v.describe_heading()
+            if m.desktop == .Some(.Server) { button(p, mut v, "local", "Local folders", 140.0, .SwitchSource, false) }
         }
         notice(m, mut v)
         if m.session is .Unavailable || m.library.items.is_empty() {

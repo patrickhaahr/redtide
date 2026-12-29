@@ -81,7 +81,7 @@ priv fn inspect_root(root: str) -> Root needs { std.sys.Fs } fails { std.sys.IoE
     Root { id, marked: true }
 }
 
-priv fn video_name(name: str) -> Option<str> {
+pub fn video_name(name: str) -> Option<str> {
     let ext = std.text.ascii_lower_str(std.path.extension(name) ?? "")
     if ext != "mp4" && ext != "mkv" { return .None }
     let stem = std.path.with_extension(name, "") ?? return .None
@@ -94,9 +94,10 @@ priv fn video_name(name: str) -> Option<str> {
 priv struct Scan {
     files: Vec<storage.File>
     marked: bool
+    mount: str = ""
 }
 
-priv fn discover(root: str, previous: storage.Snapshot = .{}) -> Scan needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn discover(root: str, previous: storage.Snapshot = .{}, desktop: bool = false) -> Scan needs { std.sys.Fs } fails { std.sys.IoError } {
     let mount = inspect_root(root)?
     let marked = mount.marked
     if previous.marked && !marked { fail std.sys.IoError { kind: .NotFound, path: root.clone() } }
@@ -108,10 +109,18 @@ priv fn discover(root: str, previous: storage.Snapshot = .{}) -> Scan needs { st
     loop {
         if std.tasks.scope_cancelled() { fail std.sys.IoError { kind: .WouldBlock, path: root.clone() } }
         let dir = pending.pop() ?? break
-        let folder = open_dir(root, dir)?
+        let skip = desktop && !dir.is_empty() && !(marked && (dir == "movies" || dir == "shows"))
+        let folder = open_dir(root, dir) catch {
+            std.sys.IoError { kind: .Denied | .NotPermitted | .NotFound, .. } if skip => continue
+            err => fail err
+        }
         defer std.sys.Fs.close_quiet(move folder)
         let full = "/proc/self/fd/${folder.borrow().raw_fd()}"
-        for item in std.sys.Fs.list(full)? {
+        let entries = std.sys.Fs.list(full) catch {
+            std.sys.IoError { kind: .Denied | .NotPermitted | .NotFound, .. } if skip => continue
+            err => fail err
+        }
+        for item in entries {
             if std.tasks.scope_cancelled() { fail std.sys.IoError { kind: .WouldBlock, path: root.clone() } }
             if item.hidden || item.name.starts_with(".") { continue }
             if item.kind is .Dir {
@@ -160,10 +169,11 @@ priv fn discover(root: str, previous: storage.Snapshot = .{}) -> Scan needs { st
         files[i].details = local_details(sidecars, files[i].path, mut checks)
     }
     if inspect_root(root)? != mount { fail std.sys.IoError { kind: .WouldBlock, path: root.clone() } }
-    Scan { files: move files, marked }
+    let key = if desktop && mount.id is .Some(id) { "${id.dev}:${id.low}:${id.high}" } else { "" }
+    Scan { files: move files, marked, mount: move key }
 }
 
-pub fn prepare_folders(roots: [str]) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
+pub fn prepare_folders(roots: [str], mode: ScanMode = .Server) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
     if roots.len == 0 { fail std.sys.IoError { kind: .Invalid, path: "" } }
     let cwd = std.sys.Fs.resolve(".")?
     let paths: Vec<str> = []
@@ -180,18 +190,24 @@ pub fn prepare_folders(roots: [str]) needs { std.sys.Fs, sql.Db } fails { std.sy
         }
         paths.push(move path)
     }
-    storage.configure_folders(paths.view_of())?
+    storage.configure_folders(paths.view_of(), mode is .Desktop)?
 }
 
-priv fn scan_folder(folder: i64) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
+priv fn finish(move previous: storage.Snapshot, scan: Scan) needs { sql.Db } fails { sql.Error } {
+    if scan.mount.is_empty() {
+        storage.sync(previous, scan.files.view_of(), scan.marked)?
+    } else { storage.sync_player(move previous, scan.files.view_of(), scan.marked, scan.mount)? }
+}
+
+priv fn scan_folder(folder: i64, desktop: bool = false) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
     let previous = storage.snapshot(folder)?
-    let result = discover(previous.root, previous) catch {
+    let result = discover(previous.root, previous, desktop) catch {
         err => {
             if !std.tasks.scope_cancelled() { storage.offline(folder)? }
             fail err
         }
     }
-    storage.sync(previous, result.files.view_of(), result.marked)?
+    finish(move previous, result)?
 }
 
 priv struct Walk {
@@ -199,10 +215,10 @@ priv struct Walk {
     previous: storage.Snapshot
 }
 
-priv fn walk(work: std.sync.Channel<Walk>, done: std.sync.Channel<(Walk, Option<Scan>)>) needs { std.sys.Fs } {
+priv fn walk(desktop: bool, work: std.sync.Channel<Walk>, done: std.sync.Channel<(Walk, Option<Scan>)>) needs { std.sys.Fs } {
     while !std.tasks.scope_cancelled() {
         let job = work.recv() ?? break
-        let result: Option<Scan> = try discover(job.previous.root, job.previous)
+        let result: Option<Scan> = try discover(job.previous.root, job.previous, desktop)
         if done.send((move job, move result)) is .Err(_) { break }
     }
 }
@@ -229,16 +245,20 @@ priv fn collect(folders: [storage.Folder], width: u64, work: std.sync.Channel<Wa
             owners.insert_str_view(file.identity, job.ordinal)
             true
         }
-        storage.sync(job.previous, scan.files.view_of(), scan.marked)?
+        finish(move job.previous, scan)?
     }
 }
 
-pub fn scan_folders() needs { std.sys.Fs, sql.Db, std.tasks.Tasks } fails { sql.Error } {
+@derive(Copy)
+pub enum ScanMode { Server, Desktop }
+
+pub fn scan_folders(mode: ScanMode = .Server) needs { std.sys.Fs, sql.Db, std.tasks.Tasks } fails { sql.Error } {
+    let desktop = mode is .Desktop
     let folders = storage.folders()?
     folders.retain { folder => folder.enabled }
     if folders.is_empty() || std.tasks.scope_cancelled() { return }
     if folders.len() == 1 {
-        scan_folder(folders[0].id) catch {
+        scan_folder(folders[0].id, desktop) catch {
             std.sys.IoError { .. } => return
             err => fail err
         }
@@ -252,7 +272,7 @@ pub fn scan_folders() needs { std.sys.Fs, sql.Db, std.tasks.Tasks } fails { sql.
     scope {
         let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..width {
-            let task = fork { walk(work, done) }
+            let task = fork { walk(desktop, work, done) }
             workers.push(move task)
         }
         let result = try collect(folders.view_of(), width, work, done)

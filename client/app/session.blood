@@ -68,8 +68,12 @@ priv fn save(mut m: Model, index: u64, playing: bool = false) {
     let media = item.id
     let position_ms = item.position_ms
     let watched = item.watched
-    let body = std.json.encode(protocol.Progress { position_ms, watched, playing, instance: m.library.instance.clone() })
-    let id = request(mut m, "PUT", "/api/progress/$media", move body)
+    let id = if local(m) {
+        enqueue(mut m, .Progress { media, position_ms, watched })
+    } else {
+        let body = std.json.encode(protocol.Progress { position_ms, watched, playing, instance: m.library.instance.clone() })
+        request(mut m, "PUT", "/api/progress/$media", move body)
+    }
     m.saves.retain { prior => prior.media != media }
     m.saves.push(Checkpoint { media, position_ms, watched, updated_at: item.updated_at, state: .Sending(id) })
 }
@@ -122,11 +126,14 @@ priv fn login(mut m: Model) {
 
 priv fn refresh(mut m: Model, retries: u32 = 0) {
     m.library_stale = true
-    m.session = .Fetching { id: request(mut m, "GET", "/api/library", ""), retries }
+    let id = if local(m) { enqueue(mut m, .Read) } else { request(mut m, "GET", "/api/library", "") }
+    m.session = .Fetching { id, retries }
 }
 
 priv fn return_to_library(mut m: Model) {
-    if m.library_stale { refresh(mut m) } else { m.session = .Library }
+    if m.library_stale && !(local(m) && m.saves.any({ entry => entry.state is .Sending(_) })) {
+        refresh(mut m)
+    } else { m.session = .Library }
 }
 
 priv fn clear_session(mut m: Model, notice: str) {
@@ -152,6 +159,31 @@ priv fn clear_session(mut m: Model, notice: str) {
     m.position_ms = 0
     m.duration_ms = 0
     m.notice = notice.clone()
+}
+
+priv fn install_library(mut m: Model, move library: protocol.Library) {
+    m.browse.location = refreshed_location(m.browse.location, m.library.items, library.items)
+    m.library = move library
+    m.library_stale = false
+    m.preferences_requests.retain { change => !(change is .Failed(_)) }
+    m.latest = 0
+    for item in m.library.items { m.latest = std.num.max(m.latest, item.updated_at) }
+    let prior = std.mem.take(mut m.saves)
+    for entry in move prior {
+        for i in 0..m.library.items.len() {
+            if m.library.items[i].id != entry.media { continue }
+            m.library.items[i].position_ms = entry.position_ms
+            m.library.items[i].watched = entry.watched
+            m.library.items[i].updated_at = std.num.max(m.library.items[i].updated_at, entry.updated_at)
+            m.latest = std.num.max(m.latest, entry.updated_at)
+            m.saves.push(move entry)
+            break
+        }
+    }
+    m.session = .Library
+    m.posters = PosterEditor {}
+    reset_art(mut m)
+    update_tiles(mut m.browse, m.library.items)
 }
 
 pub fn response(mut m: Model, id: u32, status: u16, body: str) {
@@ -229,28 +261,7 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
             m.session = .Unavailable
             if status != 200 { return }
             let library = std.json.decode<protocol.Library>(body) catch { std.json.Bad { .. } => return }
-            m.browse.location = refreshed_location(m.browse.location, m.library.items, library.items)
-            m.library = move library
-            m.library_stale = false
-            m.preferences_requests.retain { change => !(change is .Failed(_)) }
-            m.latest = 0
-            for item in m.library.items { m.latest = std.num.max(m.latest, item.updated_at) }
-            let prior = std.mem.take(mut m.saves)
-            for entry in move prior {
-                for i in 0..m.library.items.len() {
-                    if m.library.items[i].id != entry.media { continue }
-                    m.library.items[i].position_ms = entry.position_ms
-                    m.library.items[i].watched = entry.watched
-                    m.library.items[i].updated_at = std.num.max(m.library.items[i].updated_at, entry.updated_at)
-                    m.latest = std.num.max(m.latest, entry.updated_at)
-                    m.saves.push(move entry)
-                    break
-                }
-            }
-            m.session = .Library
-            m.posters = PosterEditor {}
-            reset_art(mut m)
-            update_tiles(mut m.browse, m.library.items)
+            install_library(mut m, move library)
         }
         .SigningOut(pending) if id == pending => {
             clear_session(mut m, if status == 204 || status == 401 { "" } else { "Sign-out not confirmed by server." })

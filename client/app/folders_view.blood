@@ -1,0 +1,171 @@
+namespace app
+
+priv fn welcome(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let p = palette()
+    let form = std.num.min(344.0, width - 32.0)
+    let compact = height < 460.0
+    v.stack("welcome", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
+        if height >= 460.0 { pulse(m, mut v, width, height) }
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: if compact { 15.0 } else { 30.0 } }) { mut v =>
+            v.col("intro", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                if height > 360.0 { logo(m, mut v, if compact { 52.0 } else { 80.0 }) }
+                v.text("title", "Redtide", label(mut v, if compact { 30.0 } else { 40.0 }, ui.FACE_BOLD, p.ink))
+                v.describe_heading()
+                if height >= 290.0 {
+                    v.text("subtitle", "Watch movies and shows on this device.", label(mut v, if width < 360.0 { 14.0 } else { 16.0 }, ui.FACE_REGULAR, p.muted))
+                }
+            }
+            v.col("sources", ui.Box { w: .Fixed(form), gap: 10.0 }) { mut v =>
+                v.row("pick", ui.Box {
+                    h: .Fixed(52.0), align: .Center, justify: .Center, gap: 8.0, style: button_style(p, mut v, true)
+                }) { mut v =>
+                    v.on_click(.Folders(.Choose))
+                    v.describe_click_label("Choose folder")
+                    v.text("label", "Choose folder", label(mut v, 16.0, ui.FACE_SEMIBOLD, p.on_action))
+                    icon(mut v, .Arrow, p.on_action)
+                }
+                button(p, mut v, "connect", "Connect to server", form, .SwitchSource, false)
+            }
+            if !compact { v.spacer("air", .Fixed(1.0), .Fixed(height * 0.062)) }
+        }
+    }
+}
+
+priv fn folder_list(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let p = palette()
+    v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        library_heading(p, mut v, "Local folders", if width < 440.0 { 20.0 } else { 24.0 })
+        button(p, mut v, "add", "Add folder", 112.0, .Folders(.Choose), true)
+    }
+    v.scroll("local", ui.Box { h: .Fill, gap: 20.0 }) { mut v =>
+        v.col("roots", settings_panel(p, mut v)) { mut v =>
+            for i in 0..m.folders.roots.len() {
+                let folder = m.folders.roots[i]
+                v.row("$i", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                    v.col("folder", ui.Box { gap: 6.0 }) { mut v =>
+                        let name = std.path.file_name(folder.root) ?? folder.root.clone()
+                        settings_text(p, mut v, "name", ui.tokens.fit(name, ((width - 142.0) / 10.0).to_u64(), .Right), true)
+                        settings_text(p, mut v, "path", ui.tokens.fit(folder.root, ((width - 142.0) / 8.6).to_u64(), .Left))
+                        let status = if !folder.online { "Offline" } else if folder.files == 1 { "1 video" } else { "${folder.files} videos" }
+                        settings_text(p, mut v, "status", status)
+                    }
+                    button(p, mut v, "remove", "Remove", 92.0, .Folders(.Confirm(i)), false, "Remove ${folder.root}")
+                }
+            }
+        }
+        v.col("playback", settings_panel(p, mut v)) { mut v =>
+            settings_text(p, mut v, "title", "Playback", true)
+            autoplay_switch(p, mut v, m.library.preferences.autoplay)
+            if !m.warning.is_empty() { settings_text(p, mut v, "error", m.warning) }
+        }
+        button(p, mut v, "server", "Connect to server", 170.0, .SwitchSource, false)
+    }
+}
+
+priv fn remove_folder(mut v: ui.View<Msg>, folder: protocol.Folder, width: f32) {
+    let p = palette()
+    let columns = (width / 10.0).to_u64()
+    v.scroll("confirm", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+        library_heading(p, mut v, "Remove folder?", 24.0)
+        wrapped_text(mut v, "path", folder.root, columns, label(mut v, 16.0, ui.FACE_MEDIUM, p.ink))
+        wrapped_text(mut v, "note", "Redtide will hide these videos. Your files and watch history will stay on this device.", columns,
+            label(mut v, 16.0, ui.FACE_REGULAR, p.muted))
+        v.row("confirm", ui.Box { gap: 10.0 }) { mut v =>
+            button(p, mut v, "keep", "Cancel", 94.0, .Back, false)
+            button(p, mut v, "forget", "Remove folder", 140.0, .Folders(.Forget), true)
+        }
+    }
+}
+
+priv fn folder_picker(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let p = palette()
+    let dir = m.folders.directory
+    let field = ui.FieldSpec {
+        h: .Fixed(44.0)
+        style: v.style(ui.Style {
+            bg: .Some(p.field), color: .Some(p.ink), caret_ink: .Some(p.accent), font: ui.Font.sized(15.0, ui.FACE_REGULAR)
+            radius: p.radius, border: .Some(p.edge), border_w: 1.0, pad: ui.Insets.xy(12.0, 10.0)
+        })
+    }
+    v.row("path", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        button(p, mut v, "home", "Home", 70.0, .Folders(.Visit("")), false)
+        v.field("directory", "Folder path", m.folders.path, field) { move value => .Folders(.Path(move value)) }
+        v.on_key(.Enter, ui.Mods {}, .Folders(.Go))
+        navigation_icon(p, mut v, "go", "Open path", .Right, .Folders(.Go))
+    }
+    let columns = ((width - 110.0) / 10.0).to_u64()
+    let start = m.folders.page * PAGE_SIZE
+    let end = std.num.min(start + PAGE_SIZE, dir.names.len())
+    v.scroll("dir-${std.hash.xxh64(dir.path, 0)}-$start", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+        if dir.path != "/" && !dir.path.is_empty() && (try std.path.parent(dir.path)) is .Ok(parent) {
+            v.row("up", ui.Box { h: .Fixed(44.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(10.0, 0.0), style: navigation_style(p, mut v) }) { mut v =>
+                v.on_click(.Folders(.Visit(parent.clone())))
+                v.describe_click_label("Parent folder")
+                icon(mut v, .Left, p.muted)
+                v.text("up", "Parent folder", label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
+            }
+        }
+        for i in start..end {
+            let name = dir.names[i]
+            v.row("$i", ui.Box { h: .Fixed(46.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0), style: navigation_style(p, mut v) }) { mut v =>
+                v.on_click(.Folders(.Visit(std.path.join(dir.path, name))))
+                v.describe_click_label("Open $name")
+                icon(mut v, .Folder, p.muted)
+                v.text_box("name", ui.tokens.fit(name, columns, .Right), .Fill, .Hug, label(mut v, 16.0, ui.FACE_MEDIUM, p.ink))
+            }
+        }
+        if dir.names.is_empty() && !dir.path.is_empty() && height >= 340.0 {
+            settings_text(p, mut v, "empty", "No subfolders")
+        }
+    }
+    if dir.names.len() > PAGE_SIZE {
+        v.row("pages", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if start > 0 { navigation_icon(p, mut v, "prev", "Previous folders", .Left, .Folders(.Page(m.folders.page - 1))) }
+            settings_text(p, mut v, "range", "${start + 1}–$end of ${dir.names.len()} folders")
+            if end < dir.names.len() { navigation_icon(p, mut v, "next", "More folders", .Right, .Folders(.Page(m.folders.page + 1))) }
+        }
+    }
+    v.row("selection", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let open = m.folders.path != dir.path || dir.path.is_empty()
+        if !open && dir.path != "/" {
+            let sub = if dir.names.len() == 1 { "1 subfolder" } else { "${dir.names.len()} subfolders" }
+            let count = if dir.videos == 1 { "1 video" } else { "${dir.videos} videos" }
+            let note = if dir.names.is_empty() { count }
+                else if dir.videos == 0 || width < 440.0 { sub }
+                else { "$count   ·   $sub" }
+            settings_text(p, mut v, "count", note)
+            let known = m.folders.roots.any({ folder => folder.root == dir.path })
+            if known { v.text("known", "Already added", label(mut v, 14.0, ui.FACE_MEDIUM, p.muted)) }
+            else { button(p, mut v, "pick", "Add this folder", 144.0, .Folders(.Add), true) }
+        } else if open {
+            v.space()
+            button(p, mut v, "open", "Open folder", 136.0, .Folders(.Go), true)
+        } else { settings_text(p, mut v, "choose", "Open a folder to add it to your library.") }
+    }
+}
+
+priv fn folder_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let p = palette()
+    let w = std.num.min(720.0, width - if width >= 620.0 { 64.0 } else { 24.0 })
+    let compact = height < 420.0
+    v.key(.Escape, ui.Mods {}, .Back)
+    v.col("folders", ui.Box {
+        w: .Fixed(w), h: .Fill, gap: if compact { 6.0 } else { 14.0 }, pad: ui.Insets.xy(0.0, if compact { 4.0 } else { 24.0 })
+    }) { mut v =>
+        v.row("header", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            navigation_icon(p, mut v, "back", "Back", .Left, .Back)
+            let title = if m.folders.screen is .Picker | .Reading(_) { "Choose folder" } else { "On this device" }
+            v.text("title", title, label(mut v, 17.0, ui.FACE_SEMIBOLD, p.ink))
+        }
+        if !m.folders.error.is_empty() {
+            wrapped_text(mut v, "error", m.folders.error, (w / 9.0).to_u64(), label(mut v, 14.0, ui.FACE_MEDIUM, p.accent))
+            v.describe_live_polite()
+        }
+        match m.folders.screen {
+            .Reading(_) => settings_text(p, mut v, "loading", "Opening folder…")
+            .Picker => folder_picker(m, mut v, w, height)
+            .Confirm(i) => remove_folder(mut v, m.folders.roots[i], w)
+            .Overview => folder_list(m, mut v, w)
+        }
+    }
+}

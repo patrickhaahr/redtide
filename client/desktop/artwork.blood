@@ -1,0 +1,41 @@
+namespace desktop
+
+priv fn descriptor(file: std.os.Fd) -> str needs { std.sys.Process } {
+    "/proc/${std.sys.Process.pid()}/fd/${file.borrow().raw_fd()}"
+}
+
+priv fn rendered(root: str, kind: app.ArtworkKind, file: std.os.Fd, identity: str, source: previews.Source)
+    -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process } {
+    let (style, ext) = match kind {
+        .Poster => ("poster", "webp")
+        .Backdrop => ("backdrop", "jpg")
+        .Frame => ("frame", "jpg")
+        .Candidate => return .None
+    }
+    let path = "$root/v1-$style-${std.hash.xxh64(identity, 0)}.$ext"
+    if (try std.sys.Fs.read_regular_bounded_nofollow(path, 2 * 1024 * 1024)) is .Ok(bytes) && !bytes.view_of().is_empty() {
+        return .Some(std.bytes.Bytes.into_vec(move bytes))
+    }
+    let bytes = if kind is .Frame {
+        previews.thumbnail(descriptor(file), 0) ?? return .None
+    } else { previews.artwork(descriptor(file), kind is .Poster, source) ?? return .None }
+    std.sys.Fs.write_atomic(path, bytes.view_of()) ?? ()
+    .Some(move bytes)
+}
+
+fn picture(root: str, id: i64) -> Option<Vec<u8>> needs { sql.Db, std.sys.Fs, std.sys.Process } {
+    let (kind, key) = app.art_key(id)
+    let .Some(item) = storage.find(key) ?? return .None else { return .None }
+    if !item.online { return .None }
+    if !(kind is .Frame) && !item.details.is_empty()
+        && move catalog.cover(item.root, item.path, kind is .Poster, item.details) is .Some(cover) {
+        defer std.sys.Fs.close_quiet(move cover)
+        if (try catalog.fingerprint(cover, item.path)) is .Ok(stamp)
+            && (try std.sys.Fs.read_exact_at(cover, 0, 12)) is .Ok(header)
+            && previews.image_source(header.view_of()) is .Some(source)
+            && move rendered(root, kind, cover, stamp, source) is .Some(bytes) { return .Some(move bytes) }
+    }
+    let file = catalog.open_video(item) ?? return .None
+    defer std.sys.Fs.close_quiet(move file)
+    rendered(root, kind, file, item.identity, .Video)
+}

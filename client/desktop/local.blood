@@ -1,0 +1,147 @@
+namespace desktop
+
+struct Request {
+    id: u32
+    job: app.LocalJob
+}
+
+linear enum Reply {
+    Library { id: u32, folders: Vec<protocol.Folder>, data: protocol.Library }
+    Error { id: u32, message: str }
+    Listing { id: u32, data: Option<app.Directory> }
+    Movie { id: u32, data: Option<(protocol.Info, Files)> }
+    Saved { id: u32, success: bool }
+}
+
+linear struct Disk {
+    jobs: std.sync.Sink<Request>
+    scans: std.sync.Sink<Request>
+    replies: std.sync.Channel<Reply>
+    pending: u64 = 0
+    files: Option<Files> = .None
+}
+
+fn discard(move reply: Reply) needs { std.sys.Fs } {
+    match move reply {
+        .Movie { data, .. } => if move data is .Some((_, files)) { release_files(move files) }
+        .Library { .. } | .Listing { .. } | .Error { .. } | .Saved { .. } => {}
+    }
+}
+
+priv fn deliver(replies: std.sync.Sink<Reply>, move reply: Reply) needs { std.sys.Fs } {
+    match replies.send(move reply) {
+        .Ok(_) => {}
+        .Err(.Closed { item } | .Full { item }) => discard(move item)
+    }
+}
+
+priv fn read_library(id: u32, job: app.LocalJob, home: str, replies: std.sync.Sink<Reply>) -> Reply
+    needs { sql.Db, std.sys.Fs, std.tasks.Tasks } fails { sql.Error } {
+    match job {
+        .Scan(paths) => {
+            if !paths.is_empty() {
+                let message = add_folders(paths, home)?
+                if !message.is_empty() { return .Error { id, message: move message } }
+            }
+            let (folders, data) = library(true)?
+            if !data.items.is_empty() { deliver(replies, .Library { id, folders: move folders, data: move data }) }
+            catalog.scan_folders(.Desktop)?
+        }
+        .Forget(root) => {
+            if !storage.forget_folder(root)? { return .Error { id, message: "Folder already removed. Refresh your library." } }
+        }
+        _ => {}
+    }
+    let (folders, data) = library()?
+    .Library { id, folders: move folders, data: move data }
+}
+
+fn save(job: app.LocalJob) -> bool needs { sql.Db, std.sys.Clock } {
+    match job {
+        .Progress { media, position_ms, watched } => storage.player_progress(media, position_ms, watched) ?? false
+        .Preferences(prefs) => storage.player_preferences(prefs) ?? false
+        _ => false
+    }
+}
+
+fn process(home: str, jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Reply>)
+    needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        let Request { id, job } = jobs.recv() ?? break
+        if jobs.is_closed() && !(job is .Progress { .. } | .Preferences(_)) { continue }
+        let reply: Reply = match job {
+            .Visit(path) => .Listing { id, data: list_directory(path, home) }
+            .Inspect(media) => .Movie { id, data: inspect(media) }
+            .Progress { .. } | .Preferences(_) => .Saved { id, success: save(job) }
+            _ => read_library(id, job, home, replies) ?? {
+                .Error { id, message: "Couldn’t open your local library. Check free space and try again." }
+            }
+        }
+        deliver(replies, move reply)
+    }
+}
+
+fn replace_files(mut disk: Disk, move files: Option<Files>) needs { std.sys.Fs } {
+    if std.mem.replace(mut disk.files, move files) is .Some(previous) { release_files(move previous) }
+}
+
+fn poll(mut disk: Disk, mut model: app.Model) -> bool needs { std.sys.Fs } {
+    let changed = false
+    while move disk.replies.try_recv() is .Ok(reply) {
+        changed = true
+        disk.pending = disk.pending.saturating_sub(1)
+        match move reply {
+            .Library { id, folders, data } => {
+                if data.indexing { disk.pending += 1 }
+                app.local_library(mut model, id, move folders, move data)
+            }
+            .Error { id, message } => app.library_error(mut model, id, message)
+            .Listing { id, data } => app.directory_loaded(mut model, id, move data)
+            .Saved { id, success } => app.response(mut model, id, if success { 204 } else { 500 }, "")
+            .Movie { id, data } => {
+                let .Some((info, files)) = move data else {
+                    app.response(mut model, id, 422, "")
+                    continue
+                }
+                if app.active_inspection(model) != .Some(id) {
+                    release_files(move files)
+                    continue
+                }
+                replace_files(mut disk, .Some(move files))
+                app.local_info(mut model, id, move info)
+            }
+        }
+    }
+    changed
+}
+
+fn submit(mut disk: Disk, move action: app.Action, mut player: playback.Player, mut model: app.Model, handle: u64, running: bool)
+    needs { std.sys.Fs, mpv.Host, playback.TrustFile, std.sys.TlsRoots, ui.WindowHost } {
+    match move action {
+        .Local { id, job } => {
+            let sent = if job is .Scan(_) | .Read | .Forget(_) {
+                disk.scans.send(Request { id, job: move job })
+            } else { disk.jobs.send(Request { id, job: move job }) }
+            if sent is .Ok(_) {
+                disk.pending += 1
+            } else { app.library_error(mut model, id, "Couldn’t read this folder. Reopen Redtide to retry.") }
+        }
+        .Close => {
+            playback.close(mut player, mut model, handle)
+            replace_files(mut disk, .None)
+        }
+        event => if running {
+            if event is .Load { .. } {
+                play(disk.files, mut player, event, mut model, handle)
+            } else { playback.command(mut player, event, mut model, handle, "", "") }
+        }
+    }
+}
+
+fn release(move disk: Disk) needs { std.sys.Fs } {
+    let Disk { jobs, scans, replies, files, .. } = move disk
+    std.sync.Sink.release(move scans)
+    std.sync.Sink.release(move jobs)
+    replies.close_drain({ move reply => discard(move reply) })
+    if move files is .Some(previous) { release_files(move previous) }
+}

@@ -3,6 +3,12 @@ Package {
     entry: "desktop.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "protocol" }
+        Dep { name: "previews", caps: [.Process] }
+        Dep { name: "catalog", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "storage", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "app" }
         Dep { name: "art", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "network", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

@@ -1,0 +1,62 @@
+namespace desktop
+
+priv fn resolve(path: str, home: str) -> Option<str> needs { std.sys.Fs } {
+    let full = if path.is_empty() || path == "~" || path.starts_with("~/") {
+        let tail = if path.len > 2 { path[2..].clone() } else { "" }
+        std.path.join(home, tail)
+    } else if std.path.is_abs(path) { path.clone() }
+    else { std.path.join(std.sys.Fs.resolve(".") ?? return .None, path) }
+    let normalized = std.path.normalize(full)
+    if !std.path.is_abs(normalized) { return .None }
+    .Some(move normalized)
+}
+
+fn list_directory(path: str, home: str) -> Option<app.Directory> needs { std.sys.Fs } {
+    let full = resolve(path, home) ?? return .None
+    let dir = catalog.open_folder(full) ?? return .None
+    defer std.sys.Fs.close_quiet(move dir)
+    let entries = std.sys.Fs.list("/proc/self/fd/${dir.borrow().raw_fd()}") ?? return .None
+    let listing = app.Directory { path: move full }
+    for entry in move entries {
+        if entry.hidden || entry.name.starts_with(".") { continue }
+        if entry.kind is .Dir { listing.names.push(move entry.name) }
+        else if entry.kind is .File && catalog.video_name(entry.name).is_some() { listing.videos += 1 }
+    }
+    listing.names.sort()
+    .Some(move listing)
+}
+
+fn add_folders(paths: Vec<str>, home: str) -> str needs { sql.Db, std.sys.Fs } fails { sql.Error } {
+    let roots: Vec<str> = []
+    for folder in storage.folders()? { roots.push(folder.root.clone()) }
+    let previous = roots.len()
+    for path in paths {
+        let invalid = "Can’t read this folder. Check the path and read access."
+        if path.is_empty() { return invalid }
+        let full = resolve(path, home) ?? return invalid
+        if full == "/" { return "Choose a media folder inside this drive." }
+        if roots.contains(full) { continue }
+        let dir = catalog.open_folder(full) ?? return invalid
+        std.sys.Fs.close_quiet(move dir)
+        roots.push(move full)
+    }
+    if roots.len() > previous {
+        catalog.prepare_folders(roots.view_of(), .Desktop) catch {
+            std.sys.IoError { .. } => return "One of these folders is already inside another library folder."
+            err => fail err
+        }
+    }
+    ""
+}
+
+fn library(indexing: bool = false) -> (Vec<protocol.Folder>, protocol.Library) needs { sql.Db } fails { sql.Error } {
+    let folders: Vec<protocol.Folder> = []
+    for folder in storage.folders()? {
+        folders.push(protocol.Folder {
+            root: folder.root.clone(), files: folder.files, bytes: folder.bytes, online: folder.online, enabled: folder.enabled
+        })
+    }
+    let data = storage.player_library()?
+    data.indexing = indexing
+    (move folders, move data)
+}

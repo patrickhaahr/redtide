@@ -317,6 +317,7 @@ priv fn settings_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
         v.row("header", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             navigation_icon(p, mut v, "back", "Back to library", .Left, .Back)
             library_heading(p, mut v, "Settings", 24.0)
+            if m.desktop == .Some(.Server) { button(p, mut v, "local", "Local folders", 126.0, .SwitchSource, false) }
             if s.phase is .Ready {
                 navigation_icon(p, mut v, "refresh", "Refresh settings", .Refresh, .Manage(.Refresh))
             }

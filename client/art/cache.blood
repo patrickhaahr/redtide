@@ -9,7 +9,7 @@ pub enum Platform { Desktop, Android }
 linear struct Loader {
     jobs: std.sync.Sink<Job>
     replies: std.sync.Channel<Option<Decoded>>
-    thread: std.sys.Thread<()>
+    thread: Option<std.sys.Thread<()>> = .None
     load: Load = .Idle
 }
 
@@ -25,6 +25,7 @@ priv struct Poster {
 
 pub linear struct Cache {
     priv origin: str
+    priv local: bool = false
     priv platform: Platform
     priv token: str = ""
     priv art_epoch: u32 = 0
@@ -163,6 +164,8 @@ priv fn schedule(mut cache: Cache, id: i64) {
     let job: Job = if cache.recent.find_index({ entry => entry.id == id }) is .Some(i) {
         let saved = cache.recent.remove(i) ?? return
         .Decode(move saved.bytes)
+    } else if cache.local {
+        .Local(id)
     } else {
         .Download(request(cache.origin, cache.token, id) ?? return)
     }
@@ -222,7 +225,8 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
         changed = before != model.artwork.len()
     }
     cache.scratch.clear()
-    if host != 0 && !cache.token.is_empty() && !cache.origin.is_empty() && !cache.loaders.is_empty() {
+    let ready = host != 0 && (cache.local || (!cache.token.is_empty() && !cache.origin.is_empty()))
+    if ready && !cache.loaders.is_empty() {
         app.thumbnail_page(model, scene.surfaces(), mut cache.scratch)
         for surface in scene.surfaces() {
             if !surface.visible { continue }
@@ -231,7 +235,7 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
             if cache.visible.len() == 24 { break }
         }
     }
-    let keep = host != 0 && !cache.token.is_empty() && app.keep_artwork(model)
+    let keep = ready && app.keep_artwork(model)
     if cache.scratch != cache.page {
         std.mem.swap(mut cache.page, mut cache.scratch)
         cache.next = 0
@@ -289,7 +293,7 @@ pub fn close(move cache: Cache, mut model: app.Model, host: u64) needs { ui.Wind
     for loader in move loaders {
         let Loader { jobs, replies, thread, .. } = move loader
         std.sync.Sink.release(move jobs)
-        std.sys.Thread.join(move thread)
+        if move thread is .Some(handle) { std.sys.Thread.join(move handle) }
         std.sync.Channel.release(move replies)
     }
 }

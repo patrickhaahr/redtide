@@ -138,11 +138,16 @@ priv fn sign_in(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
     let h = v.height()
     let small = h < 660.0
     let form = std.num.min(360.0, width - 2.0 * std.num.max(pad, width * 0.065))
-    if m.signup is .Closed | .Checking(_) { v.key(.Enter, ui.Mods {}, .Login) }
+    if m.desktop.is_none() && m.signup is .Closed | .Checking(_) { v.key(.Enter, ui.Mods {}, .Login) }
     if m.signup is .Creating { v.key(.Escape, ui.Mods {}, .SwitchAuth) }
     v.stack("welcome", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
         if h >= 580.0 { pulse(m, mut v, width, h) }
         credentials(m, mut v, form, small)
+        if m.desktop == .Some(.Server) {
+            v.row("source", ui.Box { h: .Fixed(if small { 48.0 } else { 84.0 }), align: .Center, justify: .End, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                button(palette(), mut v, "local", "Local folders", 126.0, .SwitchSource, false)
+            }
+        }
         if small {
             v.row("identity", ui.Box {
                 h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(if width < 600.0 { 14.0 } else { 28.0 }, 0.0)

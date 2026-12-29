@@ -163,6 +163,7 @@ priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool)
     let actions = std.mem.take(mut s.model.outbox)
     for action in move actions {
         match move action {
+            .Local { .. } => {}
             .Request { id, method, path, body } => {
                 if path == "/api/logout" && s.session.len == 32 {
                     let doc = js.global(c"document")

@@ -1,0 +1,63 @@
+namespace catalog
+
+test "a desktop scan skips a private subdirectory and indexes it after access is restored" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-drive")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/player.sqlite"
+        let root = "${temp.path()}/drive"
+        let private = "$root/lost+found"
+        std.sys.Fs.make_dir_all(private)?
+        std.sys.write_text("$root/Orbit.mp4", "first")?
+        std.sys.write_text("$private/Coast.mkv", "second")?
+        let locked = std.sys.Fs.open(private, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move locked)
+        defer { std.sys.set_file_mode(locked, 0o700u32) ?? () }
+        std.sys.set_file_mode(locked, 0o000u32)?
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate_player()?
+            prepare_folders([root])?
+            scan_folders(.Desktop)?
+            assert storage.folders()?[0].online
+            let titles = storage.player_library()?.items
+            assert titles.len() == 1 && titles[0].title == "Orbit"
+            std.sys.set_file_mode(locked, 0o700u32)?
+            scan_folders(.Desktop)?
+            assert storage.player_library()?.items.len() == 2
+        }
+    }
+}
+
+test "a missing desktop drive stays offline and a different device number retains playback only for the same file" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-remount")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let db = "${temp.path()}/player.sqlite"
+        let root = "${temp.path()}/drive"
+        let unplugged = "${temp.path()}/removed"
+        std.sys.Fs.create_dir(root)?
+        std.sys.write_text("$root/Orbit.mp4", "original")?
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate_player()?
+            prepare_folders([root.clone()])?
+            scan_folders(.Desktop)?
+            let id = storage.player_library()?.items[0].id
+            assert storage.player_progress(id, 77654, false)?
+            std.sys.Fs.rename(root, unplugged)?
+            std.sys.Fs.create_dir(root)?
+            scan_folders(.Desktop)?
+            let offline = storage.player_library()?.items
+            assert offline.len() == 1 && offline[0].id == id && !offline[0].available
+            std.sys.Fs.rename(root, "${temp.path()}/empty")?
+            std.sys.Fs.rename(unplugged, root)?
+            let _ = sql"UPDATE media SET identity = '0' || substr(identity, instr(identity, ':')) WHERE id = $id".exec()?
+            scan_folders(.Desktop)?
+            let same = storage.player_library()?.items[0]
+            assert same.available && same.id == id && same.position_ms == 77654
+            std.sys.write_text("$root/Orbit.mp4", "a different file")?
+            scan_folders(.Desktop)?
+            let replaced = storage.player_library()?.items[0]
+            assert replaced.available && replaced.id != id && replaced.position_ms == 0
+        }
+    }
+}

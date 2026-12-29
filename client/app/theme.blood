@@ -25,7 +25,9 @@ pub fn palette() -> Palette {
 
 pub const LOGO_SLOT: u32 = 4_000_000_001
 
-pub fn visualizer(m: Model) -> bool { m.session is .SignIn }
+pub fn visualizer(m: Model) -> bool {
+    m.session is .SignIn || (local(m) && m.session is .Library && m.folders.roots.is_empty())
+}
 
 priv fn logo(m: Model, mut v: ui.View<Msg>, size: f32) {
     if m.web {

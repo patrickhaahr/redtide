@@ -2,6 +2,7 @@ namespace art
 
 enum Job {
     Download(http.ClientRequest)
+    Local(i64)
     Decode(Vec<u8>)
 }
 
@@ -10,9 +11,9 @@ struct Decoded {
     bytes: Vec<u8> = []
 }
 
-priv linear struct Worker {
-    jobs: std.sync.Channel<Job>
-    replies: std.sync.Sink<Option<Decoded>>
+pub linear struct Worker {
+    priv jobs: std.sync.Channel<Job>
+    priv replies: std.sync.Sink<Option<Decoded>>
 }
 
 fn request(origin: str, token: str, id: i64) -> http.ClientRequest fails { http.InvalidHeader } {
@@ -44,7 +45,7 @@ priv fn decode(move body: Vec<u8>, frame: bool) -> Option<Decoded> {
     .Some(Decoded { image: move img, bytes: move body })
 }
 
-priv fn release(move worker: Worker) {
+pub fn release(move worker: Worker) {
     let Worker { jobs, replies } = move worker
     std.sync.Channel.release(move jobs)
     std.sync.Sink.release(move replies)
@@ -58,38 +59,73 @@ priv layer ClosingPoll(jobs: std.sync.Channel<Job>): std.sys.Poll needs { std.sy
     ..
 }
 
+@inline
+priv fn work(worker: Worker, load: (move Job) -> Option<Decoded>) {
+    loop {
+        let job = worker.jobs.recv() ?? break
+        if worker.jobs.is_closed() {
+            if move job is .Download(req) { http.internal.zeroize_client_request(mut req) }
+            break
+        }
+        let reply = match move job {
+            .Decode(bytes) => decode(move bytes, false)
+            other => load(move other)
+        }
+        if worker.replies.send(move reply) is .Err(_) { break }
+    }
+}
+
 priv fn serve(move worker: Worker)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     defer release(move worker)
     provide { ClosingPoll(worker.jobs) } { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-        loop {
-            let job = worker.jobs.recv() ?? { break }
-            if worker.jobs.is_closed() {
-                if move job is .Download(req) { http.internal.zeroize_client_request(mut req) }
-                break
-            }
-            let reply = match move job {
-                .Download(req) => fetch(move req)
-                .Decode(bytes) => decode(move bytes, false)
-            }
-            if worker.replies.send(move reply) is .Err(_) { break }
+        work(worker) { move job =>
+            if move job is .Download(req) { fetch(move req) } else { .None }
         }
     } }
+}
+
+@inline
+pub fn read_files(worker: Worker, read: (i64) -> Option<Vec<u8>>) {
+    work(worker) { move job =>
+        let .Local(id) = move job else { return .None }
+        let bytes = read(id) ?? return .None
+        decode(move bytes, id > 0 && app.prefetchable_art(id))
+    }
+}
+
+priv fn pair() -> (std.sync.Sink<Job>, std.sync.Channel<Option<Decoded>>, Worker) {
+    let jobs = std.sync.Channel.new<Job>(1)
+    let sink = jobs.sink()
+    let replies = std.sync.Channel.new<Option<Decoded>>(1)
+    let worker = Worker { jobs: move jobs, replies: replies.sink() }
+    (move sink, move replies, move worker)
+}
+
+pub fn local() -> (Cache, std.sync.Channel<Worker>) {
+    let loaders = Vec.new_linear<Loader>()
+    let workers = std.sync.Channel.unbounded<Worker>()
+    for _ in 0..3u64 {
+        let (jobs, replies, worker) = pair()
+        loaders.push(Loader { jobs: move jobs, replies: move replies })
+        match workers.send(move worker) {
+            .Ok(_) => {}
+            .Err(.Closed { item } | .Full { item }) => release(move item)
+        }
+    }
+    (Cache { origin: "", platform: .Desktop, local: true, loaders: move loaders }, move workers)
 }
 
 pub fn start(origin: str, platform: Platform = .Desktop) -> Cache
     needs { std.sys.Threads, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let loaders = Vec.new_linear<Loader>()
     for _ in 0..4u64 {
-        let jobs = std.sync.Channel.new<Job>(1)
-        let sink = jobs.sink()
-        let replies = std.sync.Channel.new<Option<Decoded>>(1)
-        let worker = Worker { jobs: move jobs, replies: replies.sink() }
+        let (jobs, replies, worker) = pair()
         match std.sys.Thread.spawn(move worker, std.sys.Thread.Options {}, serve) {
-            .Ok(thread) => loaders.push(Loader { jobs: move sink, replies: move replies, thread: move thread })
+            .Ok(thread) => loaders.push(Loader { jobs: move jobs, replies: move replies, thread: .Some(move thread) })
             .Err(err) => {
                 release(move err.arg)
-                std.sync.Sink.release(move sink)
+                std.sync.Sink.release(move jobs)
                 std.sync.Channel.release(move replies)
                 break
             }

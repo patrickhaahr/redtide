@@ -7,7 +7,7 @@ test "the desktop database retains viewing history and preferences without accou
         let root = temp.path()
         let db = "$root/watch.sqlite"
         let media = provide { sql.sqlite.Open(db, .{}) } {
-            migrate_player(db)?
+            migrate_player()?
             assert sql"SELECT count(*) FROM sqlite_schema WHERE name IN ('users', 'sessions')".scalar<u64>()? == 0
             assert folders()?.is_empty() && player_library()?.items.is_empty()
             configure_folders([root.clone()])?
@@ -18,7 +18,7 @@ test "the desktop database retains viewing history and preferences without accou
             media
         }
         provide { sql.sqlite.Open(db, .{}) } {
-            migrate_player(db)?
+            migrate_player()?
             let saved = player_library()?
             assert saved.items[0].id == media && saved.items[0].position_ms == 12700
             assert !saved.preferences.autoplay && saved.preferences.audio == "dan" && saved.preferences.rendering == "client"

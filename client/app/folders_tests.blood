@@ -1,0 +1,72 @@
+namespace app
+
+test "Enter follows keyboard focus when switching between local folders and server sign-in" {
+    let s = SettingsScreen { m: start_local(), w: ui.Scene.open<Msg>(512, 980.0, 620.0) }
+    s.w.prefer(.Instant)
+    let .Local { id, job: .Scan(_) } = s.m.outbox[0] else { assert false; return }
+    s.m.outbox.clear()
+    local_library(mut s.m, id, [], protocol.Library { username: "", items: [] })
+    settings_frame(mut s)
+    let welcome = ui.key("home").child("welcome")
+    let connect = welcome.child("center").child("sources").child("connect")
+    assert s.w.rect_of(connect).is_some()
+    s.w.input_with(mut s.m, .Focus { id: connect }, draw, on)
+    s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
+    assert s.m.desktop == .Some(.Server) && s.m.outbox.is_empty()
+    s.m = start(false)
+    s.m.desktop = .Some(.Server)
+    settings_frame(mut s)
+    let local_button = welcome.child("source").child("local")
+    assert s.w.rect_of(local_button).is_some()
+    s.w.input_with(mut s.m, .Focus { id: local_button }, draw, on)
+    s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
+    assert s.m.desktop == .Some(.Local) && s.m.outbox.is_empty()
+}
+
+test "the local picker rejects stale replies and removing the last folder returns to the welcome screen" {
+    let s = SettingsScreen { m: start_local(), w: ui.Scene.open<Msg>(512, 980.0, 620.0) }
+    s.w.prefer(.Instant)
+    let .Local { id, job: .Scan(_) } = s.m.outbox[0] else { assert false; return }
+    s.m.outbox.clear()
+    local_library(mut s.m, id, [], protocol.Library { username: "", items: [] })
+    settings_frame(mut s)
+    let home = ui.key("home")
+    let pick = home.child("welcome").child("center").child("sources").child("pick")
+    let folders = home.child("folders")
+    settings_tap(mut s, pick)
+    let .Local { id: first, job: .Visit(_) } = s.m.outbox[0] else { assert false; return }
+    s.m.outbox.clear()
+    settings_tap(mut s, folders.child("header").child("back"))
+    settings_tap(mut s, pick)
+    let .Local { id: second, job: .Visit(_) } = s.m.outbox[0] else { assert false; return }
+    s.m.outbox.clear()
+    directory_loaded(mut s.m, first, .Some(Directory { path: "/old" }))
+    assert s.m.folders.screen is .Reading(pending) && pending == second
+    let path = "/home/ava/Videos/A long name for a folder of films from our archive/Movies"
+    directory_loaded(mut s.m, second, .Some(Directory { path: path.clone(), videos: 1 }))
+    settings_frame(mut s)
+    settings_tap(mut s, folders.child("selection").child("pick"))
+    let .Local { id: scan, job: .Scan(paths) } = s.m.outbox[0] else { assert false; return }
+    assert paths.len() == 1 && paths[0] == path
+    s.m.outbox.clear()
+    let folder = protocol.Folder { root: path.clone(), enabled: true, online: true, files: 1, bytes: 42 }
+    let movie = protocol.Video { id: 8, title: "Twilight", position_ms: 45000 }
+    local_library(mut s.m, scan, [move folder], protocol.Library { username: "", items: [move movie] })
+    settings_frame(mut s)
+    let library = home.child("library")
+    settings_tap(mut s, library.child("header").child("folders"))
+    let remove = folders.child("local").child("roots").child("0").child("remove")
+    settings_tap(mut s, remove)
+    let confirm = folders.child("confirm").child("confirm")
+    settings_tap(mut s, confirm.child("keep"))
+    assert s.m.outbox.is_empty() && s.m.library.items[0].position_ms == 45000
+    settings_tap(mut s, remove)
+    settings_tap(mut s, confirm.child("forget"))
+    let .Local { id: forget, job: .Forget(root) } = s.m.outbox[0] else { assert false; return }
+    assert root == path
+    assert s.w.rect_of(library.child("header").child("folders")).is_none()
+    s.m.outbox.clear()
+    local_library(mut s.m, forget, [], protocol.Library { username: "", items: [] })
+    settings_frame(mut s)
+    assert s.w.rect_of(pick).is_some() && s.m.outbox.is_empty()
+}

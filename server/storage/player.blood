@@ -1,7 +1,6 @@
 namespace storage
 
-pub fn migrate_player(db: str)
-    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+pub fn migrate_player() needs { sql.Db } fails { sql.Error } {
     let tables = """
         CREATE TABLE media (
             id INTEGER PRIMARY KEY,
@@ -23,7 +22,10 @@ pub fn migrate_player(db: str)
         INSERT INTO player VALUES (1, '{}');
     """
     let folders = folder_migration()
-    apply(db, [sql.Migration { version: 1, name: "desktop", up: "$tables\n${folders.up}" }])?
+    let _ = sql.migrate([
+        sql.Migration { version: 1, name: "desktop", up: "$tables\n${folders.up}" }
+        sql.Migration { version: 2, name: "mount", up: "ALTER TABLE folders ADD COLUMN mount TEXT NOT NULL DEFAULT ''" }
+    ])?
 }
 
 pub fn player_library() -> protocol.Library needs { sql.Db } fails { sql.Error } {
@@ -51,4 +53,36 @@ pub fn player_progress(media: i64, position_ms: u64, watched: bool) -> bool
 
 pub fn forget_folder(root: str) -> bool needs { sql.Db } fails { sql.Error } {
     sql"UPDATE folders SET ordinal = NULL, online = 0 WHERE root = $root AND ordinal IS NOT NULL AND root != ''".exec()? == 1
+}
+
+priv fn same_on_new_device(old: str, current: str) -> bool {
+    if old == current { return false }
+    let before = old.split_once(":") ?? return false
+    let after = current.split_once(":") ?? return false
+    before.after == after.after && before.before != after.before
+}
+
+pub fn sync_player(move previous: Snapshot, files: [File], marked: bool, mount: str) needs { sql.Db } fails { sql.Error } {
+    let folder = previous.folder
+    let prior = sql"SELECT mount FROM folders WHERE id = $folder".scalar<str>()?
+    if files.len == 0 && !previous.files.is_empty() && !prior.is_empty() && mount != prior {
+        offline(folder)?
+        return
+    }
+    if files.len != 0 && !previous.files.is_empty() {
+        let paths = Map.with_capacity<str, u64>(previous.files.len())
+        for i in 0..previous.files.len() { paths.insert_str_view(previous.files[i].path, i) }
+        for file in files {
+            let at = paths.get_view(file.path) ?? continue
+            let row = previous.files[at]
+            if !same_on_new_device(row.identity, file.identity) { continue }
+            let updated = sql"""
+                UPDATE OR IGNORE media SET identity = ${file.identity}
+                WHERE id = ${row.id} AND folder_id = $folder AND identity = ${row.identity}
+            """.exec()?
+            if updated == 1 { previous.files[at].identity = file.identity.clone() }
+        }
+    }
+    sync(previous, files, marked)?
+    if prior != mount { let _ = sql"UPDATE folders SET mount = $mount WHERE id = $folder".exec()? }
 }

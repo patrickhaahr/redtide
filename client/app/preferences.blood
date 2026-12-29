@@ -30,7 +30,8 @@ priv fn open_movie(mut m: Model, move info: protocol.Info) {
 }
 
 priv fn open_source(mut m: Model, index: u64) {
-    m.outbox.push(.Load { epoch: m.epoch, path: "/api/media/${m.library.items[index].id}", start_ms: m.position_ms, options: m.options })
+    let path = if local(m) { "" } else { "/api/media/${m.library.items[index].id}" }
+    m.outbox.push(.Load { epoch: m.epoch, path: move path, start_ms: m.position_ms, options: m.options })
 }
 
 enum PreferenceSave {
@@ -49,8 +50,12 @@ priv fn save_preferences(mut m: Model, field: str) {
         }
     }
     m.warning = if m.preferences_requests.any({ change => change is .Failed(_) }) { PREFERENCE_ERROR } else { "" }
-    let body = std.json.encode(m.library.preferences)
-    let id = request(mut m, "PUT", "/api/preferences/$field", move body)
+    let id = if local(m) {
+        enqueue(mut m, .Preferences(m.library.preferences.clone()))
+    } else {
+        let body = std.json.encode(m.library.preferences)
+        request(mut m, "PUT", "/api/preferences/$field", move body)
+    }
     m.preferences_requests.push(.Sending { id, field: field.clone() })
 }
 
@@ -123,7 +128,7 @@ priv fn configure(mut m: Model, msg: Msg) {
             m.library.preferences.subtitle = move code
             save_preferences(mut m, "subtitle")
         }
-        .Rendering(mode) if mode == "auto" || mode == "client" || mode == "server" => {
+        .Rendering(mode) if !local(m) && (mode == "auto" || mode == "client" || mode == "server") => {
             if m.library.preferences.rendering == mode { return }
             m.library.preferences.rendering = mode.clone()
             save_preferences(mut m, "rendering")

@@ -16,6 +16,7 @@ pub struct Options {
 }
 
 pub enum Action {
+    Local { id: u32, job: LocalJob }
     Request { id: u32, method: str, path: str, body: str }
     Load { epoch: u32, path: str, start_ms: u64, options: Options }
     Configure(Options)
@@ -26,6 +27,8 @@ pub enum Action {
 }
 
 pub enum Msg {
+    SwitchSource
+    Folders(FolderAction)
     Tune(f32)
     Spotlight(u64)
     Username(str)
@@ -87,6 +90,8 @@ pub struct Artwork {
 enum Controls { Visible, Hidden }
 
 pub struct Model {
+    pub desktop: Option<Desktop> = .None
+    folders: FolderState = FolderState {}
     tuning: f32 = 0.42
     pub logo: ui.ImageId = ui.ImageId.none()
     controls: Controls = .Visible
@@ -140,7 +145,7 @@ priv fn close(mut m: Model, next: Status) {
     m.status = next
     m.menu = .Closed
     m.countdown = 0
-    if next is .Failed && m.session is .Watching(_) {
+    if !local(m) && next is .Failed && m.session is .Watching(_) {
         m.probe = .Some(request(mut m, "GET", "/api/session", ""))
     }
 }
@@ -152,7 +157,8 @@ priv fn load(mut m: Model) {
     m.countdown = 0
     m.epoch += 1
     m.status = .Loading
-    m.inspection = .Some(request(mut m, "GET", "/api/info/${m.library.items[index].id}", ""))
+    let id = m.library.items[index].id
+    m.inspection = .Some(if local(m) { enqueue(mut m, .Inspect(id)) } else { request(mut m, "GET", "/api/info/$id", "") })
 }
 
 priv fn stream_failed(mut m: Model, timeout: bool) {
@@ -182,6 +188,10 @@ priv fn transition(mut m: Model, msg: Msg) {
         return
     }
     match msg {
+        .SwitchSource => if m.desktop is .Some(mode) && m.session is .Library | .Settings | .SignIn | .Unavailable {
+            m.desktop = if mode is .Local { .Some(.Server) } else { .Some(.Local) }
+        }
+        .Folders(action) => folder_action(mut m, action)
         .Tune(value) => if visualizer(m) { m.tuning = value }
         .Spotlight(at) => if can_browse(m) && home_screen(m.browse) && at < m.browse.tiles.len() {
             m.browse.feature = m.browse.tiles[at]
@@ -199,7 +209,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.notice = ""
         }
         .Login => login(mut m)
-        .Logout => if can_browse(m) || m.session is .Unavailable | .Settings {
+        .Logout => if !local(m) && (can_browse(m) || m.session is .Unavailable | .Settings) {
             reset_art(mut m)
             m.settings = SettingsState {}
             m.posters = PosterEditor {}
@@ -207,6 +217,10 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.session = .SigningOut(request(mut m, "POST", "/api/logout", ""))
         }
         .Refresh => match m.session {
+            .Library | .Unavailable if local(m) => {
+                m.library_stale = true
+                m.session = .Scanning(enqueue(mut m, .Scan([])))
+            }
             .Library if m.library.admin && !m.library.indexing => {
                 m.library_stale = true
                 m.session = .Scanning(request(mut m, "POST", "/api/rescan", ""))
@@ -218,8 +232,10 @@ priv fn transition(mut m: Model, msg: Msg) {
         .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Detail(_) | .Shelf { .. } => if can_browse(m) {
             navigate(mut m.browse, m.library.items, msg)
         }
-        .Settings => if can_browse(m) { open_settings(mut m) }
-        .Manage(change) => if m.session is .Settings { manage(mut m, change) }
+        .Settings => if can_browse(m) {
+            if local(m) { m.session = .Settings } else { open_settings(mut m) }
+        }
+        .Manage(change) => if !local(m) && m.session is .Settings { manage(mut m, change) }
         .Posters(action) => poster_action(mut m, action)
         .Mark(index) => mark(mut m, index)
         .Autoplay => if m.session is .Settings | .Watching(_) {
@@ -263,6 +279,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             .Idle | .Loading => {}
         }
         .Escape | .Back if m.session is .SignIn && m.signup is .Creating => transition(mut m, .SwitchAuth)
+        .Escape | .Back if local(m) && m.session is .Settings => leave_folders(mut m)
         .Back if m.session is .Settings => manage(mut m, .Back)
         .Back if can_browse(m) => navigate(mut m.browse, m.library.items, msg)
         .Escape if !(m.menu is .Closed) => m.menu = .Closed
