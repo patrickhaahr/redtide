@@ -111,11 +111,13 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
             if pending && !storage.has_online_folder()? { return status(202) }
         }
         if user.unidentified { storage.identify(digest, device_name(req.header("X-Redtide-Device") ?? "", req))? }
+        let choice = storage.lookup_choice(state.auto_posters)?
         let data = protocol.Library {
             username: user.username
             admin: user.admin
             indexing: pending || state.scanning.load(.Acquire)
-            auto_posters: storage.fetch_enabled(state.auto_posters)?
+            auto_posters: choice ?? false
+            lookup_setup: user.admin && choice.is_none()
             preferences: storage.preferences(user.id)?
             items: storage.list(user.id)?
             instance: credentials.token()[0..32].clone()

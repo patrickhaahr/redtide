@@ -31,10 +31,6 @@ priv fn welcome(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
     }
 }
 
-priv fn local_lookup(m: Model, mut v: ui.View<Msg>, width: f32) {
-    lookup_panel(palette(), mut v, width, m.library.auto_posters, .Folders(.AutoPosters(!m.library.auto_posters)))
-}
-
 priv fn folder_list(m: Model, mut v: ui.View<Msg>, width: f32) {
     let p = palette()
     v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
@@ -57,7 +53,7 @@ priv fn folder_list(m: Model, mut v: ui.View<Msg>, width: f32) {
                 }
             }
         }
-        local_lookup(m, mut v, width)
+        lookup_panel(p, mut v, width, m.library.auto_posters, .Folders(.AutoPosters(!m.library.auto_posters)))
         v.col("playback", settings_panel(p, mut v)) { mut v =>
             settings_text(p, mut v, "title", "Playback", true)
             autoplay_switch(p, mut v, m.library.preferences.autoplay)
@@ -101,9 +97,7 @@ priv fn folder_picker(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
     let columns = ((width - 110.0) / 10.0).to_u64()
     let start = m.folders.page * PAGE_SIZE
     let end = std.num.min(start + PAGE_SIZE, dir.names.len())
-    let first = m.folders.roots.is_empty()
     v.scroll("dir-${std.hash.xxh64(dir.path, 0)}-$start", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
-        if first && height < 540.0 { local_lookup(m, mut v, width) }
         if dir.path != "/" && !dir.path.is_empty() && (try std.path.parent(dir.path)) is .Ok(parent) {
             v.row("up", ui.Box { h: .Fixed(44.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(10.0, 0.0), style: navigation_style(p, mut v) }) { mut v =>
                 v.on_click(.Folders(.Visit(parent.clone())))
@@ -132,7 +126,6 @@ priv fn folder_picker(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
             if end < dir.names.len() { navigation_icon(p, mut v, "next", "More folders", .Right, .Folders(.Page(m.folders.page + 1))) }
         }
     }
-    if first && height >= 540.0 { local_lookup(m, mut v, width) }
     v.row("selection", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         let open = m.folders.path != dir.path || dir.path.is_empty()
         if !open && dir.path != "/" {

@@ -42,9 +42,14 @@ Explicit settings lock the in-app control. Removing the override restores the sa
 
 ## Online posters
 
-**Posters and metadata** starts off. To enable it, use **Settings → Server** as an administrator. This affects the shared library for all viewers. The standalone desktop saves its own choice under **Folders** in the local profile. Neither switch changes the other. Enabling starts a background pass through existing titles. Future scans also check new files. On the server, refresh an open library to see new matches.
+**Posters and metadata** starts off. Choose **Enable automatic lookup** to fill missing details in the background or **Keep everything local** to use the files you have. If you close setup without answering, the question returns next time. Redtide remembers either answer across restarts.
 
-Leave `services.redtide.autoPosters` unset or `null` on NixOS, or `REDTIDE_AUTO_POSTERS` unset or empty for Compose and foreground runs, to use the saved server setting. An explicit `true` or `false` locks it. Removing the override restores the saved value. Apply the configuration and restart the service or recreate the container when changing an override. Changes in Settings take effect immediately.
+- **Desktop** asks after you select your first folder, including folders supplied at launch. Change the choice in **Folders**. It applies to this local profile.
+- **Server** asks an administrator on first sign-in. Viewers skip the question. Change the shared choice in **Settings → Server**. Refresh an open library to see new matches.
+
+Existing server accounts and desktop libraries with folders keep their prior settings when upgraded. For an unattended install, set an explicit server policy if the owner has specified one. Leave lookup off for private libraries unless the owner opts in.
+
+Leave `services.redtide.autoPosters` unset or `null` on NixOS, or `REDTIDE_AUTO_POSTERS` unset or empty for Compose and foreground runs, to use the saved server setting. An explicit `true` or `false` locks it. An override hides the question. Removing it restores the saved value or asks at the next administrator sign-in if nobody has answered. Apply the configuration and restart the service or recreate the container when changing an override. Changes in Settings take effect immediately.
 
 Redtide sends the movie or series title to [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) and checks the year locally. It skips ambiguous matches. An IMDb ID in the NFO, such as `<uniqueid type="imdb">tt1375666</uniqueid>`, skips title search. Redtide requests details from Cinemeta and covers from MetaHub by ID over HTTPS. No API key, inbound port, media upload or directory path is needed.
 
@@ -67,7 +72,7 @@ let library = (http get --full --allow-errors --max-time 5sec $"($origin)/api/li
 
 Expect `page` to be `200`, `allow_signups` to match the intended policy and `signed_out_library` to be `401`. Then check the following.
 
-- Open [the web player](http://127.0.0.1:8787/) at the configured port. Sign in with the administrator account and check **Settings → Server**. Allow the initial scan to finish. Confirm the intended folders are online and the expected titles appear.
+- Open [the web player](http://127.0.0.1:8787/) at the configured port. Sign in with the administrator account. If prompted, choose the [lookup policy](#online-posters), then check **Settings → Server**. Allow the initial scan to finish. Confirm the intended folders are online and the expected titles appear.
 - On a fresh setup, play a title, pause, reopen it and confirm Resume. Check that the selected service survives a restart. On an existing server, avoid changing someone’s watch history or interrupting playback.
 - Use **Settings → Server → Back up now** and confirm the private snapshot under `library.sqlite.backups/`. Keep a separate copy off the server.
 - For an agent handoff, report the running package or image, URL, service owner, data path, mount status, signup policy and tests performed. Distinguish built, running, enabled at boot and actually reboot-tested. Omit credentials, session values and private filenames.

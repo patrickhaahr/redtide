@@ -10,7 +10,7 @@ On a Wayland desktop with Vulkan and PipeWire or PulseAudio, launch the player a
 nix run $"git+file://(pwd)" -- --local
 ```
 
-Select **Choose folder**, open a media directory, then select **Add this folder**. You can also add several folders at launch. Replace the example paths with your own.
+Select **Choose folder**, open a media directory, then select **Add this folder**. Choose **Keep everything local** or **Enable automatic lookup** when asked. [Posters and metadata](../INSTALL.md#online-posters) stays off until enabled. You can also add several folders at launch. Replace the example paths with your own.
 
 ```nu
 nix run $"git+file://(pwd)" -- --local ($env.HOME | path join Videos) "/mnt/Films and TV"
@@ -98,7 +98,7 @@ modules = [
 ];
 ```
 
-The unit runs only for that existing Linux user and skips startup until `~/.local/share/redtide/library.sqlite` exists. Lingering starts the user manager at boot without a desktop login. Use absolute quoted strings for media paths. [Choose a signup policy](../INSTALL.md#signup-policy) before allowing remote devices. With `autoPosters = null;`, an administrator can enable [online posters and metadata](../INSTALL.md#online-posters) under **Settings → Server**. Set `true` or `false` to lock the server setting. The desktop **Folders** switch remains independent.
+The unit runs only for that existing Linux user and skips startup until `~/.local/share/redtide/library.sqlite` exists. Lingering starts the user manager at boot without a desktop login. Use absolute quoted strings for media paths. [Choose a signup policy](../INSTALL.md#signup-policy) before allowing remote devices. With `autoPosters = null;`, a new server asks an administrator about [online posters and metadata](../INSTALL.md#online-posters) on first sign-in. The choice remains editable in **Settings → Server**. Set `true` or `false` to lock the server setting. The desktop **Folders** switch remains independent.
 
 ### Build and activate
 

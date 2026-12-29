@@ -66,6 +66,7 @@ pub struct Activity {
 @derive(Copy, std.Json)
 pub struct LookupToggle {
     pub enabled: bool
+    pub setup: bool = false
 }
 
 @derive(std.Json)

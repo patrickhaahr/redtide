@@ -69,6 +69,7 @@ pub struct Library {
     pub admin: bool = false
     pub indexing: bool = false
     pub auto_posters: bool = false
+    pub lookup_setup: bool = false
     pub preferences: Preferences = Preferences {}
     pub instance: str = ""
 }

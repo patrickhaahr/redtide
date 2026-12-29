@@ -47,61 +47,156 @@ test "an administrator changes automatic lookup, sees a managed setting on refre
     assert s.m.session is .Library && s.m.library.items.is_empty()
 }
 
-test "the local picker waits for lookup changes before importing and Folders can change them independently" {
+test "an administrator can decline once by keyboard and a second session respects the saved decision" {
+    let s = SettingsScreen { m: start(), w: ui.Scene.open<Msg>(512, 390.0, 844.0) }
+    s.w.prefer(.Instant)
+    let question = ui.key("home").child("setup").child("form").child("actions")
+    let accept = question.child("enable")
+    let decline = question.child("local")
+    let admin = "{\"username\":\"Ava\",\"admin\":true,\"lookup_setup\":true,\"items\":[]}"
+    let done = "{\"username\":\"Ava\",\"admin\":true,\"items\":[]}"
+    settings_reply(mut s, "/api/library", 200, admin)
+    assert announcement(s.m).contains("Cinemeta") && announcement(s.m).contains("MetaHub")
+    assert s.w.rect_of(decline).is_some() && s.m.outbox.is_empty()
+    s.w.input_with(mut s.m, .Focus { id: decline }, draw, on)
+    s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
+    settings_frame(mut s)
+    let .Request { method: "POST", body, .. } = s.m.outbox[0] else { assert false; return }
+    assert body == std.json.encode(protocol.LookupToggle { enabled: false, setup: true })
+    settings_reply(mut s, "/api/settings/online", 204, "")
+    assert s.m.session is .Library && !s.m.library.auto_posters && s.m.outbox.is_empty()
+    s.m = start()
+    settings_reply(mut s, "/api/library", 200, admin)
+    settings_tap(mut s, accept)
+    let .Request { body: second, .. } = s.m.outbox[0] else { assert false; return }
+    assert second == std.json.encode(protocol.LookupToggle { enabled: true, setup: true })
+    settings_reply(mut s, "/api/settings/online", 409, "")
+    settings_reply(mut s, "/api/library", 200, done)
+    assert s.m.session is .Library && !s.m.library.auto_posters && s.m.outbox.is_empty()
+    s.m = start()
+    settings_reply(mut s, "/api/library", 200, "{\"username\":\"Lou\",\"lookup_setup\":true,\"items\":[]}")
+    assert s.m.session is .Library && s.w.rect_of(accept).is_none()
+    s.m = start()
+    settings_reply(mut s, "/api/library", 200, admin)
+    settings_tap(mut s, accept)
+    settings_reply(mut s, "/api/settings/online", 401, "")
+    assert s.m.session is .SignIn && s.w.rect_of(accept).is_none()
+}
+
+test "a lost answer checks the server before another choice and reports the saved value" {
+    let s = SettingsScreen { m: start(), w: ui.Scene.open<Msg>(512, 390.0, 700.0) }
+    s.w.prefer(.Instant)
+    let actions = ui.key("home").child("setup").child("form").child("actions")
+    let fresh = "{\"username\":\"Ava\",\"admin\":true,\"lookup_setup\":true,\"items\":[{\"id\":1,\"title\":\"Orbit\",\"position_ms\":0}]}"
+    settings_reply(mut s, "/api/library", 200, fresh)
+    settings_tap(mut s, actions.child("enable"))
+    settings_reply(mut s, "/api/settings/online", 0, "")
+    assert s.w.rect_of(actions.child("local")).is_none() && !can_browse(s.m)
+    settings_reply(mut s, "/api/library", 200, "{\"username\":\"Ava\",\"admin\":true,\"auto_posters\":true,\"items\":[{\"id\":1,\"title\":\"Orbit\",\"position_ms\":0}]}")
+    assert s.m.session is .Library && s.m.library.auto_posters && announcement(s.m).contains("Lookup is on")
+    assert s.w.rect_of(actions.child("local")).is_none() && s.m.outbox.is_empty()
+    s.m = start()
+    settings_reply(mut s, "/api/library", 200, fresh)
+    settings_tap(mut s, actions.child("local"))
+    settings_reply(mut s, "/api/settings/online", 503, "")
+    settings_reply(mut s, "/api/library", 200, fresh)
+    assert announcement(s.m).contains("Try again")
+    settings_tap(mut s, actions.child("exit"))
+    settings_reply(mut s, "/api/logout", 204, "")
+    assert s.m.session is .SignIn
+}
+
+test "a desktop can leave failed setup or reload the choice saved by another window" {
+    let s = SettingsScreen { m: start_local(), w: ui.Scene.open<Msg>(512, 320.0, 400.0) }
+    s.w.prefer(.Instant)
+    let folder = protocol.Folder { root: "/films", enabled: true, online: true, files: 0, bytes: 0 }
+    let actions = ui.key("home").child("setup").child("form").child("actions")
+    for status in [500u16, 409u16] {
+        s.m = start_local(["/films"])
+        let .Local { id, .. } = s.m.outbox.remove(0)? else { assert false; return }
+        local_library(mut s.m, id, [folder.clone()], protocol.Library { username: "", items: [], lookup_setup: true })
+        settings_frame(mut s)
+        settings_tap(mut s, actions.child("enable"))
+        let .Local { id: save, job: .AutoPosters(choice) } = s.m.outbox.remove(0)? else { assert false; return }
+        assert choice.enabled && choice.setup
+        response(mut s.m, save, status, "")
+        settings_frame(mut s)
+        if status == 500 {
+            settings_tap(mut s, actions.child("exit"))
+            assert s.m.desktop == .Some(.Server) && s.m.outbox.is_empty()
+        } else {
+            let .Local { id: scan, job: .Scan(_) } = s.m.outbox.remove(0)? else { assert false; return }
+            local_library(mut s.m, scan, [folder.clone()], protocol.Library { username: "", items: [] })
+            assert s.m.session is .Library && !s.m.library.auto_posters && announcement(s.m).contains("Lookup is off")
+        }
+    }
+}
+
+test "the first local folder asks before the scan and Folders can change the decision later" {
     let s = SettingsScreen { m: start_local(), w: ui.Scene.open<Msg>(512, 320.0, 640.0) }
     s.w.prefer(.Instant)
     let .Local { id, job: .Scan(_) } = s.m.outbox[0] else { assert false; return }
     s.m.outbox.clear()
-    local_library(mut s.m, id, [], protocol.Library { username: "", items: [], auto_posters: true })
+    local_library(mut s.m, id, [], protocol.Library { username: "", items: [], lookup_setup: true })
     settings_frame(mut s)
     let home = ui.key("home")
     let folders = home.child("folders")
-    let toggle = folders.child("online").child("auto").child("toggle")
     let pick = folders.child("selection").child("pick")
     settings_tap(mut s, home.child("welcome").child("center").child("sources").child("pick"))
     let .Local { id: visit, job: .Visit(_) } = s.m.outbox[0] else { assert false; return }
     s.m.outbox.clear()
     directory_loaded(mut s.m, visit, .Some(Directory { path: "/films", videos: 1 }))
-    let dir = folders.child("dir-${std.hash.xxh64("/films", 0)}-0")
-    let compact = dir.child("online").child("auto").child("toggle")
     for height in 320..641u32 {
         s.w.input_with(mut s.m, .Resize { width: 320.0, height: height.to_f32() }, draw, on)
         settings_frame(mut s)
-        check_lookup_switch(s, if s.w.rect_of(toggle).is_some() { toggle } else { compact }, true)
         let .Some(add) = s.w.rect_of(pick) else { assert false; return }
         assert add.w >= 44.0 && add.h >= 44.0 && add.y + add.h <= height.to_f32()
     }
-    settings_tap(mut s, toggle)
-    let .Local { id: failed, job: .AutoPosters(false) } = s.m.outbox[0] else { assert false; return }
-    s.m.outbox.clear()
-    response(mut s.m, visit, 204, "")
-    s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
-    settings_frame(mut s)
-    assert s.w.rect_of(pick).is_none() && s.w.rect_of(toggle).is_none()
-    assert s.m.outbox.is_empty() && announcement(s.m) == "Saving lookup setting…"
-    response(mut s.m, failed, 500, "")
-    settings_frame(mut s)
-    assert announcement(s.m).contains("Try again")
-    check_lookup_switch(s, toggle, true)
-    settings_tap(mut s, toggle)
-    let .Local { id: save, job: .AutoPosters(false) } = s.m.outbox[0] else { assert false; return }
-    s.m.outbox.clear()
-    response(mut s.m, save, 204, "")
-    settings_frame(mut s)
-    check_lookup_switch(s, toggle, false)
     settings_tap(mut s, pick)
     let .Local { id: scan, job: .Scan(paths) } = s.m.outbox[0] else { assert false; return }
     assert paths.len() == 1 && paths[0] == "/films"
     s.m.outbox.clear()
     let folder = protocol.Folder { root: "/films", enabled: true, online: true, files: 1, bytes: 42 }
     let video = protocol.Video { id: 8, title: "Twilight", position_ms: 0 }
-    local_library(mut s.m, scan, [folder.clone()], protocol.Library { username: "", items: [video.clone()] })
+    local_library(mut s.m, scan, [folder.clone()], protocol.Library { username: "", items: [], lookup_setup: true })
+    settings_frame(mut s)
+    let choice = home.child("setup").child("form").child("actions")
+    let decline = choice.child("local")
+    for height in 320..641u32 {
+        s.w.input_with(mut s.m, .Resize { width: 320.0, height: height.to_f32() }, draw, on)
+        settings_frame(mut s)
+        for key in ["enable", "local"] {
+            let .Some(button) = s.w.rect_of(choice.child(key)) else { assert false; return }
+            assert button.w >= 44.0 && button.h >= 44.0 && button.y >= 0.0 && button.y + button.h <= height.to_f32()
+        }
+    }
+    settings_tap(mut s, decline)
+    let .Local { id: failed, job: .AutoPosters(first) } = s.m.outbox[0] else { assert false; return }
+    assert !first.enabled && first.setup
+    s.m.outbox.clear()
+    response(mut s.m, visit, 204, "")
+    s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
+    settings_frame(mut s)
+    assert s.m.outbox.is_empty() && s.w.rect_of(decline).is_none() && announcement(s.m) == "Saving lookup setting…"
+    response(mut s.m, failed, 500, "")
+    settings_frame(mut s)
+    assert announcement(s.m).contains("Try again")
+    settings_tap(mut s, decline)
+    let .Local { id: save, job: .AutoPosters(answer) } = s.m.outbox[0] else { assert false; return }
+    assert !answer.enabled && answer.setup
+    s.m.outbox.clear()
+    response(mut s.m, save, 204, "")
+    let .Local { id: resume, job: .Scan(roots) } = s.m.outbox[0] else { assert false; return }
+    assert roots.is_empty() && s.m.outbox.len() == 1
+    s.m.outbox.clear()
+    local_library(mut s.m, resume, [folder.clone()], protocol.Library { username: "", items: [video.clone()] })
     settings_frame(mut s)
     settings_tap(mut s, home.child("library").child("header").child("folders"))
     let local_toggle = folders.child("local").child("online").child("auto").child("toggle")
     check_lookup_switch(s, local_toggle, false)
     settings_tap(mut s, local_toggle)
-    let .Local { id: enable, job: .AutoPosters(true) } = s.m.outbox[0] else { assert false; return }
+    let .Local { id: enable, job: .AutoPosters(edit) } = s.m.outbox[0] else { assert false; return }
+    assert edit.enabled && !edit.setup
     s.m.outbox.clear()
     response(mut s.m, enable, 204, "")
     settings_frame(mut s)

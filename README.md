@@ -85,7 +85,9 @@ Redtide reads local NFO fields including title, plot, premiere or air date, seas
 
 ### Posters
 
-To fill missing posters, plots, cast, ratings and dates, turn on **Posters and metadata** in **Folders** or when adding your first folder. Server administrators have a separate switch under **Settings → Server**. Both start off. [Lookup](INSTALL.md#online-posters) runs in the background when enabled and after scans. Local files and edits take priority. Switching off keeps saved results available offline.
+[Online lookup](INSTALL.md#online-posters) starts off. When you add your first desktop folder or first sign in as a new server’s administrator, choose **Enable automatic lookup** or **Keep everything local**. Redtide remembers each choice separately. Change it in **Folders** on desktop or **Settings → Server** as an administrator.
+
+When enabled, Redtide fills missing posters, plots, cast, ratings and dates in the background. Local files and edits take priority. Turning lookup off keeps cached results available offline.
 
 On a shared server, open a movie or series as an administrator and select **Edit poster**. Search [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) by title or IMDb ID, then select a preview to save it. In a desktop or mobile browser, **Upload image** also accepts JPEG, PNG or WebP up to 8 MiB. A change applies to all viewers and the entire series. **Restore default** removes your choice. Refresh other open clients to see the change.
 

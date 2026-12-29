@@ -96,6 +96,11 @@ priv fn schema() -> Vec<sql.Migration> {
             up: "ALTER TABLE posters RENAME COLUMN jpeg TO bytes;"
         }
         sql.Migration { version: 13, name: "online_library", up: online_schema() }
+        sql.Migration {
+            version: 14
+            name: "lookup_setup"
+            up: "${lookup_setup_schema()}\nUPDATE online_settings SET setup = 0 WHERE EXISTS (SELECT 1 FROM users);"
+        }
     ]
 }
 

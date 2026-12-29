@@ -57,7 +57,7 @@ docker compose config
 
 Check the resolved image, non-root UID and GID, absolute paths and port. [Shell variables can override the file](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/). Clear conflicting `REDTIDE_*` values before continuing. `REDTIDE_ALLOW_SIGNUPS=` leaves signup under administrator control. Set it to `false` or `true` for an enforced choice.
 
-Leave `REDTIDE_AUTO_POSTERS=` empty so administrators can turn [posters and metadata](../INSTALL.md#online-posters) on or off under **Settings → Server**. The saved setting starts off. Set `true` or `false` to enforce a value. After editing the file, use `docker compose up -d` to recreate the service with its new environment.
+Leave `REDTIDE_AUTO_POSTERS=` empty to ask an administrator about [posters and metadata](../INSTALL.md#online-posters) on first sign-in. Lookup starts off. Administrators can change the choice under **Settings → Server**. Set `true` or `false` to enforce a value. After editing the file, use `docker compose up -d` to recreate the service with its new environment.
 
 | Host | Container | Access |
 | --- | --- | --- |

@@ -1,0 +1,113 @@
+namespace app
+
+@derive(Copy)
+enum Setup { Choosing, Saving { id: u32, enabled: bool }, Failed }
+
+priv fn choose_lookup(mut m: Model, enabled: bool) {
+    if !(m.session is .Setup(.Choosing) | .Setup(.Failed)) { return }
+    let choice = protocol.LookupToggle { enabled, setup: true }
+    let id = if local(m) { enqueue(mut m, .AutoPosters(choice)) } else {
+        request(mut m, "POST", "/api/settings/online", std.json.encode(choice))
+    }
+    m.session = .Setup(.Saving { id, enabled })
+}
+
+priv fn setup_response(mut m: Model, id: u32, status: u16) -> bool {
+    let .Setup(.Saving { id: pending, enabled }) = m.session else { return false }
+    if id != pending { return false }
+    if status == 204 {
+        m.library.auto_posters = enabled
+        m.library.lookup_setup = false
+    }
+    if local(m) {
+        m.session = if status == 204 || status == 409 { .Scanning(enqueue(mut m, .Scan([]))) } else { .Setup(.Failed) }
+    } else if status == 204 { m.session = .Library }
+    else if status == 401 { clear_session(mut m, "Session expired. Sign in again.") }
+    else { refresh(mut m) }
+    true
+}
+
+priv const SETUP_TITLE: str = "Posters and metadata"
+priv const SETUP_ERROR: str = "Couldn’t save your choice. Try again."
+
+priv fn setup_question(m: Model) -> str {
+    let scope = if local(m) { "the folders you add" } else { "everyone on this server" }
+    "Automatically add missing posters, plots, cast and ratings for $scope?"
+}
+
+priv fn setup_privacy(m: Model) -> str {
+    let where = if local(m) { "this device" } else { "the server" }
+    "Cinemeta gets titles or IMDb IDs. MetaHub gets IDs for posters. Your videos stay on $where."
+}
+
+priv fn setup_hint(m: Model) -> str {
+    if local(m) { "Change this later in Folders." } else { "Change this later in Settings → Server." }
+}
+
+priv fn setup_announcement(m: Model, phase: Setup) -> str {
+    match phase {
+        .Choosing => "$SETUP_TITLE. ${setup_question(m)} ${setup_privacy(m)} ${setup_hint(m)}"
+        .Saving { .. } => "Saving lookup setting…"
+        .Failed => SETUP_ERROR
+    }
+}
+
+priv fn setup_copy(m: Model, mut v: ui.View<Msg>, width: f32, compact: bool) {
+    let p = palette()
+    let small = width < 360.0 || compact
+    if !compact { brand(m, mut v) }
+    library_heading(p, mut v, SETUP_TITLE, if small { 22.0 } else { 30.0 })
+    wrapped_text(mut v, "question", setup_question(m), (width / (if small { 8.5 } else { 9.5 })).to_u64(),
+        label(mut v, if small { 15.0 } else { 17.0 }, ui.FACE_MEDIUM, p.ink))
+    wrapped_text(mut v, "privacy", setup_privacy(m), (width / 8.1).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+}
+
+priv fn lookup_setup(m: Model, mut v: ui.View<Msg>, phase: Setup) {
+    if phase is .Saving { .. } { notice(m, mut v); return }
+    let p = palette()
+    let w = v.width()
+    let h = v.height()
+    let compact = h < 500.0
+    let failed = phase is .Failed
+    let width = std.num.min(436.0, w - if w < 360.0 { 32.0 } else { 48.0 })
+    v.stack("setup", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+        if h >= 640.0 { pulse(m, mut v, w, h) }
+        v.col("form", ui.Box {
+            h: .Fill, justify: .Center, gap: if compact { 10.0 } else { 24.0 }
+            pad: ui.Insets.xy((w - width) * 0.5, 10.0)
+        }) { mut v =>
+            if h < 390.0 || (failed && compact) {
+                v.scroll("copy", ui.Box { h: .Fill, gap: 8.0 }) { mut v => setup_copy(m, mut v, width, true) }
+            } else {
+                v.col("copy", ui.Box { gap: if compact { 8.0 } else { 14.0 } }) { mut v => setup_copy(m, mut v, width, compact) }
+            }
+            v.col("actions", ui.Box { gap: 10.0 }) { mut v =>
+                if failed {
+                    v.text_box("error", SETUP_ERROR, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.accent))
+                    v.describe_live_polite()
+                }
+                v.col("enable", ui.Box {
+                    h: .Fixed(56.0), align: .Center, justify: .Center, gap: 2.0, style: button_style(p, mut v, true)
+                }) { mut v =>
+                    v.on_click(.SetupLookup(true))
+                    v.describe_click_label("Enable automatic lookup, recommended")
+                    v.text_box("label", "Enable automatic lookup", .Fill, .Hug, v.style(ui.Style {
+                        font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center), color: .Some(p.on_action)
+                    }))
+                    v.text_box("note", "Recommended", .Fill, .Hug, v.style(ui.Style {
+                        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), color: .Some(p.on_action)
+                    }))
+                }
+                button(p, mut v, "local", "Keep everything local", width, .SetupLookup(false), false)
+                if failed {
+                    if local(m) { button(p, mut v, "exit", "Connect to server", width, .SwitchSource, false) }
+                    else { button(p, mut v, "exit", "Sign out", width, .Logout, false) }
+                } else if h >= 390.0 {
+                    v.text_box("hint", setup_hint(m), .Fill, .Hug, v.style(ui.Style {
+                        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), color: .Some(p.muted)
+                    }))
+                }
+            }
+        }
+    }
+}

@@ -20,9 +20,26 @@ priv fn online_schema() -> str {
     """
 }
 
+priv fn lookup_setup_schema() -> str {
+    """
+        ALTER TABLE online_settings ADD COLUMN setup INTEGER NOT NULL DEFAULT 0
+            CHECK (setup IN (0, 1) AND (setup = 0 OR enabled = 0));
+        UPDATE online_settings SET setup = 1
+            WHERE enabled = 0 AND NOT EXISTS (SELECT 1 FROM folders WHERE root != '');
+    """
+}
+
+pub fn lookup_choice(forced: Option<bool> = .None) -> Option<bool> needs { sql.Db } fails { sql.Error } {
+    if forced.is_some() { return forced }
+    sql"SELECT enabled FROM online_settings WHERE id = 1 AND setup = 0".scalar_opt<bool>()?
+}
+
 pub fn fetch_enabled(forced: Option<bool> = .None) -> bool needs { sql.Db } fails { sql.Error } {
-    if forced is .Some(value) { return value }
-    sql"SELECT enabled FROM online_settings WHERE id = 1".scalar<bool>()?
+    lookup_choice(forced)? ?? false
+}
+
+priv fn change_lookup(choice: protocol.LookupToggle) -> sql.Query {
+    sql"UPDATE online_settings SET enabled = ${choice.enabled}, setup = 0 WHERE id = 1 AND (NOT ${choice.setup} OR setup = 1)"
 }
 
 @derive(std.Json)

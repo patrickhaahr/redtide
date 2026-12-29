@@ -28,6 +28,7 @@ pub enum Action {
 
 pub enum Msg {
     SwitchSource
+    SetupLookup(bool)
     Folders(FolderAction)
     Tune(f32)
     Spotlight(u64)
@@ -182,15 +183,17 @@ pub fn seek(mut m: Model, position_ms: u64) {
 }
 
 priv fn transition(mut m: Model, msg: Msg) {
+    if m.session is .Library && !m.notice.is_empty() { m.notice = "" }
     if !(m.posters.phase is .Closed) && msg is .Back | .Escape {
         replace_editor(mut m.posters, PosterEditor {})
         return_to_library(mut m)
         return
     }
     match msg {
-        .SwitchSource => if m.desktop is .Some(mode) && m.session is .Library | .Settings | .SignIn | .Unavailable {
+        .SwitchSource => if m.desktop is .Some(mode) && m.session is .Library | .Settings | .SignIn | .Unavailable | .Setup(.Failed) {
             m.desktop = if mode is .Local { .Some(.Server) } else { .Some(.Local) }
         }
+        .SetupLookup(enabled) => choose_lookup(mut m, enabled)
         .Folders(action) => folder_action(mut m, action)
         .Tune(value) => if visualizer(m) { m.tuning = value }
         .Spotlight(at) => if can_browse(m) && home_screen(m.browse) && at < m.browse.tiles.len() {
@@ -209,7 +212,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.notice = ""
         }
         .Login => login(mut m)
-        .Logout => if !local(m) && (can_browse(m) || m.session is .Unavailable | .Settings) {
+        .Logout => if !local(m) && (can_browse(m) || m.session is .Unavailable | .Settings | .Setup(.Failed)) {
             reset_art(mut m)
             m.settings = SettingsState {}
             m.posters = PosterEditor {}

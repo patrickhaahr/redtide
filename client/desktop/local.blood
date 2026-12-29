@@ -11,7 +11,7 @@ linear enum Reply {
     Error { id: u32, message: str }
     Listing { id: u32, data: Option<app.Directory> }
     Movie { id: u32, data: Option<(protocol.Info, Files)> }
-    Saved { id: u32, success: bool }
+    Saved { id: u32, status: u16 }
 }
 
 linear struct Disk {
@@ -45,6 +45,10 @@ priv fn read_library(id: u32, job: app.LocalJob, home: str, replies: std.sync.Si
                 if !message.is_empty() { return .Error { id, message: move message } }
             }
             let (folders, data) = library(true)?
+            if data.lookup_setup && !folders.is_empty() {
+                data.indexing = false
+                return .Library { id, folders: move folders, data: move data }
+            }
             if !data.items.is_empty() { deliver(replies, .Library { id, folders: move folders, data: move data }) }
             catalog.scan_folders(.Desktop)?
         }
@@ -57,13 +61,17 @@ priv fn read_library(id: u32, job: app.LocalJob, home: str, replies: std.sync.Si
     .Library { id, folders: move folders, data: move data }
 }
 
-fn save(job: app.LocalJob) -> bool needs { sql.Db, std.sys.Clock } {
-    match job {
+fn save(job: app.LocalJob) -> u16 needs { sql.Db, std.sys.Clock } {
+    let saved = match job {
         .Progress { media, position_ms, watched } => storage.player_progress(media, position_ms, watched) ?? false
         .Preferences(prefs) => storage.player_preferences(prefs) ?? false
-        .AutoPosters(enabled) => storage.player_lookup(enabled) ?? false
+        .AutoPosters(choice) => {
+            if !(storage.player_lookup(choice) ?? return 500) { return 409 }
+            true
+        }
         _ => false
     }
+    if saved { 204 } else { 500 }
 }
 
 fn process(home: str, jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Reply>, requested: std.sync.Atomic<bool>)
@@ -82,13 +90,15 @@ fn process(home: str, jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Re
         let reply: Reply = match job {
             .Visit(path) => .Listing { id, data: list_directory(path, home) }
             .Inspect(media) => .Movie { id, data: inspect(media) }
-            .Progress { .. } | .Preferences(_) | .AutoPosters(_) => .Saved { id, success: save(job) }
+            .Progress { .. } | .Preferences(_) | .AutoPosters(_) => .Saved { id, status: save(job) }
             _ => read_library(id, job, home, replies) ?? {
                 .Error { id, message: "Couldn’t open your local library. Check free space and try again." }
             }
         }
-        if (job is .AutoPosters(true) && reply is .Saved { success: true, .. })
-            || (job is .Scan(_) | .Forget(_) && reply is .Library { .. }) { requested.store(true, .Release) }
+        if (job is .AutoPosters(choice) && choice.enabled && !choice.setup && reply is .Saved { status: 204, .. })
+            || (job is .Scan(_) | .Forget(_) && reply is .Library { data, .. } && data.auto_posters) {
+            requested.store(true, .Release)
+        }
         deliver(replies, move reply)
     }
 }
@@ -116,7 +126,7 @@ fn poll(mut disk: Disk, mut model: app.Model) -> bool needs { std.sys.Fs } {
             }
             .Error { id, message } => app.library_error(mut model, id, message)
             .Listing { id, data } => app.directory_loaded(mut model, id, move data)
-            .Saved { id, success } => app.response(mut model, id, if success { 204 } else { 500 }, "")
+            .Saved { id, status } => app.response(mut model, id, status, "")
             .Movie { id, data } => {
                 let .Some((info, files)) = move data else {
                     app.response(mut model, id, 422, "")

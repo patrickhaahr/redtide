@@ -81,6 +81,7 @@ pub fn announcement(m: Model) -> str {
     match m.session {
         .SignIn if m.signup is .Creating && m.notice.is_empty() => "Create a viewer account"
         .SignIn => m.notice.clone()
+        .Setup(phase) => setup_announcement(m, phase)
         .Settings if local(m) && m.folders.screen is .Saving { .. } => "Saving lookup setting…"
         .Settings if local(m) => if m.folders.error.is_empty() { "Local folders" } else { m.folders.error.clone() }
         .Settings => settings_announcement(m)
@@ -93,6 +94,7 @@ pub fn announcement(m: Model) -> str {
         .Unavailable if local(m) => m.folders.error.clone()
         .Unavailable => "Could not load your library"
         .Library if !(m.posters.phase is .Closed) => poster_announcement(m.posters)
+        .Library if !m.notice.is_empty() => m.notice.clone()
         .Library if local(m) && m.folders.roots.is_empty() => "Choose a folder to start your library."
         .Library if local(m) && m.library.items.is_empty() => {
             if m.folders.roots.any({ root => !root.online }) { "Folder offline. Reconnect it and select Refresh." }
@@ -206,6 +208,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         v.col(m.viewer_root, ui.Box { h: .Fill, align: .Center, justify: .Center, style: base }) { mut v =>
             match m.session {
                 .SignIn => sign_in(m, mut v, width, pad)
+                .Setup(phase) => lookup_setup(m, mut v, phase)
                 .Library if local(m) && m.folders.roots.is_empty() => welcome(m, mut v, width, height)
                 .Settings if local(m) => folder_view(m, mut v, width, height)
                 .Settings => settings_view(m, mut v, width, height)

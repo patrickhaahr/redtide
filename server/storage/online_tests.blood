@@ -6,6 +6,28 @@ priv fn fetched_movie() -> OnlineInfo {
     }
 }
 
+test "server accounts and existing desktop folders retain their lookup policy when upgrading" {
+    for enabled in [false, true] {
+        provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+            let changes = schema()
+            let _ = sql.migrate(changes.view_of()[0..13])?
+            assert create_user("owner", "hash")?
+            assert sql"UPDATE online_settings SET enabled = $enabled".exec()? == 1
+            let _ = sql.migrate(changes.view_of())?
+            assert lookup_choice()? == .Some(enabled)
+        }
+        provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+            let changes = player_schema()
+            let _ = sql.migrate(changes.view_of()[0..3])?
+            configure_folders(["/movies"])?
+            assert sql"UPDATE online_settings SET enabled = $enabled".exec()? == 1
+            migrate_player()?
+            let saved = player_library()?
+            assert !saved.lookup_setup && saved.auto_posters == enabled
+        }
+    }
+}
+
 test "a version two desktop upgrades offline and retains poster metadata and playback after a restart" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
         let temp = std.r#test.TempDir.with_prefix("redtide-local-cache")?
@@ -24,15 +46,15 @@ test "a version two desktop upgrades offline and retains poster metadata and pla
         }
         provide { sql.sqlite.Open(db, .{}) } {
             migrate_player()?
-            assert !fetch_enabled()? && !player_library()?.auto_posters
+            assert lookup_choice()? == .Some(false) && !player_library()?.lookup_setup
             let job = pending_lookups(100)?[0]
             job.imdb = "tt2345678"
             assert job.artwork && job.metadata
             assert !save_lookup(job, .Some(matched_poster()), .Some(fetched_movie()), 100, .None)?
-            assert player_lookup(true)?
+            assert player_lookup(protocol.LookupToggle { enabled: true })?
             assert save_lookup(job, .Some(matched_poster()), .Some(fetched_movie()), 100, .None)?
             assert player_library()?.auto_posters
-            assert player_lookup(false)?
+            assert player_lookup(protocol.LookupToggle { enabled: false })?
         }
         provide { sql.sqlite.Open(db, .{}) } {
             migrate_player()?
@@ -67,7 +89,7 @@ test "version twelve preserves admin selections and viewer histories when fillin
         provide { sql.sqlite.Open(db, .{}) } {
             migrate(db)?
             assert std.sys.Fs.exists("${db}.v12.bak")?
-            assert !fetch_enabled()? && fetch_enabled(.Some(true))?
+            assert lookup_choice()? == .Some(false) && fetch_enabled(.Some(true))?
             let job = pending_lookups(10)?[0]
             assert !job.artwork && job.metadata && job.subject.id == id
             assert save_lookup(job, .None, .Some(fetched_movie()), 10, .Some(true))?
@@ -85,12 +107,12 @@ test "lookup writes recheck the switch and file identity and never replace sidec
         let id = populate()?
         create_session(1, "owner", 0, 100)?
         let initial = pending_lookups(1)?[0]
-        assert player_lookup(true)?
+        assert player_lookup(protocol.LookupToggle { enabled: true })?
         assert !save_lookup(initial, .Some(matched_poster()), .Some(fetched_movie()), 1, .Some(false))?
-        assert player_lookup(false)?
+        assert player_lookup(protocol.LookupToggle { enabled: false })?
         assert !save_lookup(initial, .Some(matched_poster()), .Some(fetched_movie()), 1, .None)?
         assert poster(initial.subject)?.is_none() && list(1)?[0].description.is_empty()
-        assert player_lookup(true)?
+        assert player_lookup(protocol.LookupToggle { enabled: true })?
         let local = Details { year: 2018, imdb: "tt2345678", rating: "9.6/10", description: "From my NFO." }
         rescan([File { details: std.json.encode(local), ..film() }])?
         assert !save_lookup(initial, .Some(matched_poster()), .Some(fetched_movie()), 2, .None)?

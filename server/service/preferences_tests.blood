@@ -1,11 +1,14 @@
 namespace redtide
 
-priv fn library_preferences(token: str) -> protocol.Preferences needs { media.Routes, std.sys.Fs } fails { sql.Error } {
+priv fn read_library(token: str) -> protocol.Library needs { media.Routes, std.sys.Fs } fails { sql.Error } {
     let reply = api("GET /api/library", token)
     assert reply.status == 200
     let .Text(body) = reply.body else { fail sql.Error.Decode }
-    let library = std.json.decode<protocol.Library>(body) ?? fail sql.Error.Decode
-    library.preferences
+    std.json.decode<protocol.Library>(body) ?? fail sql.Error.Decode
+}
+
+priv fn library_preferences(token: str) -> protocol.Preferences needs { media.Routes, std.sys.Fs } fails { sql.Error } {
+    read_library(token)?.preferences
 }
 
 priv fn save_on_two_devices() needs { media.Routes, std.sys.Fs, std.tasks.Tasks } fails { sql.Error } {

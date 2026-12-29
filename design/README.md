@@ -12,7 +12,7 @@ with-env {XDG_STATE_HOME: $profile} {
 }
 ```
 
-Reuse the same `$profile` to capture a pickup from **Continue watching**. Use a fresh one to return to the opening shot. The demo needs no server, accounts or real folders.
+Choose **Keep everything local** before recording. Reuse the same `$profile` to capture a pickup from **Continue watching**. Use a fresh one to return to the opening shot. The demo needs no server, accounts or real folders.
 
 Each 128-second MP4 holds its backdrop with silent audio. It can be played, paused and scrubbed. The clips are generated locally under `out/showcase` and stay out of version control. The recipe refreshes the sidecars and skips existing videos. If you replace an illustration, move the corresponding generated MP4 out of that directory before rebuilding it.
 

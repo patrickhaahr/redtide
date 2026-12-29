@@ -171,7 +171,10 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
         if !wide { search(p, m.browse.query, mut v, content) }
         if !inline { filters(p, m.browse, mut v, content) }
     }
-    if available && m.session is .Unavailable {
+    if available && m.session is .Library && !m.notice.is_empty() {
+        v.text_box("notice", m.notice, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.ink))
+        v.describe_live_polite()
+    } else if available && m.session is .Unavailable {
         v.text_box("offline", "Refresh failed · Showing your last library", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.accent))
         v.describe_live_polite()
     } else if available && m.library.indexing && !local(m) {

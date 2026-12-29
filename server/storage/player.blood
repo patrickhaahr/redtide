@@ -31,6 +31,7 @@ priv fn player_schema() -> Vec<sql.Migration> {
             name: "online_library"
             up: "${posters.up}\nALTER TABLE posters RENAME COLUMN jpeg TO bytes;\n${online_schema()}"
         }
+        sql.Migration { version: 4, name: "lookup_setup", up: lookup_setup_schema() }
     ]
 }
 
@@ -42,11 +43,15 @@ pub fn player_library() -> protocol.Library needs { sql.Db } fails { sql.Error }
     let saved = sql"SELECT preferences FROM player WHERE id = 1".scalar<str>()?
     let preferences = std.json.decode<protocol.Preferences>(saved) ?? protocol.Preferences {}
     preferences.rendering = "client"
-    protocol.Library { username: "", items: list(0)?, preferences: move preferences, auto_posters: fetch_enabled()? }
+    let choice = lookup_choice()?
+    protocol.Library {
+        username: "", items: list(0)?, preferences: move preferences
+        auto_posters: choice ?? false, lookup_setup: choice.is_none()
+    }
 }
 
-pub fn player_lookup(enabled: bool) -> bool needs { sql.Db } fails { sql.Error } {
-    sql"UPDATE online_settings SET enabled = $enabled WHERE id = 1".exec()? == 1
+pub fn player_lookup(choice: protocol.LookupToggle) -> bool needs { sql.Db } fails { sql.Error } {
+    change_lookup(choice).exec()? == 1
 }
 
 pub fn player_preferences(prefs: protocol.Preferences) -> bool needs { sql.Db } fails { sql.Error } {

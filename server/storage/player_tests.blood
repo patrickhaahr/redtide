@@ -1,5 +1,41 @@
 namespace storage
 
+test "desktop remembers either setup answer and rejects late prompts after settings edits" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-player-setup")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        for enabled in [false, true] {
+            let db = "$root/$enabled.sqlite"
+            let answer = protocol.LookupToggle { enabled, setup: true }
+            let other = protocol.LookupToggle { enabled: !enabled, setup: true }
+            provide { sql.sqlite.Open(db, .{}) } {
+                migrate_player()?
+                let initial = player_library()?
+                assert initial.lookup_setup && !initial.auto_posters
+                configure_folders([root.clone()])?
+                assert player_library()?.lookup_setup
+                assert player_lookup(answer)?
+                assert !player_lookup(other)?
+            }
+            provide { sql.sqlite.Open(db, .{}) } {
+                migrate_player()?
+                let saved = player_library()?
+                assert !saved.lookup_setup && saved.auto_posters == enabled
+                assert player_lookup(protocol.LookupToggle { enabled: !enabled })?
+                assert !player_lookup(answer)?
+                assert player_library()?.auto_posters != enabled
+            }
+            provide { sql.sqlite.Memory } {
+                migrate_player()?
+                assert player_lookup(protocol.LookupToggle { enabled })?
+                assert !player_lookup(other)?
+                assert lookup_choice()? == .Some(enabled)
+            }
+        }
+    }
+}
+
 test "the desktop database retains viewing history and preferences without accounts or sessions" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
         let temp = std.r#test.TempDir.with_prefix("redtide-player")?

@@ -3,6 +3,7 @@ namespace app
 @derive(Copy)
 enum Session {
     SignIn
+    Setup(Setup)
     Settings
     SigningIn(u32)
     Scanning(u32)
@@ -162,6 +163,9 @@ priv fn clear_session(mut m: Model, notice: str) {
 }
 
 priv fn install_library(mut m: Model, move library: protocol.Library) {
+    let verifying = m.library.lookup_setup
+    let eligible = if local(m) { !m.folders.roots.is_empty() } else { library.admin }
+    library.lookup_setup = library.lookup_setup && !library.auto_posters && eligible
     m.browse.location = refreshed_location(m.browse.location, m.library.items, library.items)
     m.library = move library
     m.library_stale = false
@@ -181,6 +185,13 @@ priv fn install_library(mut m: Model, move library: protocol.Library) {
         }
     }
     m.session = .Library
+    if m.library.lookup_setup {
+        m.session = .Setup(if verifying { .Failed } else { .Choosing })
+    } else if verifying && eligible {
+        let value = if m.library.auto_posters { "on" } else { "off" }
+        let path = if local(m) { "Folders" } else { "Settings → Server" }
+        m.notice = "Lookup is $value · $path"
+    }
     m.posters = PosterEditor {}
     reset_art(mut m)
     update_tiles(mut m.browse, m.library.items)
@@ -204,7 +215,7 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
         } else { close(mut m, .Failed) }
         return
     }
-    if lookup_response(mut m, id, status) { return }
+    if setup_response(mut m, id, status) || lookup_response(mut m, id, status) { return }
     if preference_response(mut m, id, status) { return }
     if poster_response(mut m, id, status, body) { return }
     if settings_response(mut m, id, status, body) { return }

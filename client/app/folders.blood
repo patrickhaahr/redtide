@@ -11,7 +11,7 @@ pub enum LocalJob {
     Inspect(i64)
     Progress { media: i64, position_ms: u64, watched: bool }
     Preferences(protocol.Preferences)
-    AutoPosters(bool)
+    AutoPosters(protocol.LookupToggle)
 }
 
 pub enum FolderAction {
@@ -69,10 +69,9 @@ priv fn folder_action(mut m: Model, action: FolderAction) {
     if !local(m) || !(m.session is .Library | .Settings | .Unavailable) { return }
     if m.folders.screen is .Saving { .. } { return }
     match action {
-        .AutoPosters(enabled) if m.session is .Settings && enabled != m.library.auto_posters => {
-            if !(m.folders.screen is .Overview || (m.folders.screen is .Picker && m.folders.roots.is_empty())) { return }
+        .AutoPosters(enabled) if m.session is .Settings && m.folders.screen is .Overview && enabled != m.library.auto_posters => {
             m.folders.error = ""
-            m.folders.screen = .Saving { id: enqueue(mut m, .AutoPosters(enabled)), enabled }
+            m.folders.screen = .Saving { id: enqueue(mut m, .AutoPosters(protocol.LookupToggle { enabled })), enabled }
         }
         .Choose => visit(mut m, m.folders.directory.path)
         .Visit(path) => visit(mut m, path)
@@ -114,10 +113,10 @@ priv fn lookup_response(mut m: Model, id: u32, status: u16) -> bool {
     if !local(m) || !(m.session is .Settings) { return false }
     let .Saving { id: pending, enabled } = m.folders.screen else { return false }
     if id != pending { return false }
-    m.folders.screen = if m.folders.roots.is_empty() { .Picker } else { .Overview }
+    m.folders.screen = .Overview
     if status == 204 {
         m.library.auto_posters = enabled
-        if !m.folders.roots.is_empty() { m.library_stale = true }
+        m.library_stale = true
     } else { m.folders.error = "Could not save the lookup setting. Try again." }
     true
 }
@@ -144,6 +143,7 @@ pub fn local_library(mut m: Model, id: u32, move folders: Vec<protocol.Folder>, 
 }
 
 pub fn library_error(mut m: Model, id: u32, message: str) {
+    if setup_response(mut m, id, 500) { return }
     if lookup_response(mut m, id, 500) { return }
     if !local(m) || !(m.session is .Scanning(pending) | .Fetching { id: pending, .. } && id == pending) { return }
     m.library_stale = false

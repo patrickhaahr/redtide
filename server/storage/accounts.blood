@@ -216,7 +216,7 @@ pub fn settings(digest: str, now: i64, forced: Option<bool> = .None) -> Option<p
 
 pub enum AccountChange {
     Signups(bool)
-    Online(bool)
+    Online(protocol.LookupToggle)
     Add { username: str, hash: str }
     Access { id: i64, disabled: bool }
     Reset { id: i64, hash: str }
@@ -237,9 +237,9 @@ pub fn change_account(digest: str, change: AccountChange) -> AccountResult
                 if !user.admin { return .Forbidden }
                 let _ = tx.exec(sql"UPDATE server_settings SET allow_signups = $allowed WHERE id = 1")?
             }
-            .Online(enabled) => {
+            .Online(data) => {
                 if !user.admin { return .Forbidden }
-                if tx.exec(sql"UPDATE online_settings SET enabled = $enabled WHERE id = 1")? != 1 { return .Missing }
+                if tx.exec(change_lookup(data))? == 0 { return .Conflict }
             }
             .Add { username, hash } => {
                 if !user.admin { return .Forbidden }

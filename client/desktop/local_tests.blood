@@ -1,5 +1,38 @@
 namespace desktop
 
+test "a folder supplied at launch waits for the lookup choice before the first scan" {
+    provide { sql.sqlite.Memory, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-folder-setup")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let home = temp.path()
+        std.sys.Fs.make_dir_all("$home/Films")?
+        std.sys.write_text("$home/Films/Orbit.mp4", "fixture")?
+        storage.migrate_player()?
+        let replies = std.sync.Channel.unbounded<Reply>()
+        defer replies.close_drain({ move item => discard(move item) })
+        let sender = replies.sink()
+        defer std.sync.Sink.release(move sender)
+        let model = app.start_local(["$home/Films"])
+        let .Local { id, job } = model.outbox.remove(0)? else { assert false; return }
+        match read_library(id, job, home, sender)? {
+            .Library { data, folders, .. } => {
+                assert folders.len() == 1 && data.items.is_empty() && !data.indexing
+                assert data.lookup_setup && !data.auto_posters
+            }
+            reply => { discard(move reply); assert false }
+        }
+        let decline = protocol.LookupToggle { enabled: false, setup: true }
+        assert save(.AutoPosters(decline)) == 204
+        assert save(.AutoPosters(protocol.LookupToggle { enabled: true, setup: true })) == 409
+        match read_library(id + 1, .Scan([]), home, sender)? {
+            .Library { data, .. } => {
+                assert data.items.len() == 1 && !data.lookup_setup && !data.auto_posters
+            }
+            reply => { discard(move reply); assert false }
+        }
+    }
+}
+
 test "folders, art, subtitles and progress work with the scanner paused and no server or account" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.PoolTasks,
         mpv.Host, playback.TrustFile, ui.WindowHost, std.sys.TlsRoots.Empty } {
@@ -85,7 +118,7 @@ test "folders, art, subtitles and progress work with the scanner paused and no s
                         assert id == 3 && info.duration_ms == 6000 && info.subtitles.len() == 1
                         assert files.captions.len() == 1 && info.subtitles[0].id == catalog.FIRST_SIDECAR
                     }
-                    .Saved { id, success } => assert id == 4 && success
+                    .Saved { id, status } => assert id == 4 && status == 204
                     .Updated { .. } | .Library { .. } | .Error { .. } => assert false
                 }
             }
@@ -98,7 +131,7 @@ test "a queued hit cannot make the old cast searchable after a scanner commits a
     provide { sql.sqlite.Memory, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.PoolTasks } {
         storage.migrate_player()?
         storage.configure_folders(["/films"])?
-        assert storage.player_lookup(true)?
+        assert storage.player_lookup(protocol.LookupToggle { enabled: true })?
         let film = storage.File {
             path: "Orbit.mp4", identity: "orbit", title: "Orbit"
             details: std.json.encode(storage.Details { imdb: "tt1234567" })

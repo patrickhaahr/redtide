@@ -20,7 +20,7 @@ with-env {XDG_STATE_HOME: $work} {
 
 ## Driving it
 
-1. Choose **Choose folder**, open the absolute showcase path and select **Add this folder**. Check the movie and show shelves, posters, two episodes of Coast and the cast and rating on Afterlight. Search for Iris Vale. Clear the query.
+1. Choose **Choose folder**, open the absolute showcase path and select **Add this folder**. Choose **Keep everything local**. Check the movie and show shelves, posters, two episodes of Coast and the cast and rating on Afterlight. Search for Iris Vale. Clear the query.
 2. In **Folders**, add `out/verification/library` by absolute path. Play the moving test pattern, change audio and subtitles, seek and pause. Close during playback. Reopen with the same profile. Check **Continue watching**, resume, finish and confirm the resume point clears.
 3. Cancel a removal and verify nothing changed. Remove a folder and add it back. Check history and file hashes. Rename only a disposable copy of a folder while the app is closed, then refresh with it absent and after restoring it. Check that offline entries recover.
 4. With the window closed, check that no associated scanner, media tool, listener or player remains. Inspect the database in read-only mode. Expect no account or session tables. The local profile should be private.
@@ -36,7 +36,9 @@ with-env {XDG_STATE_HOME: $work} {
 
 ## Online lookup
 
-Use only the [public poster fixtures](library.md#poster-checks) in a separate private profile. Open the first folder picker and check that **Posters and metadata** starts off. Import the fixtures with lookup off. Check for zero automatic provider requests. In **Folders**, enable the switch and return to the library. Verify the cover and episode titles update without reopening the app. Check that the enabled desktop leaves a disabled server alone. Verify a warm rescan and a restart without provider access reuse the saved posters and details. Turn it off again and check that cached content still appears and new files stay local. Keep lookup off for the showcase and personal media.
+Use only the [public poster fixtures](library.md#poster-checks) in a separate private profile. After **Add this folder**, check that **Posters and metadata** asks before the first scan. Close the app without answering. Reopen, select **Keep everything local** and check for zero automatic provider requests. Reopen once more and verify the question stays gone. In **Folders**, enable the switch and return to the library.
+
+Repeat in a fresh profile with the fixture path passed after `--local`. Select **Enable automatic lookup**. Verify the cover and episode titles update without reopening the app. Check that the enabled desktop leaves a disabled server alone. Verify a warm rescan and a restart without provider access reuse the saved posters and details. Turn it off again and check that cached content still appears and new files stay local. Keep lookup off for the showcase and personal media.
 
 For cancellation, pause the test desktop's own curl child during an automatic request on a cold profile. Close the window while the request is stalled. Both processes should exit within a second and no partial result should be stored. Resume the test child if it survives. Relaunch the profile and verify the interrupted title is retried.
 
