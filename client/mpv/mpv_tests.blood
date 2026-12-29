@@ -174,6 +174,48 @@ test "resuming partway through an indexed Matroska cue draws the active caption"
     }
 }
 
+test "paused local video renders and switches SRT and ASS from extensionless descriptors" {
+    provide { Host, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let temp = std.r#test.TempDir.with_prefix("mpv-files")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let mp4 = "${temp.path()}/Movie.mp4"
+        let mkv = "${temp.path()}/Movie.mkv"
+        let srt = "${temp.path()}/First.srt"
+        let ass = "${temp.path()}/Second.ass"
+        std.sys.write_text(srt, "1\n00:00:00,250 --> 00:00:01,750\nStart\n")?
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-v", "error", "-f", "lavfi", "-i", "color=s=320x180:r=5:d=4", "-itsoffset", "2", "-i", srt.clone(),
+            "-map", "0", "-threads", "1", "-c:v", "libx264", mp4.clone(),
+            "-map", "0", "-threads", "1", "-c:v", "libx264", mkv.clone(), "-map", "1", "-c:s", "ass", ass.clone()]
+        cmd.timeout_ns = 10_000_000_000
+        let _ = std.sys.Process.run(cmd)?
+        let first = std.sys.Fs.open(srt, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move first)
+        let second = std.sys.Fs.open(ass, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move second)
+        for matroska in [false, true] {
+            let file = std.sys.Fs.open(if matroska { mkv } else { mp4 }, .ReadNonBlockNoFollow)?
+            defer std.sys.Fs.close_quiet(move file)
+            let options = Settings { subtitle: .External("/proc/self/fd/${first.borrow().raw_fd()}") }
+            let player = Player.open("/proc/self/fd/${file.borrow().raw_fd()}", [], 1000, .Desktop, move options, matroska)?
+            defer player.close()
+            player.pause(true)?
+            settle(mut player)
+            assert !player.caption_failed() && dimension(player.handle, c"sid") == 1
+            expect_text(mut player, true)?
+            player.configure(Settings { subtitle: .External("/proc/self/fd/${second.borrow().raw_fd()}") })?
+            settle(mut player)
+            assert !player.caption_failed() && dimension(player.handle, c"sid") == 1
+            expect_text(mut player, false)?
+            player.seek(3000)?
+            settle(mut player)
+            expect_text(mut player, true)?
+            player.configure(Settings {})?
+            expect_text(mut player, false)?
+        }
+    }
+}
+
 test "backgrounding during startup preserves pause through subtitle and audio changes" {
     provide { Host, Flags, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
         let temp = std.r#test.TempDir.with_prefix("mpv-native")?

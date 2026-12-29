@@ -1,59 +1,7 @@
 namespace redtide
 
-priv const FIRST_SIDECAR: u32 = 10001
-
-priv struct Sidecar {
-    path: str
-    track: protocol.Track
-}
-
-priv fn sidecar_track(suffix: str, id: u32) -> Option<protocol.Track> {
-    let parts = std.text.ascii_lower_str(suffix).split(".")
-    if parts.len() > 3 { return .None }
-    let codec = match parts[parts.len() - 1] {
-        "srt" => "subrip"
-        "ass" => "ass"
-        "ssa" => "ssa"
-        _ => return .None
-    }
-    let track = protocol.Track { id, codec, external: true, burn: true }
-    for i in 0..parts.len() - 1 {
-        let part = parts[i]
-        if part == "forced" && !track.forced {
-            track.forced = true
-            continue
-        }
-        let tags = part.split("-")
-        if !track.language.is_empty() || tags.len() > 2 || tags[0].len < 2 || tags[0].len > 3 { return .None }
-        for tag in tags {
-            if tag.len < 2 || tag.len > 4 { return .None }
-            for j in 0..tag.len {
-                if !std.text.is_ascii_alpha(tag.byte(j)) { return .None }
-            }
-        }
-        track.language = part.clone()
-    }
-    .Some(move track)
-}
-
-priv fn sidecars(root: str, path: str) -> Vec<Sidecar> needs { std.sys.Fs } {
-    let dir = std.path.parent(path) ?? return []
-    let name = std.path.file_name(path) ?? return []
-    let stem = std.path.with_extension(name, "") ?? return []
-    let prefix = "$stem."
-    let files = std.sys.Fs.list(std.path.join(root, dir)) ?? return []
-    let found: Vec<Sidecar> = []
-    for item in files {
-        if item.hidden || !(item.kind is .File) { continue }
-        let suffix = item.name.strip_prefix(prefix) ?? continue
-        let track = sidecar_track(suffix, FIRST_SIDECAR + found.len().to_u32()) ?? continue
-        let relative = std.path.join(dir, item.name)
-        let stat = std.sys.Fs.stat(std.path.join(root, relative)) ?? continue
-        if !(stat.kind is .File) || stat.len == 0 || stat.len > previews.CAPTION_LIMIT { continue }
-        found.push(Sidecar { path: move relative, track: move track })
-        if found.len() == 128 { break }
-    }
-    move found
+priv fn sidecars(root: str, path: str) -> Vec<catalog.Sidecar> needs { std.sys.Fs } {
+    catalog.sidecars(root, path, previews.CAPTION_LIMIT)
 }
 
 priv fn captions(file: std.os.Fd, sid: u32, external: bool) -> media.Transfer needs { std.sys.Process } {
@@ -63,7 +11,7 @@ priv fn captions(file: std.os.Fd, sid: u32, external: bool) -> media.Transfer ne
 
 priv fn open_sidecar(req: http.Request, root: str, path: str, sid: u32) -> Result<std.os.Fd, u16> needs { std.sys.Fs } {
     let files = sidecars(root, path)
-    let index = (sid - FIRST_SIDECAR).to_u64()
+    let index = (sid - catalog.FIRST_SIDECAR).to_u64()
     if index >= files.len() { return .Err(404) }
     match move media.open(req, root, files[index].path) {
         .Reply(value) => .Err(value.status)
@@ -80,7 +28,7 @@ priv fn burn_track(req: http.Request, file: std.os.Fd, root: str, path: str, sid
     -> Result<Option<media.Burn>, u16> needs { std.sys.Fs, std.sys.Process } {
     if sid == 0 { return .Ok(.None) }
     let data = probes.inspect(media.descriptor(file), identity, false) ?? return .Err(422)
-    if sid < FIRST_SIDECAR {
+    if sid < catalog.FIRST_SIDECAR {
         if sid.to_u64() > data.subtitles.len() { return .Err(404) }
         if !data.subtitles[sid.to_u64() - 1].burn { return .Err(422) }
         return .Ok(.Some(media.Burn { sid, delay_ms, matroska: data.matroska }))
@@ -95,7 +43,7 @@ priv fn burn_track(req: http.Request, file: std.os.Fd, root: str, path: str, sid
 
 priv fn subtitle(req: http.Request, file: std.os.Fd, root: str, path: str, sid: u32, probes: previews.ProbeCache, identity: str)
     -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
-    if sid < FIRST_SIDECAR {
+    if sid < catalog.FIRST_SIDECAR {
         let data = probes.inspect(media.descriptor(file), identity, false) ?? return status(422)
         if sid == 0 || sid.to_u64() > data.subtitles.len() { return status(404) }
         if !data.subtitles[sid.to_u64() - 1].web { return status(422) }

@@ -37,13 +37,14 @@ priv fn respond(listener: std.os.Fd, path: str, body: [u8], mut player: Player, 
     wait_ready(mut player, mut model, mut scene)
 }
 
-priv fn wait_ready(mut player: Player, mut model: app.Model, mut scene: ui.Scene<app.Msg>)
+priv fn wait_ready(mut player: Player, mut model: app.Model, mut scene: ui.Scene<app.Msg>, token: str = TOKEN)
     needs { mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots, std.sys.Clock } {
     let deadline = std.perf.now_ns() + 5_000_000_000
     loop {
-        let _ = update(mut player, mut model, 0, mut scene, TOKEN)
+        let _ = update(mut player, mut model, 0, mut scene, token)
         if model.status is .Failed | .Ended { return }
-        if player.current is .Some(active) && active.phase is .Ready { return }
+        if player.current is .Some(active) && active.phase is .Ready
+            && (!(model.status is .Paused) || active.decoder.settled()) { return }
         assert std.perf.now_ns() < deadline
         std.sys.Clock.sleep(std.time.millis(5))
     }
@@ -62,6 +63,66 @@ priv fn later(listener: std.os.Fd, mut player: Player, mut model: app.Model, mut
     assert !incoming(listener, 170_000_000)?
     let _ = update(mut player, mut model, 0, mut scene, TOKEN)
     assert !incoming(listener, 30_000_000)?
+}
+
+test "desktop file playback keeps its position and subtitles through a paused reopen without a session" {
+    provide { mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots.Empty, std.sys.SystemFs, std.sys.SystemEnv,
+        std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
+        let temp = std.r#test.TempDir.with_prefix("playback-file")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/Movie.mp4"
+        let cues = "${temp.path()}/Movie.srt"
+        std.sys.write_text(cues, "1\n00:00:00,000 --> 00:00:06,000\nOpening\n")?
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-v", "error", "-f", "lavfi", "-i", "color=s=320x180:r=24:d=8",
+            "-threads", "1", "-c:v", "libx264", "-g", "24", path.clone()]
+        cmd.timeout_ns = 10_000_000_000
+        let _ = std.sys.Process.run(cmd)?
+        let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move file)
+        let subtitle = std.sys.Fs.open(cues, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move subtitle)
+        let source = "/proc/self/fd/${file.borrow().raw_fd()}"
+        let caption = "/proc/self/fd/${subtitle.borrow().raw_fd()}"
+        let player = start(.Desktop)
+        defer destroy(move player)
+        let model = app.start(false)
+        let scene = ui.Scene.new<app.Msg>(320.0, 480.0)
+        model.status = .Loading
+        model.epoch = 5
+        model.info.duration_ms = 8000
+        model.options = app.Options { subtitle: FIRST_SIDECAR }
+        let load = app.Action.Load { epoch: 5, path: "/api/media/24", start_ms: 1000, options: model.options }
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let remote = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/api/media/24"
+        load_local(mut player, load, mut model, 0, remote, [caption.clone()])
+        assert model.status is .Failed && !pending(player)
+        model.status = .Loading
+        load_local(mut player, load, mut model, 0, source, [remote.clone()])
+        assert model.status is .Failed && !pending(player)
+        model.status = .Loading
+        command(mut player, load, mut model, 0, remote, "")
+        assert model.status is .Failed && !pending(player)
+        let playlist = "${temp.path()}/Playlist.mp4"
+        std.sys.write_text(playlist, "#EXTM3U\n$remote\n")?
+        model.status = .Loading
+        load_local(mut player, load, mut model, 0, playlist, [caption.clone()])
+        wait_ready(mut player, mut model, mut scene, "")
+        assert model.status is .Failed
+        model.status = .Loading
+        load_local(mut player, load, mut model, 0, source, [move caption])
+        command(mut player, .Pause { paused: true }, mut model, 0, "", "")
+        command(mut player, .Seek { position_ms: 4500 }, mut model, 0, "", "")
+        wait_ready(mut player, mut model, mut scene, "")
+        assert model.status is .Paused && model.position_ms >= 4450 && model.position_ms <= 4550
+        assert model.duration_ms == 8000
+        assert model.options.subtitle == FIRST_SIDECAR
+        assert !incoming(listener, 20_000_000)?
+        command(mut player, .Pause { paused: false }, mut model, 0, "", "")
+        let _ = update(mut player, mut model, 0, mut scene, "")
+        assert model.status is .Playing
+    }
 }
 
 test "authenticated burn-in coalesces seeks and timing changes and preserves the paused clock" {

@@ -171,7 +171,10 @@ pub fn Player.open(source: str, headers: Vec<str> = [], start_ms: u64 = 0, runti
     } else {
         option(handle, c"demuxer", c"lavf")?
     }
-    option(handle, c"demuxer-lavf-o", c"format_whitelist=[mov,matroska,webvtt]")?
+    let formats = if runtime is .Desktop && origin.is_empty() {
+        c"format_whitelist=[mov,matroska,webvtt,srt,ass]"
+    } else { c"format_whitelist=[mov,matroska,webvtt]" }
+    option(handle, c"demuxer-lavf-o", formats)?
     option(handle, c"vo", c"libmpv")?
     option(handle, c"hwdec", c"auto-copy")?
     option(handle, c"video-timing-offset", c"0")?
