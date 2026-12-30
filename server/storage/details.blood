@@ -24,6 +24,11 @@ pub struct Details {
     pub genres: str = ""
     pub director: str = ""
     pub subtitles: str = ""
+    pub season: Option<u32> = .None
+    pub episode: u32 = 0
+    pub arc: str = ""
+    pub series_description: str = ""
+    pub series_rating: str = ""
 }
 
 priv fn read_details(raw: str) -> Details {

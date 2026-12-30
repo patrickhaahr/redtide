@@ -142,6 +142,11 @@ priv fn episode_key(season: u32, episode: u32) -> u64 {
 
 pub fn enrich(mut video: protocol.Video, info: OnlineInfo) {
     if !video.series.is_empty() {
+        let show = move video.show ?? protocol.Show {}
+        if show.description.is_empty() { show.description = info.description.clone() }
+        if show.rating.is_empty() { show.rating = info.rating.clone() }
+        if show.year == 0 { show.year = info.year }
+        video.show = .Some(move show)
         let key = episode_key(video.season, video.episode)
         let found: Option<u64> = try info.episodes.view_of().binary_search_by({ ep => episode_key(ep.season, ep.episode).cmp(key) })
         if found is .Some(index) {

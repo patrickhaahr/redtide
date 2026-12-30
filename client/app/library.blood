@@ -143,15 +143,6 @@ priv fn search_escapes(b: Browse) -> bool {
     b.header is .Search && (b.location is .Library || b.query.is_empty())
 }
 
-priv fn back_to_library(p: Palette, mut v: ui.View<Msg>) {
-    v.row("back", ui.Box { w: .Fixed(80.0), h: .Fixed(44.0), align: .Center, gap: 6.0, style: navigation_style(p, mut v) }) { mut v =>
-        v.on_click(.Back)
-        v.describe_click_label("Back to library")
-        icon(mut v, .Left, p.ink)
-        v.text_box("label", "Back", .Fill, .Hug, label(mut v, 15.0, ui.FACE_SEMIBOLD, p.ink))
-    }
-}
-
 priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32, available: bool) {
     let p = palette()
     let searching = available && (m.browse.header is .Search || !m.browse.query.is_empty())
@@ -260,19 +251,14 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
             .Library => grid(m, mut v, content)
             .Detail { index, .. } => {
                 v.scroll("detail-$index", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
-                    back_to_library(p, mut v)
                     feature(m, mut v, Tile { index }, content)
                     cast_row(m, mut v, index, content)
-                    let item = m.library.items[index]
-                    if !item.series.is_empty() {
-                        button(p, mut v, "series", "All episodes", 132.0, .Series(index), false)
-                    } else { more_movies(m, mut v, index, content) }
+                    more_movies(m, mut v, index, content)
                 }
                 return
             }
             .Series { index, season, .. } => {
                 v.scroll("show-$index-$season-${m.browse.page}", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
-                    back_to_library(p, mut v)
                     feature(m, mut v, Tile { index }, content)
                     cast_row(m, mut v, index, content)
                     episodes(m, mut v, season, content)

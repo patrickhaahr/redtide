@@ -80,7 +80,7 @@ shows/Coast/Season 01/Coast S01E01.en.forced.srt
 shows/Coast/Season 01/Coast S01E01.ja.ass
 ```
 
-Redtide reads local NFO fields including title, plot, date, season, episode, cast, director, genre and rating. See [an example movie](design/library/Afterlight/Afterlight.nfo). It also recognizes `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. Running time, resolution, HDR, surround sound and languages come from the videos, read once. Keep the server SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
+Redtide reads local NFO fields including title, plot, date, season, episode, cast, director, genre and rating. See [an example movie](design/library/Afterlight/Afterlight.nfo). It also recognizes `season.nfo`, named seasons in `tvshow.nfo`, `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. Running time, resolution, HDR, surround sound and languages come from the videos, read once. Keep the server SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
 
 ### Posters
 

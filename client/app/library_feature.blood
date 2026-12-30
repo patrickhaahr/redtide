@@ -8,6 +8,10 @@ priv fn play_label(item: protocol.Video) -> str {
     if item.watched { "Replay" } else if resumable(item) { "Resume" } else { "Play" }
 }
 
+priv fn feature_play(item: protocol.Video) -> str {
+    if item.series.is_empty() { play_label(item) } else { "${play_label(item)} ${episode_code(item)}" }
+}
+
 priv fn mark_button(p: Palette, mut v: ui.View<Msg>, index: u64, item: protocol.Video) {
     let action = if item.watched { "Mark unwatched" } else { "Mark watched" }
     icon_button(p, mut v, "mark", "$action, ${item.title}", .Check, .Mark(index), item.watched)
@@ -32,7 +36,7 @@ priv fn feature_actions(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32) {
     let item = m.library.items[tile.index]
     v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
         if item.available {
-            feature_action(p, mut v, "play", play_label(item), .Play, if width < 340.0 { 116.0 } else { 134.0 }, .Select(tile.index), true)
+            feature_action(p, mut v, "play", feature_play(item), .Play, if !item.series.is_empty() { 184.0 } else if width < 340.0 { 116.0 } else { 134.0 }, .Select(tile.index), true)
             mark_button(p, mut v, tile.index, item)
             if m.library.admin { icon_button(p, mut v, "poster", "Edit poster", .Edit, .Posters(.Open(tile.index)), false) }
         } else {
@@ -53,16 +57,11 @@ priv fn feature_metadata(item: protocol.Video, columns: u64, home: bool = false)
     ui.tokens.fit(text, columns, .Right)
 }
 
-priv fn feature_status(item: protocol.Video, compact: bool = false) -> str {
+priv fn feature_status(item: protocol.Video) -> str {
     if !item.available { return "File offline" }
-    let text = if item.series.is_empty() { "" }
-        else if compact && resumable(item) { episode_code(item) }
-        else { "${episode_code(item)} · ${item.title}" }
-    if resumable(item) {
-        if !text.is_empty() { text.push(" · ") }
-        text.push("Resume at ${timestamp(item.position_ms)}")
-    }
-    text
+    if !resumable(item) { return "" }
+    let at = "Resume at ${timestamp(item.position_ms)}"
+    if item.series.is_empty() { at } else { "${episode_code(item)} · $at" }
 }
 
 priv fn split_feature(width: f32, height: f32) -> bool {
@@ -104,9 +103,9 @@ priv fn display_title(m: Model, mut v: ui.View<Msg>, title: str, width: f32, siz
 
 priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
     let p = palette()
-    let item = m.library.items[tile.index]
+    let item = about(m, tile.index)
     let title = video_name(item)
-    let status = feature_status(item)
+    let status = if item.available && !item.series.is_empty() { "" } else { feature_status(item) }
     let wide = split_feature(v.width(), v.height())
     let expanded = wide && v.height() >= 460.0
     let spacing: f32 = if expanded { 15.0 } else { 8.0 }
@@ -193,17 +192,23 @@ priv fn episodes(m: Model, mut v: ui.View<Msg>, season: u32, content: f32) {
     let p = palette()
     let options = m.browse.seasons
     v.row("seasons", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-        if options.len() > 1 && options.len().to_f32() * 122.0 <= content {
-            for number in options {
-                let name = if number == 0 { "Specials" } else { "Season $number" }
-                navigation_tab(p, mut v, number == season, name, name, 116.0, .Season(number))
+        let widths: Vec<f32> = []
+        let total = 0.0
+        for name in m.browse.season_names {
+            let width = std.num.max(72.0, title_width(mut v, name, 14.0) + 28.0)
+            widths.push(width)
+            total += width + 6.0
+        }
+        if options.len() > 1 && total <= content {
+            for i in 0..options.len() {
+                let name = m.browse.season_names[i]
+                navigation_tab(p, mut v, options[i] == season, name, name, widths[i], .Season(options[i]))
             }
             return
         }
-        let title = if season == 0 { "Specials" } else { "Season $season" }
-        library_heading(p, mut v, title, 21.0)
         for i in 0..options.len() {
             if options[i] != season { continue }
+            library_heading(p, mut v, m.browse.season_names[i], 21.0)
             if i > 0 { icon_button(p, mut v, "prev", "Previous season", .Left, .Season(options[i - 1]), false) }
             if i + 1 < options.len() { icon_button(p, mut v, "next", "Next season", .Right, .Season(options[i + 1]), false) }
             break

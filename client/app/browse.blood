@@ -42,6 +42,7 @@ struct Browse {
     page: u64 = 0
     tiles: Vec<Tile> = []
     seasons: Vec<u32> = []
+    season_names: Vec<str> = []
     genre: str = ""
     genres: Vec<str> = []
     grouped: bool = false
@@ -57,6 +58,11 @@ priv fn episode_code(item: protocol.Video) -> str {
     let season = two_digits(item.season.to_u64())
     if item.episode == 0 { return "S$season" }
     "S${season}E${two_digits(item.episode.to_u64())}"
+}
+
+priv fn season_name(item: protocol.Video) -> str {
+    if !item.arc.is_empty() { return item.arc.clone() }
+    if item.season == 0 { "Specials" } else { "Season ${item.season}" }
 }
 
 priv fn matches(item: protocol.Video, query: str) -> bool {
@@ -119,6 +125,7 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
     reset_rotation(mut b)
     b.tiles.clear()
     b.seasons.clear()
+    b.season_names.clear()
     b.continuing.tiles.clear()
     b.movies.tiles.clear()
     b.shows.tiles.clear()
@@ -137,6 +144,7 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
             if item.series != items[show].series { continue }
             if b.seasons.is_empty() || b.seasons[b.seasons.len() - 1] != item.season {
                 b.seasons.push(item.season)
+                b.season_names.push(season_name(item))
             }
             if item.season == season { b.tiles.push(Tile { index }) }
             continue
@@ -242,13 +250,13 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
             b.location = .Library
             b.page = 0
         }
-        .Detail(index) if index < items.len() && !(b.location is .Series { .. }) => {
+        .Detail(index) if index < items.len() && items[index].series.is_empty() => {
             let from = if b.location is .Detail { return_page, .. } { return_page } else { b.page }
             b.location = .Detail { index, return_page: from }
             b.page = 0
         }
-        .Series(index) if index < items.len() && !items[index].series.is_empty() => {
-            let from = if b.location is .Detail { return_page, .. } { return_page } else { b.page }
+        .Detail(index) | .Series(index) if index < items.len() && !items[index].series.is_empty() => {
+            let from = if b.location is .Detail { return_page, .. } | .Series { return_page, .. } { return_page } else { b.page }
             b.location = .Series { index, season: items[index].season, return_page: from }
             b.page = 0
         }

@@ -112,7 +112,7 @@ pub fn announcement(m: Model) -> str {
         }
         .Library => match m.browse.location {
             .Detail { index, .. } => m.library.items[index].title.clone()
-            .Series { index, season, .. } => "${m.library.items[index].series}, season $season"
+            .Series { index, .. } => "${m.library.items[index].series}, ${season_name(m.library.items[index])}"
             .Library if m.browse.query.is_empty() => "Library"
             .Library if m.browse.tiles.len() == 1 => "1 result"
             .Library => "${m.browse.tiles.len()} results"

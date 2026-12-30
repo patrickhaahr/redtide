@@ -4,6 +4,7 @@ priv struct Sidecars {
     entries: Map<str, storage.Details> = Map.new()
     images: Map<str, str> = Map.new()
     captions: Map<str, Vec<str>> = Map.new()
+    arcs: Map<str, str> = Map.new()
     root_videos: u64 = 0
 }
 
@@ -36,6 +37,9 @@ priv fn nfo_field(mut details: storage.Details, tags: [str], attr: str, value: s
             if !attr.eq_ignore_ascii_case("imdb") && (!attr.is_empty() || tag == "uniqueid") { return }
             if tag != "id" || details.imdb.is_empty() { details.imdb = value.clone() }
         }
+        "season" if root == "episodedetails" => details.season = try std.num.parse_u32(value)
+        "seasonnumber" if root == "season" => details.season = try std.num.parse_u32(value)
+        "episode" if root == "episodedetails" => details.episode = std.num.parse_u32(value) ?? return
         "thumb" | "poster" => {
             if tag == "thumb" && !attr.eq_ignore_ascii_case("poster") && (!attr.is_empty() || !details.poster.is_empty()) { return }
             let path = value.strip_prefix("./") ?? value.clone()
@@ -62,7 +66,18 @@ priv fn add_names(mut list: Vec<str>, value: str) {
     }
 }
 
-priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
+priv struct Nfo {
+    details: storage.Details = storage.Details {}
+    arcs: Vec<(u32, str)> = []
+}
+
+priv fn arc_name(number: u32, value: str) -> str {
+    let name = std.text.join(value[0..value.floor_char_boundary(128)].split_whitespace(), " ")
+    let short = name.strip_prefix("$number. ") ?? name
+    if short.eq_ignore_ascii_case("season $number") { "" } else { short }
+}
+
+priv fn parse_nfo(bytes: [u8]) -> Option<Nfo> {
     let scanner = xml.Scanner.with_options(xml.Options { max_attributes: 64 })
     scanner.push(bytes)
     scanner.finish()
@@ -75,6 +90,8 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
     let scale = "10"
     let preferred = false
     let closed = false
+    let folder = false
+    let arcs: Vec<(u32, str)> = []
     let result = storage.Details {}
     loop {
         let token = match scanner.next() ?? return .None {
@@ -86,11 +103,12 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
             .StartTag => {
                 if closed || tags.len() >= 32 { return .None }
                 let name = std.bytes.to_str(token.qualified(bytes)) ?? return .None
-                if tags.is_empty() && name != "movie" && name != "tvshow" && name != "episodedetails" { return .None }
+                if tags.is_empty() && name != "movie" && name != "tvshow" && name != "season" && name != "episodedetails" { return .None }
+                if tags.is_empty() { folder = name == "season" }
                 tags.push(name.clone())
                 if tags.len() == 2 {
                     value = ""
-                    let key = if name == "thumb" { "aspect" } else { "type" }
+                    let key = match name { "thumb" => "aspect", "namedseason" => "number", _ => "type" }
                     attr = if token.attr(bytes, key) is .Some(a) { a.value(bytes) } else { "" }
                 }
                 if name == "rating" && (tags.len() == 2 || (tags.len() == 3 && tags[1] == "ratings")) {
@@ -117,6 +135,9 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
                     add_names(mut genres, value.replace(",", "/"))
                 } else if tags.len() == 2 && tags[1] == "director" {
                     add_names(mut directors, value)
+                } else if tags.len() == 2 && tags[1] == "namedseason" {
+                    let number = std.num.parse_u32(attr) ?? 0
+                    if number > 0 && arcs.len() < 1000 { arcs.push((number, arc_name(number, value))) }
                 } else if tags.len() == 2 || (tags.len() == 3 && tags[1] == "art" && tags[2] == "poster") {
                     nfo_field(mut result, tags.view_of(), attr, value.trim())
                 }
@@ -139,7 +160,8 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
     result.cast = std.text.join(actors, ", ")
     result.genres = std.text.join(genres, ", ")
     result.director = std.text.join(directors, ", ")
-    .Some(move result)
+    if folder && result.season is .Some(number) { arcs.push((number, arc_name(number, result.title))) }
+    .Some(Nfo { details: move result, arcs: move arcs })
 }
 
 priv fn index_nfo(mut files: Sidecars, folder: std.os.Fd, dir: str, name: str) needs { std.sys.Fs } {
@@ -147,7 +169,8 @@ priv fn index_nfo(mut files: Sidecars, folder: std.os.Fd, dir: str, name: str) n
     let path = "/proc/self/fd/${folder.borrow().raw_fd()}/$name"
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 262144) ?? return
     let data = parse_nfo(bytes.view_of()) ?? return
-    files.entries.insert(std.path.join(dir, name), move data)
+    for (number, title) in data.arcs { files.arcs.insert(std.path.join(dir, "$number"), title.clone()) }
+    files.entries.insert(std.path.join(dir, name), move data.details)
 }
 
 priv fn inherit_details(mut result: storage.Details, files: Sidecars, dir: str, source: storage.Details, series: bool, mut checks: ImageChecks)
@@ -156,14 +179,18 @@ priv fn inherit_details(mut result: storage.Details, files: Sidecars, dir: str, 
         result.series = source.title.clone()
         result.imdb = source.imdb.clone()
         result.series_year = source.series_year
+        result.series_description = source.description.clone()
+        result.series_rating = source.rating.clone()
     } else {
+        if result.season.is_none() { result.season = source.season }
+        if result.episode == 0 { result.episode = source.episode }
+        if result.description.is_empty() { result.description = source.description.clone() }
         if result.title.is_empty() { result.title = source.title.clone() }
         if result.imdb.is_empty() { result.imdb = source.imdb.clone() }
     }
     if result.poster.is_empty() && !source.poster.is_empty() {
         result.poster = indexed_image(files, std.path.join(dir, source.poster), mut checks)
     }
-    if result.description.is_empty() { result.description = source.description.clone() }
     if result.cast.is_empty() { result.cast = source.cast.clone() }
     if result.genres.is_empty() { result.genres = source.genres.clone() }
     if result.director.is_empty() { result.director = source.director.clone() }
@@ -172,6 +199,11 @@ priv fn inherit_details(mut result: storage.Details, files: Sidecars, dir: str, 
         result.year = source.year
         result.released = source.released.clone()
     }
+}
+
+priv fn arc(files: Sidecars, dir: str, season: Option<u32>) -> str {
+    let number = season ?? return ""
+    files.arcs.get_cloned(std.path.join(dir, "$number")) ?? ""
 }
 
 priv fn local_details(files: Sidecars, path: str, mut checks: ImageChecks) -> str needs { std.sys.Fs } {
@@ -186,6 +218,7 @@ priv fn local_details(files: Sidecars, path: str, mut checks: ImageChecks) -> st
     }
     if path.starts_with("shows/") { result.imdb = "" }
     loop {
+        if result.arc.is_empty() { result.arc = arc(files, dir, result.season) }
         if files.entries.get_view(std.path.join(dir, "tvshow.nfo")) is .Some(data) {
             inherit_details(mut result, files, dir, data, true, mut checks)
             break
@@ -195,7 +228,7 @@ priv fn local_details(files: Sidecars, path: str, mut checks: ImageChecks) -> st
     if result.poster.is_empty() { result.poster = indexed_art(files, path, true, mut checks) }
     result.fanart = indexed_art(files, path, false, mut checks)
     result.subtitles = caption_languages(files, path)
-    if result.title.is_empty() && result.series.is_empty() && result.description.is_empty() && result.year == 0
+    if result.title.is_empty() && result.series.is_empty() && result.description.is_empty() && result.year == 0 && result.season.is_none()
         && result.cast.is_empty() && result.rating.is_empty()
         && result.genres.is_empty() && result.director.is_empty() && result.subtitles.is_empty()
         && result.imdb.is_empty() && result.poster.is_empty() && result.fanart.is_empty() { return "" }

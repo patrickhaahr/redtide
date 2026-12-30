@@ -152,9 +152,9 @@ priv fn feature_keys(b: Browse, mut v: ui.View<Msg>) {
 priv fn featured_summary(m: Model, mut v: ui.View<Msg>, width: f32, wide: bool) {
     let p = palette()
     let tile = m.browse.feature
-    let item = m.library.items[tile.index]
+    let item = about(m, tile.index)
     let size: f32 = if wide { 38.0 } else { 30.0 }
-    let status = feature_status(item, !wide)
+    let status = feature_status(item)
     let columns = (width / 8.5).to_u64()
     let meta = if wide || status.is_empty() { feature_metadata(item, columns, true) }
         else { ui.tokens.fit(status, columns, .Right) }

@@ -7,6 +7,25 @@ priv fn running_time(ms: u64) -> str {
     if minutes % 60 == 0 { "${minutes / 60}h" } else { "${minutes / 60}h ${minutes % 60}m" }
 }
 
+priv fn about(m: Model, index: u64) -> protocol.Video {
+    let item = m.library.items[index].clone()
+    if item.series.is_empty() { return move item }
+    let show = protocol.Show {}
+    for other in m.library.items {
+        if other.series == item.series && other.show is .Some(found) {
+            show = found.clone()
+            break
+        }
+    }
+    item.description = show.description.clone()
+    item.rating = show.rating.clone()
+    item.year = show.year
+    item.released = ""
+    item.duration_ms = 0
+    item.quality = ""
+    move item
+}
+
 priv fn media_facts(item: protocol.Video) -> str {
     let parts: Vec<str> = [item.genres.clone(), item.quality.clone()]
     parts.retain { part => !part.is_empty() }

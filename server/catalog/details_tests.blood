@@ -122,7 +122,8 @@ test "show metadata reaches seasons while episode titles and air dates take prec
             let shows = storage.list(1)?
             assert shows.len() == 2
             assert shows[0].series == "Night Sky" && shows[1].series == "Night Sky"
-            assert shows[0].title == "Episode 1" && shows[0].description == "The stars" && shows[0].year == 2020
+            assert shows[0].title == "Episode 1" && shows[0].description.is_empty() && shows[0].year == 2020
+            assert shows[0].show is .Some(show) && show.description == "The stars" && shows[1].show.is_none()
             assert shows[0].cast == "Amir" && shows[0].rating == "7.9/10"
             assert shows[1].cast == "Eva" && shows[1].rating == "9.0/10"
             assert shows[1].title == "Dawn" && shows[1].description == "The sun" && shows[1].year == 2022
@@ -202,6 +203,46 @@ test "folder titles preserve bonus labels and identify episodes in a custom libr
             assert items.len() == 2
             assert items[0].title == "Beyond Orbit · Trailer"
             assert items[1].series == "Stars" && items[1].season == 3 && items[1].episode == 4 && items[1].title == "Episode 4"
+        }
+    }
+}
+
+test "episode sidecars place every chapter file in its named arc whatever the folders and filenames say" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-arcs")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = "${temp.path()}/media"
+        let db = "${temp.path()}/arcs.db"
+        for dir in ["movies", "shows/Tide-Cut"] { std.sys.Fs.make_dir_all("$root/$dir")? }
+        std.sys.write_text("$root/.media-online", "")?
+        let arcs = ""
+        for season in 31..36u32 { arcs.push("<namedseason number=\"$season\">$season. Arc $season</namedseason>") }
+        std.sys.write_text("$root/shows/Tide-Cut/tvshow.nfo", "<tvshow><title>Tide Cut</title><plot>The whole voyage.</plot>$arcs</tvshow>")?
+        for season in 31..36u32 {
+            let dir = "$root/shows/Tide-Cut/[Tide][${season}00-${season}99] Arc [720p]"
+            std.sys.Fs.make_dir_all(dir)?
+            if season % 2 == 0 { std.sys.write_text("$dir/season.nfo", "<season><title>$season. Folder $season</title><seasonnumber>$season</seasonnumber></season>")? }
+            for episode in 1..5u32 {
+                let stem = "$dir/[Tide] Chapter ${season}${10 - episode}-${season}99 [720p][ABCD$episode]"
+                std.sys.write_text("$stem.mkv", "video $season $episode")?
+                std.sys.write_text("$stem.nfo", "<episodedetails><title>Part $episode</title><season>$season</season><episode>$episode</episode><plot>Only $season $episode.</plot></episodedetails>")?
+            }
+        }
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate(db)?
+            scan(root)?
+            let items = storage.list(1)?
+            assert items.len() == 20
+            for i in 0..20u64 {
+                let season = 31 + (i / 4).to_u32()
+                let episode = 1 + (i % 4).to_u32()
+                let item = items[i]
+                assert item.series == "Tide Cut" && item.season == season && item.episode == episode
+                assert item.title == "Part $episode" && item.description == "Only $season $episode."
+                assert item.arc == if season % 2 == 0 { "Folder $season" } else { "Arc $season" }
+                assert item.show.is_some() == (i == 0)
+            }
+            assert items[0].show is .Some(show) && show.description == "The whole voyage."
         }
     }
 }

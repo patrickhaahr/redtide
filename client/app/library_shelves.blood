@@ -141,7 +141,7 @@ priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, name: str, open: 
 
 priv fn single_result(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
     let p = palette()
-    let item = m.library.items[tile.index]
+    let item = if tile.episodes != 0 { about(m, tile.index) } else { m.library.items[tile.index].clone() }
     let title = card_name(item, tile)
     let detail = card_subtitle(item, tile)
     let narrow = content < 560.0

@@ -216,6 +216,16 @@ priv fn describe(row: Video, move details: Details) -> protocol.Video {
         && season > 0 && season_number(result.title).is_none() {
         result.title.push(" · Season $season")
     }
+    if show && details.season is .Some(season) {
+        result.season = season
+        result.arc = move details.arc
+        if details.episode != 0 { result.episode = details.episode }
+    }
+    if show {
+        result.show = .Some(protocol.Show {
+            description: move details.series_description, rating: move details.series_rating, year: details.series_year
+        })
+    }
     if !details.title.is_empty() { result.title = move details.title }
     if details.year != 0 { result.year = details.year }
     if result.title.is_empty() { result.title = "Untitled" }

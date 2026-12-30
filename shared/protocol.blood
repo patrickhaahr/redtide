@@ -8,6 +8,13 @@ pub struct Login {
 }
 
 @derive(std.Json)
+pub struct Show {
+    pub description: str = ""
+    pub rating: str = ""
+    pub year: u32 = 0
+}
+
+@derive(std.Json)
 pub struct Video {
     pub id: i64
     pub title: str
@@ -15,6 +22,8 @@ pub struct Video {
     pub series: str = ""
     pub season: u32 = 0
     pub episode: u32 = 0
+    pub arc: str = ""
+    pub show: Option<Show> = .None
     pub year: u32 = 0
     pub format: str = ""
     pub watched: bool = false
