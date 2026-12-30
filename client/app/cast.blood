@@ -1,0 +1,78 @@
+namespace app
+
+priv fn shown_title(b: Browse) -> Option<u64> {
+    match b.location {
+        .Detail { index, .. } | .Series { index, .. } => .Some(index)
+        .Library => .None
+    }
+}
+
+priv fn initials(name: str) -> str {
+    let words = name.split_whitespace()
+    let result = ""
+    for i in 0..words.len() {
+        if i != 0 && i + 1 != words.len() { continue }
+        for cp: u32 in words[i].chars() { result.push_char(std.text.Char(cp)); break }
+    }
+    move result
+}
+
+priv fn portrait(m: Model, mut v: ui.View<Msg>, index: u64, name: str, size: f32) {
+    let p = palette()
+    let slot = art_slot(FIRST_PORTRAIT + index, .Portrait)
+    let id = art_id(m, slot) ?? 0
+    let shape = v.style(ui.Style { bg: .Some(p.panel), radius: size * 0.5, clip_children: true })
+    v.stack("portrait", ui.Box { w: .Fixed(size), h: .Fixed(size), style: shape }) { mut v =>
+        let image = art_image(m, id)
+        if image.is_none() {
+            v.col("blank", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                v.text_box("initials", initials(name), .Fill, .Hug, v.style(ui.Style {
+                    font: ui.Font.aligned(20.0, ui.FACE_SEMIBOLD, .Center), color: .Some(p.muted)
+                }))
+            }
+        } else { v.image("photo", ui.Size { w: size, h: size }, image) }
+        if id != 0 { v.surface_styled("art", slot, .Fixed(size), .Fixed(size), shape) }
+    }
+}
+
+priv fn cast_row(m: Model, mut v: ui.View<Msg>, index: u64, content: f32) {
+    let item = m.library.items[index]
+    if item.portraits.is_empty() { return }
+    let p = palette()
+    let names = item.cast.split(", ")
+    let gap: f32 = 12.0
+    let columns = std.num.clamp(((content + gap) / 96.0).to_u64(), 1u64, 10u64)
+    let count = std.num.min(names.len(), if columns < 5 { columns * 2 } else { columns })
+    let width = std.num.min(104.0, (content + gap) / columns.to_f32() - gap)
+    let size = std.num.min(72.0, width)
+    v.col("cast", ui.Box { gap: 14.0 }) { mut v =>
+        for row in 0..(count + columns - 1) / columns {
+            v.row_ix(row, ui.Box { gap }) { mut v =>
+                for i in row * columns..std.num.min(count, (row + 1) * columns) {
+                    v.col_ix(i, ui.Box { w: .Fixed(width), align: .Center, gap: 6.0 }) { mut v =>
+                        portrait(m, mut v, i, names[i], size)
+                        let limit = (width / 6.5).to_u64()
+                        wrapped_text(mut v, "name", preview_text(names[i], limit, 2), limit, v.style(ui.Style {
+                            font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(p.ink)
+                        }))
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv const TMDB_NOTICE: str = "This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB."
+
+priv fn tmdb_credit(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let p = palette()
+    v.col("tmdb", settings_panel(p, mut v)) { mut v =>
+        let (w, h): (f32, f32) = (138.0, 18.0)
+        let image = art_image(m, -PORTRAIT)
+        v.stack("logo", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            if !image.is_none() { v.image("image", ui.Size { w, h }, image) }
+            v.surface("art", CREDIT_SLOT, .Fixed(w), .Fixed(h))
+        }
+        wrapped_text(mut v, "notice", TMDB_NOTICE, ((width - 28.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+    }
+}

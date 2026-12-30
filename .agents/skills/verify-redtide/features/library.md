@@ -53,3 +53,5 @@ Browse all six pages. Only visible images and at most 64 hidden images should re
 ## Gotchas
 
 Duplicate copies with identical identities collapse into one entry. Use different media for distinct films. A marked root needs the marker plus movies and shows subdirectories. Never simulate a disconnect on the household share.
+
+For cast photos use Inception (2010) and Breaking Bad (2008) in the same disposable library. Open each title at phone and desktop widths and check the names under round photos. Check `select count(*),sum(length(bytes)>0) from portraits`: only opened titles have photo bytes. Turn lookup off, restart and confirm opened photos still load. Check the TMDB logo and notice under **Settings → Account** and **Manage local folders**.

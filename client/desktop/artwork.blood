@@ -10,7 +10,7 @@ priv fn rendered(root: str, kind: app.ArtworkKind, file: std.os.Fd, identity: st
         .Poster => ("poster", "webp")
         .Backdrop => ("backdrop", "jpg")
         .Frame => ("frame", "jpg")
-        .Candidate => return .None
+        .Candidate | .Portrait => return .None
     }
     let path = "$root/v1-$style-${std.hash.xxh64(identity, 0)}.$ext"
     if (try std.sys.Fs.read_regular_bounded_nofollow(path, 2 * 1024 * 1024)) is .Ok(bytes) && !bytes.view_of().is_empty() {
@@ -23,8 +23,12 @@ priv fn rendered(root: str, kind: app.ArtworkKind, file: std.os.Fd, identity: st
     .Some(move bytes)
 }
 
-fn picture(root: str, id: i64) -> Option<Vec<u8>> needs { sql.Db, std.sys.Fs, std.sys.Process } {
+fn picture(root: str, id: i64) -> Option<Vec<u8>> needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let (kind, key) = app.art_key(id)
+    if kind is .Portrait {
+        if key != 0 { return online.portrait(key, .None) }
+        return .Some(std.bytes.Bytes.into_vec(web_asset("tmdb.webp") ?? return .None))
+    }
     let .Some(item) = storage.find(key) ?? return .None else { return .None }
     if !item.online { return .None }
     if kind is .Poster && (storage.poster_subject(key) ?? .None) is .Some(subject)

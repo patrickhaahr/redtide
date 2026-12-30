@@ -24,6 +24,8 @@ priv fn complete_webp(bytes: [u8]) -> bool {
     bytes.len > 20 && image_source(bytes) == .Some(.Webp) && std.bytes.load_u32_le(bytes, 4).to_u64() == bytes.len - 8
 }
 
+priv const PORTRAIT: str = "crop=iw:'min(ih,iw)':0:'(ih-oh)*0.2',scale=192:192:flags=lanczos,setsar=1,sidedata=mode=delete"
+
 priv fn artwork_args(path: Option<str>, poster: bool, source: Source, seek_ms: u64) -> Vec<str> {
     let width = if poster { 480u64 } else { 1280u64 }
     let filter = "crop='min(iw,ih*$width/720/sar)':'min(ih,iw*720/$width*sar)',scale=$width:720:flags=lanczos,setsar=1,sidedata=mode=delete"
@@ -54,6 +56,14 @@ priv fn artwork_args(path: Option<str>, poster: bool, source: Source, seek_ms: u
 }
 
 pub fn poster_image(bytes: [u8], timeout_ns: u64 = ARTWORK_TIMEOUT) -> Option<Vec<u8>> needs { std.sys.Process } {
+    webp_image(bytes, timeout_ns, .None)
+}
+
+pub fn portrait_image(bytes: [u8], timeout_ns: u64 = ARTWORK_TIMEOUT) -> Option<Vec<u8>> needs { std.sys.Process } {
+    webp_image(bytes, timeout_ns, .Some(PORTRAIT))
+}
+
+priv fn webp_image(bytes: [u8], timeout_ns: u64, filter: Option<str>) -> Option<Vec<u8>> needs { std.sys.Process } {
     if bytes.len < 12 || bytes.len > 8_388_608 || timeout_ns == 0 { return .None }
     let source = image_source(bytes) ?? return .None
     let end = match source {
@@ -70,6 +80,10 @@ pub fn poster_image(bytes: [u8], timeout_ns: u64 = ARTWORK_TIMEOUT) -> Option<Ve
     }
     let cmd = std.sys.command("ffmpeg")
     cmd.args = artwork_args(.None, true, source, 0)
+    if filter is .Some(value) {
+        let at = (cmd.args.find_index({ arg => arg == "-vf" }) ?? return .None) + 1
+        cmd.args[at] = value.clone()
+    }
     cmd.timeout_ns = std.num.min(timeout_ns, ARTWORK_TIMEOUT)
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
         stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true

@@ -5,9 +5,12 @@ priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
 priv const ART_BAND: u32 = 1_000_000_000
 priv const NEIGHBOR_BAND: u32 = 4
 priv const BACKDROP: i64 = 1_000_000_000_000
+priv const PORTRAIT: i64 = 10_000_000_000_000
+priv const FIRST_PORTRAIT: u64 = 1000
+priv const CREDIT_SLOT: u32 = 3 * ART_BAND + 999
 
 @derive(Copy)
-pub enum ArtworkKind { Poster, Frame, Backdrop, Candidate }
+pub enum ArtworkKind { Poster, Frame, Backdrop, Candidate, Portrait }
 
 enum ArtworkChange {
     Reset
@@ -43,7 +46,7 @@ priv fn art_slot(index: u64, kind: ArtworkKind) -> u32 {
         .Poster => 0
         .Frame => 1
         .Backdrop => 2
-        .Candidate => 3
+        .Candidate | .Portrait => 3
     }
     band * ART_BAND + index.to_u32() + 2
 }
@@ -57,9 +60,16 @@ pub fn showing_feature(m: Model) -> bool {
 }
 
 pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
+    if slot_id == CREDIT_SLOT { return .Some(-PORTRAIT) }
     let offset = slot_id % ART_BAND
     if offset < 2 || !can_browse(m) { return .None }
     let index = offset.to_u64() - 2
+    if slot_id / ART_BAND == 3 && index >= FIRST_PORTRAIT {
+        let current = shown_title(m.browse) ?? return .None
+        let raw = m.library.items[current].portraits.split(",").get_cloned(index - FIRST_PORTRAIT) ?? return .None
+        let person = std.num.parse_i64(raw) ?? return .None
+        return if person > 0 { .Some(-PORTRAIT - person) } else { .None }
+    }
     if slot_id / ART_BAND == 3 {
         if index >= m.posters.matches.len() { return .None }
         let imdb = m.posters.matches[index].imdb
@@ -80,6 +90,7 @@ pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
 }
 
 pub fn art_key(id: i64) -> (ArtworkKind, i64) {
+    if id <= -PORTRAIT { return (.Portrait, -PORTRAIT - id) }
     if id < -BACKDROP { return (.Candidate, -BACKDROP - id) }
     if id < 0 { return (.Poster, -id) }
     if id >= BACKDROP { return (.Backdrop, id - BACKDROP) }
@@ -93,6 +104,7 @@ pub fn art_path(id: i64) -> str {
             let encoded = "$key"
             "/api/posters/preview/tt${encoded[1..]}"
         }
+        .Portrait => if key == 0 { "/tmdb.webp" } else { "/api/portrait/$key" }
         .Poster => "/api/poster/$key"
         .Backdrop => "/api/backdrop/$key"
         .Frame => "/api/art/$key"

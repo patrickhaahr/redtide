@@ -23,6 +23,7 @@ pub struct Video {
     pub description: str = ""
     pub released: str = ""
     pub cast: str = ""
+    pub portraits: str = ""
     pub rating: str = ""
     pub genres: str = ""
     pub director: str = ""

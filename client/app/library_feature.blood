@@ -138,7 +138,7 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
             if !item.director.is_empty() && item.series.is_empty() {
                 wrapped_text(mut v, "director", "Directed by ${item.director}", columns, label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
             }
-            if !item.cast.is_empty() {
+            if !item.cast.is_empty() && item.portraits.is_empty() {
                 wrapped_text(mut v, "cast", item.cast, columns, label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
             }
             if !item.description.is_empty() {

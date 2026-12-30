@@ -45,6 +45,11 @@ test "piped JPEG, PNG and WebP yield the same bounded poster as local artwork an
             let bytes = image.view_of()
             assert image_source(bytes[0..16]) == .Some(source)
             let webp = poster_image(bytes) ?? { assert false; return }
+            let face = portrait_image(bytes) ?? { assert false; return }
+            std.sys.Fs.write(path, face)?
+            let size = capture("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height",
+                "-of", "csv=p=0", path.clone()], 5_000_000_000, 1024) ?? { assert false; return }
+            assert std.bytes.to_str(size.view_of())? == "webp,192,192\n"
             assert webp.len() <= 2_097_152
             std.sys.Fs.write(path, image)?
             let local = artwork(path, true, source)

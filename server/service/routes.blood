@@ -65,6 +65,7 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
             "/redtide.apk" => return .Static(media.open(req, "out", "redtide.apk", "application/vnd.android.package-archive"))
             "/app.webmanifest" => return .Static(media.open(req, web_root, "app.webmanifest", "application/manifest+json"))
             "/icon-192.png" | "/icon-512.png" => return .Static(media.open(req, web_root, path[1..], "image/png"))
+            "/tmdb.webp" => return .Static(media.open(req, web_root, path[1..], "image/webp"))
             "/inter.woff2" => return .Static(media.open(req, web_root, path[1..], "font/woff2"))
             "/redtide.js" | "/renderer.js" | "/ui.wgsl" | "/LICENSE.blood-ui" | "/LICENSE.inter" => {
                 return .Static(media.open(req, web_root, path[1..]))
@@ -152,6 +153,9 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
         if !scan_library(state) { return status(500) }
         return response(http.Response.no_content())
     }
+    if read && item_id(path, "/api/portrait/") is .Some(person) {
+        return poster_reply(online.portrait(person, state.auto_posters) ?? return status(404))
+    }
     if read && resource(path) is .Some((id, kind)) {
         let item = storage.find(id)? ?? return status(404)
         if !item.online { return status(503) }
@@ -186,7 +190,7 @@ priv layer Server(db: str, cache_root: str, dummy: str, state: Maintenance, web_
     fn artwork(req: http.Request) -> bool {
         if !(req.method() is .Get | .Head) { return false }
         let path = std.bytes.to_str(req.path()) ?? return false
-        if path.starts_with("/api/posters/preview/") { return true }
+        if path.starts_with("/api/posters/preview/") || path.starts_with("/api/portrait/") { return true }
         let (_, kind) = resource(path) ?? return false
         kind is .Poster | .Backdrop | .Artwork
     }

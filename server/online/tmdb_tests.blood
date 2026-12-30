@@ -1,0 +1,21 @@
+namespace online
+
+test "every cast size yields at most ten distinct people and drops unsafe photo paths" {
+    let photos = ["\"/a1.jpg\"", "null", "\"/../x.jpg\"", "\"/b.svg\"", "\"//host/a.jpg\"", "\"/c2.png\"", "\"/a.jpg?x=1.jpg\""]
+    for size in 0u64..32 {
+        let entries: Vec<str> = ["null", "{\"id\":0,\"name\":\"Nobody\"}", "{\"id\":900,\"name\":\" \"}"]
+        for i in 0..size {
+            let entry = "{\"id\":${i + 1},\"name\":\"Actor, Jr. $i\",\"profile_path\":${photos[i % 7]}}"
+            entries.push(entry.clone())
+            entries.push(move entry)
+        }
+        let data = std.bytes.of_str("{\"cast\":[${std.text.join(entries, ",")}]}")
+        let people = read_credits(data.view_of()) ?? { assert false; return }
+        assert people.len() == std.num.min(size, 10)
+        for i in 0..people.len() {
+            assert people[i].id.to_u64() == i + 1 && people[i].name == "Actor Jr. $i"
+            assert people[i].photo.is_empty() == (i % 7 != 0 && i % 7 != 5)
+        }
+    }
+    assert read_credits(b"<html>").is_none() && read_credits(b"{}").is_none()
+}

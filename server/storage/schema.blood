@@ -102,6 +102,7 @@ priv fn schema() -> Vec<sql.Migration> {
             up: "${lookup_setup_schema()}\nUPDATE online_settings SET setup = 0 WHERE EXISTS (SELECT 1 FROM users);"
         }
         sql.Migration { version: 15, name: "media_facts", up: facts_schema() }
+        sql.Migration { version: 16, name: "cast_portraits", up: people_schema() }
     ]
 }
 
@@ -123,4 +124,5 @@ pub fn migrate(db: str)
     needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
     sql.sqlite.Sqlite.pragma_exec("synchronous = FULL")?
     apply(db, schema())?
+    expire_people()?
 }

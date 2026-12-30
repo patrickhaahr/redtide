@@ -30,7 +30,7 @@ priv fn setup_response(mut m: Model, id: u32, status: u16) -> bool {
 priv const SETUP_TITLE: str = "Posters and metadata"
 priv const SETUP_ERROR: str = "Couldn’t save your choice. Try again."
 priv const LOOKUP_TITLES: str = "Cinemeta gets titles or IMDb IDs."
-priv const LOOKUP_POSTERS: str = "MetaHub gets IDs. Videos stay local."
+priv const LOOKUP_POSTERS: str = "MetaHub and TMDB only get IDs."
 priv const SERVER_SCOPE: str = "Applies to everyone on this server."
 
 priv fn setup_announcement(m: Model, phase: Setup) -> str {

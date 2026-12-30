@@ -31,7 +31,7 @@ priv fn response(cmd: std.sys.Command, limit: u64) -> Option<Vec<u8>> needs { st
     .Some(std.bytes.Bytes.into_vec(move bytes))
 }
 
-priv fn remote_get(url: str, limit: u64, deadline: u64, fallback: str = "") -> Option<Vec<u8>> needs { std.sys.Process, std.sys.Clock } {
+priv fn remote_get(url: str, limit: u64, deadline: u64, fallback: str = "", token: str = "") -> Option<Vec<u8>> needs { std.sys.Process, std.sys.Clock } {
     for target in [url.clone(), fallback.clone()] {
         if target.is_empty() || std.tasks.scope_cancelled() { break }
         let left = deadline.saturating_sub(std.sys.Clock.now())
@@ -42,6 +42,7 @@ priv fn remote_get(url: str, limit: u64, deadline: u64, fallback: str = "") -> O
             "--connect-timeout", "3", "--max-time", "5", "--max-filesize", "$limit",
             "--user-agent", "Redtide/1.0", "--write-out", "%{response_code}", "--url", target.clone()
         ]
+        if !token.is_empty() { cmd.args.append_move(["--header", "Authorization: Bearer $token"]) }
         cmd.timeout_ns = std.num.min(left, 6_000_000_000)
         let bytes = response(cmd, limit + 3) ?? return .None
         if bytes.len() < 3 { return .None }

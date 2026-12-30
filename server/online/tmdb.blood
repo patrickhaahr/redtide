@@ -1,0 +1,60 @@
+namespace online
+
+priv const TMDB_TOKEN: str = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiI2NDg3MGNkOThlMjE4NWViMjE0NjNlMTM3ZjEzYThlNSIsIm5iZiI6MTc5ODU5NTY3NS44NDQsInN1YiI6IjZiMzQ2NDViMTU3MDgwZDcxNDZhNWFhNSIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ._h66E23lrN59oA8LeoezMhA9FJosM9B9aZib_zM0vQo"
+priv const TMDB_API: str = "https://api.themoviedb.org/3"
+
+priv fn portrait_path(path: str) -> bool {
+    if path.len < 6 || path.len > 96 || !path.starts_with("/") || !(path.ends_with(".jpg") || path.ends_with(".png")) { return false }
+    for i in 1..path.len - 4 {
+        if !std.text.is_ascii_alnum(path.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn read_credits(bytes: [u8]) -> Option<Vec<storage.Person>> {
+    let document = std.json.Doc.parse_bytes(bytes) ?? return .None
+    let list = document.root().get("cast") ?? return .None
+    let people: Vec<storage.Person> = []
+    let items = list.elems()
+    while items.next(list) is .Some(entry) {
+        let id = number(entry, "id") ?? continue
+        let name = clean(field(entry, "name").replace(",", " "), 96)
+        if id == 0 || name.is_empty() || people.any({ other => other.id == id || other.name == name }) { continue }
+        let photo = field(entry, "profile_path")
+        people.push(storage.Person { id, name: move name, photo: if portrait_path(photo) { move photo } else { "" } })
+        if people.len() == 10 { break }
+    }
+    .Some(move people)
+}
+
+priv fn read_series(bytes: [u8]) -> Option<u32> {
+    let document = std.json.Doc.parse_bytes(bytes) ?? return .None
+    let list = document.root().get("tv_results") ?? return .None
+    let items = list.elems()
+    number(items.next(list) ?? return .None, "id")
+}
+
+priv fn credits(imdb: str, series: bool, deadline: u64) -> Option<Vec<storage.Person>> needs { std.sys.Process, std.sys.Clock } {
+    let path = "movie/$imdb"
+    if series {
+        let found = remote_get("$TMDB_API/find/$imdb?external_source=imdb_id", 1_048_576, deadline, "", TMDB_TOKEN) ?? return .None
+        if found.is_empty() { return .Some([]) }
+        let id = read_series(found.view_of()) ?? return .Some([])
+        path = "tv/$id"
+    }
+    let reply = remote_get("$TMDB_API/$path/credits", 4_194_304, deadline, "", TMDB_TOKEN) ?? return .None
+    if reply.is_empty() { return .Some([]) }
+    read_credits(reply.view_of())
+}
+
+pub fn portrait(person: i64, forced: Option<bool>) -> Option<Vec<u8>> needs { sql.Db, std.sys.Process, std.sys.Clock } {
+    let saved = storage.portrait(person) ?? .None
+    let face = move saved ?? return .None
+    if !face.bytes.is_empty() { return .Some(move face.bytes) }
+    if !active(forced) || !portrait_path(face.photo) { return .None }
+    let deadline = std.sys.Clock.now().saturating_add(10_000_000_000)
+    let bytes = remote_get("https://image.tmdb.org/t/p/w185${face.photo}", 1_048_576, deadline) ?? return .None
+    let webp = previews.portrait_image(bytes.view_of(), deadline.saturating_sub(std.sys.Clock.now())) ?? return .None
+    storage.save_portrait(person, face.photo, webp) ?? ()
+    .Some(move webp)
+}

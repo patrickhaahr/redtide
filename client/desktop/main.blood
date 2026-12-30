@@ -1,11 +1,16 @@
 namespace desktop
 
+fn web_asset(name: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? return .None
+    let bin = std.path.parent(exe) ?? return .None
+    let root = std.path.parent(bin) ?? return .None
+    let bytes = std.sys.Fs.read_regular_bounded("$root/share/redtide/web/$name", 256 * 1024)
+        ?? std.sys.Fs.read_regular_bounded("$root/client/web/$name", 256 * 1024) ?? return .None
+    .Some(move bytes)
+}
+
 priv fn logo(host: u64) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
-    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? return ui.ImageId.none()
-    let bin = std.path.parent(exe) ?? return ui.ImageId.none()
-    let root = std.path.parent(bin) ?? return ui.ImageId.none()
-    let bytes = std.sys.Fs.read_regular_bounded("$root/share/redtide/web/icon-192.png", 256 * 1024)
-        ?? std.sys.Fs.read_regular_bounded("$root/client/web/icon-192.png", 256 * 1024) ?? return ui.ImageId.none()
+    let bytes = web_asset("icon-192.png") ?? return ui.ImageId.none()
     art.logo(host, bytes.view_of())
 }
 

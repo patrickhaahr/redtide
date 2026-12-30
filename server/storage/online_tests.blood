@@ -159,7 +159,7 @@ test "lookup writes recheck the switch and file identity and never replace sidec
         local.cast = "My actor"
         local.genres = "Romance"
         rescan([File { details: std.json.encode(local), ..film() }])?
-        assert pending_lookups(6)?.is_empty()
+        assert pending_lookups(6)?[0].metadata && !pending_lookups(6)?[0].artwork && list(1)?[0].cast == "My actor"
         check_library(id)?
     }
 }

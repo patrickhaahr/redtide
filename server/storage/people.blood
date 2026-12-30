@@ -1,0 +1,74 @@
+namespace storage
+
+priv const CREDITS_REFRESH: i64 = 150 * 86400
+
+priv fn people_schema() -> str {
+    """
+        CREATE TABLE portraits (
+            person INTEGER PRIMARY KEY,
+            photo TEXT NOT NULL,
+            checked INTEGER NOT NULL,
+            bytes BLOB NOT NULL
+        );
+        UPDATE online_metadata SET checked = 0 WHERE details != '';
+    """
+}
+
+@derive(std.Json)
+pub struct Person {
+    pub id: u32
+    pub name: str
+    pub photo: str = ""
+}
+
+@derive(sql.Row)
+pub struct Portrait {
+    pub photo: str
+    pub bytes: Vec<u8>
+}
+
+pub fn credit(mut info: OnlineInfo, move people: Vec<Person>, now: i64) {
+    if !people.is_empty() { info.cast = std.text.join(people.map { person => person.name.clone() }, ", ") }
+    info.people = move people
+    info.credited = now
+}
+
+priv fn credits_due(info: OnlineInfo, now: i64) -> bool { info.credited < now - CREDITS_REFRESH }
+
+priv fn portraits(cast: str, people: Vec<Person>) -> str {
+    let ids: Vec<str> = []
+    let found = false
+    for name in cast.split(", ") {
+        let index = people.find_index({ person => !person.photo.is_empty() && person.name.eq_ignore_ascii_case(name) })
+        if index is .Some(i) { found = true; ids.push("${people[i].id}") } else { ids.push("0") }
+    }
+    if found { std.text.join(ids, ",") } else { "" }
+}
+
+priv fn save_people(tx: sql.Tx, people: Vec<Person>, now: i64) needs { sql.Db } fails { sql.Error } {
+    for person in people {
+        if person.photo.is_empty() { continue }
+        let _ = tx.exec(sql"""
+            INSERT INTO portraits VALUES (${person.id}, ${person.photo}, $now, X'')
+            ON CONFLICT(person) DO UPDATE SET checked = excluded.checked, photo = excluded.photo,
+                bytes = CASE WHEN photo = excluded.photo THEN bytes ELSE X'' END
+        """)?
+    }
+}
+
+pub fn portrait(person: i64) -> Option<Portrait> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT photo, bytes FROM portraits WHERE person = $person".query_opt<Portrait>()?
+}
+
+pub fn save_portrait(person: i64, photo: str, bytes: Vec<u8>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE portraits SET bytes = $bytes WHERE person = $person AND photo = $photo".exec()?
+}
+
+priv fn expire_people() needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM portraits WHERE checked < unixepoch() - 180 * 86400".exec()?
+    let _ = sql"""
+        UPDATE online_metadata SET details = json_remove(details, '$.people', '$.cast', '$.credited')
+        WHERE details != '' AND json_extract(details, '$.credited') > 0
+            AND json_extract(details, '$.credited') < unixepoch() - 180 * 86400
+    """.exec()?
+}

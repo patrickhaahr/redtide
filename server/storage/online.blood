@@ -61,6 +61,8 @@ pub struct OnlineInfo {
     pub year: u32 = 0
     pub genres: str = ""
     pub director: str = ""
+    pub people: Vec<Person> = []
+    pub credited: i64 = 0
     pub episodes: Vec<EpisodeInfo> = []
 }
 
@@ -152,6 +154,7 @@ pub fn enrich(mut video: protocol.Video, info: OnlineInfo) {
     if video.description.is_empty() && video.episode == 0 { video.description = info.description.clone() }
     if video.rating.is_empty() { video.rating = info.rating.clone() }
     if video.cast.is_empty() { video.cast = info.cast.clone() }
+    video.portraits = portraits(video.cast, info.people)
     if video.genres.is_empty() { video.genres = info.genres.clone() }
     if video.director.is_empty() { video.director = info.director.clone() }
 }
@@ -188,20 +191,18 @@ pub fn pending_lookups(now: i64) -> Vec<Lookup> needs { sql.Db } fails { sql.Err
     let items = sql"${available_videos()} ORDER BY id".query_as<Video>()?
     for row in items {
         let (item, video) = poster_identity(row)
-        let missing = needs_metadata(video)
-        if missing {
+        if needs_metadata(video) {
             apply_cached(mut video, item, cache)
             if needs_metadata(video) { let _ = gaps.insert_str_view(item.key) }
         }
         if groups.get_cloned(item.key) is .Some(i) {
             if !merge_series(mut jobs[i].subject, item) { let _ = conflicts.insert_str_view(item.key) }
             if !item.local { jobs[i].artwork = true }
-            if missing { jobs[i].metadata = true }
             jobs[i].latest = item.id
             continue
         }
         groups.insert_str_view(item.key, jobs.len())
-        jobs.push(Lookup { latest: item.id, artwork: !item.local, metadata: missing, subject: move item })
+        jobs.push(Lookup { latest: item.id, artwork: !item.local, metadata: true, subject: move item })
     }
     cached_posters(mut jobs, groups, now)?
     for i in 0..jobs.len() {
@@ -214,7 +215,7 @@ pub fn pending_lookups(now: i64) -> Vec<Lookup> needs { sql.Db } fails { sql.Err
         if recent && (entry.info.is_none() || jobs[i].latest <= entry.row.latest) {
             jobs[i].metadata = false
         } else if entry.info is .Some(info) {
-            jobs[i].metadata = gaps.contains(key)
+            jobs[i].metadata = gaps.contains(key) || credits_due(info, now)
             if jobs[i].metadata { jobs[i].previous = .Some(info.clone()) }
         }
     }
@@ -226,8 +227,10 @@ pub fn save_lookup(job: Lookup, poster: Option<Poster>, move info: Option<Online
     -> bool needs { sql.Db } fails { sql.Error } {
     let subject = job.subject
     let found = info.is_some()
+    let people: Vec<Person> = []
     let details = if move info is .Some(data) {
         if job.previous is .Some(old) { preserve(mut data, old) }
+        people = data.people.clone()
         data.episodes.sort_by_key { ep => episode_key(ep.season, ep.episode) }
         std.json.encode(data)
     } else if job.previous is .Some(old) { std.json.encode(old) } else { "" }
@@ -241,6 +244,7 @@ pub fn save_lookup(job: Lookup, poster: Option<Poster>, move info: Option<Online
                 INSERT OR REPLACE INTO online_metadata(subject, title, year, requested_imdb, imdb, checked, latest, details)
                 VALUES (${subject.key}, ${subject.title}, ${subject.year}, ${subject.imdb}, ${job.imdb}, $now, ${job.latest}, $details)
             """)?
+            save_people(tx, people, now)?
             changed = found
         }
         if job.artwork && !subject.local && !tx.scalar<bool>(
@@ -259,6 +263,11 @@ pub fn save_lookup(job: Lookup, poster: Option<Poster>, move info: Option<Online
 }
 
 priv fn preserve(mut result: OnlineInfo, before: OnlineInfo) {
+    if result.credited == 0 && before.credited != 0 {
+        result.people = before.people.clone()
+        result.cast = before.cast.clone()
+        result.credited = before.credited
+    }
     if result.description.is_empty() { result.description = before.description.clone() }
     if result.rating.is_empty() { result.rating = before.rating.clone() }
     if result.cast.is_empty() { result.cast = before.cast.clone() }

@@ -1,0 +1,37 @@
+namespace app
+
+test "cast photos fit every phone and desktop width, name each person and stay inside the open title" {
+    for step in 0u32..26 {
+        let width = 320.0 + step.to_f32() * 64.0
+        let s = SettingsScreen { m: genre_library(), w: ui.Scene.open<Msg>(1024, width, 1400.0) }
+        s.w.prefer(.Instant)
+        for people in 1u64..11 {
+            let names: Vec<str> = []
+            let ids: Vec<str> = []
+            for i in 0..people {
+                names.push("Alexandria Person $i")
+                ids.push(if i % 3 == 1 { "0" } else { "${i + 500}" })
+            }
+            s.m.library.items[0].cast = std.text.join(names, ", ")
+            s.m.library.items[0].portraits = std.text.join(ids, ",")
+            send(mut s.m, .Detail(0))
+            settings_frame(mut s)
+            let row = ui.key(s.m.viewer_root).child("library").child("detail-0").child("cast")
+            let .Some(area) = s.w.rect_of(row) else { assert false; return }
+            assert area.x >= 0.0 && area.x + area.w <= width + 0.1
+            let shown = 0u64
+            for slot in s.w.surfaces() {
+                let (kind, key) = art_key(art_id(s.m, slot.slot_id) ?? continue)
+                if !(kind is .Portrait) { continue }
+                let i = key.to_u64() - 500
+                assert i < people && i % 3 != 1 && art_path(-PORTRAIT - key) == "/api/portrait/$key"
+                assert slot.rect.w == slot.rect.h && slot.rect.w >= 60.0
+                assert slot.rect.x >= 0.0 && slot.rect.x + slot.rect.w <= width + 0.1
+                shown += 1
+            }
+            assert shown >= std.num.min(people - people / 3 - (if people % 3 == 2 { 1u64 } else { 0u64 }), 3u64)
+            send(mut s.m, .Back)
+            assert art_id(s.m, art_slot(FIRST_PORTRAIT, .Portrait)).is_none()
+        }
+    }
+}

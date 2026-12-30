@@ -254,6 +254,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
             .Detail { index, .. } => {
                 v.scroll("detail-$index", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
                     feature(m, mut v, Tile { index }, content)
+                    cast_row(m, mut v, index, content)
                     let item = m.library.items[index]
                     if !item.series.is_empty() {
                         button(p, mut v, "series", "All episodes", 132.0, .Series(index), false)
@@ -264,6 +265,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
             .Series { index, season, .. } => {
                 v.scroll("show-$index-$season-${m.browse.page}", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
                     feature(m, mut v, Tile { index }, content)
+                    cast_row(m, mut v, index, content)
                     episodes(m, mut v, season, content)
                 }
             }

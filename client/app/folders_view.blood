@@ -60,6 +60,7 @@ priv fn folder_list(m: Model, mut v: ui.View<Msg>, width: f32) {
             if !m.warning.is_empty() { settings_text(p, mut v, "error", m.warning) }
         }
         button(p, mut v, "server", "Connect to server", 170.0, .SwitchSource, false)
+        tmdb_credit(m, mut v, width)
     }
 }
 

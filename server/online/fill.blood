@@ -36,7 +36,12 @@ priv fn lookup(move job: storage.Lookup, forced: Option<bool>, notify: (i64, boo
     if job.metadata {
         if !active(forced) { return .Stopped }
         match move metadata(job.imdb, job.subject.series, deadline) {
-            .Found(data) => info = .Some(move data)
+            .Found(data) => {
+                if active(forced) && move credits(job.imdb, job.subject.series, deadline) is .Some(people) {
+                    storage.credit(mut data, move people, now())
+                }
+                info = .Some(move data)
+            }
             .Miss => {}
             .Unavailable => { failed = true; job.metadata = false }
         }

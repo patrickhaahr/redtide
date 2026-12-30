@@ -30,7 +30,13 @@ priv fn read_poster_info(reply: http.Response) -> protocol.PosterInfo fails { sq
 
 priv fn change_poster(owner: str, viewer: str) needs { media.Routes, std.sys.Fs, std.sys.Process, sql.Db }
     fails { sql.Error, std.sys.IoError } {
-    assert api("GET /api/poster/1").status == 401
+    assert api("GET /api/poster/1").status == 401 && api("GET /api/portrait/11").status == 401
+    assert api("GET /api/portrait/11", viewer).status == 404
+    let face = std.bytes.of_str("RIFF\x04\0\0\0WEBP")
+    let _ = sql"INSERT INTO portraits VALUES (11, '/ada.jpg', 1, X'524946460400000057454250'), (12, '/ben.jpg', 1, X'')".exec()?
+    let portrait = api("GET /api/portrait/11", viewer)
+    assert portrait.content_type == "image/webp" && std.bytes.eq(portrait.body.as_bytes(), face.view_of())
+    assert api("GET /api/portrait/12", viewer).status == 404
     for route in ["GET /api/posters/1", "GET /api/posters/preview/tt123x567",
         "POST /api/posters/reset/1", "POST /api/posters/search/1", "POST /api/posters/choose/1"] {
         assert api(route).status == 401
