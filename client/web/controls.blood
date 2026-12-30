@@ -92,9 +92,11 @@ fn controls(mut s: State, mut js: browser.Scope, last_focus: ui.Id) needs { brow
         } else { js.set(video.element, c"hidden", browser.TRUE) }
     }
     let form = js.element("controls")
+    let dialog = app.dialog_open(s.model)
     let before = js.get(form, c"firstElementChild")
     for node in s.surface.controls {
         if node.w < 1.0 || node.h < 1.0 { continue }
+        if dialog && node.flags & ui.web.CTRL_OVERLAY == 0 { continue }
         let label = name(s.surface, node)
         let toggle = node.role == ui.engine.Role.Switch.raw() || node.role == ui.engine.Role.RadioButton.raw()
         if !toggle && node.role != ui.engine.Role.TextField.raw() && node.role != ui.engine.Role.Button.raw() { continue }
@@ -114,6 +116,7 @@ fn controls(mut s: State, mut js: browser.Scope, last_focus: ui.Id) needs { brow
             if js.read_text(el, c"value") != text { js.set_text(el, c"value", text) }
         }
         js.set_text(el, c"ariaLabel", label)
+        if label == "Dismiss" { js.set_number(el, c"tabIndex", -1.0) }
         if toggle {
             js.set_text(el, c"role", if node.role == ui.engine.Role.Switch.raw() { "switch" } else { "radio" })
             js.set_text(el, c"ariaChecked", if node.flags & ui.CHECKED != 0 { "true" } else { "false" })
@@ -198,12 +201,13 @@ priv fn scroll(mut s: State, x: f32, y: f32, dy: f32) {
 
 priv fn scroll_center(win: ui.Scene<app.Msg>) -> Option<(f32, f32)> {
     let view = win.slab
+    let center: Option<(f32, f32)> = .None
     for i in 0..view.v.decl.len() {
         if !(view.v.decl.kind[i] is .Scroll) { continue }
         let r = view.shown.presented[i]
-        return .Some((r.x + r.w * 0.5, r.y + r.h * 0.5))
+        center = .Some((r.x + r.w * 0.5, r.y + r.h * 0.5))
     }
-    .None
+    center
 }
 
 priv fn scroll_grid(mut s: State, delta: f32) {

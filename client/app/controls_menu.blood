@@ -168,7 +168,7 @@ priv fn track_menu(m: Model, mut v: ui.View<Msg>, width: f32, tracks: Vec<protoc
     let id = if captions { m.options.subtitle } else { m.options.audio }
     if captions {
         if !local(m) { subtitle_rendering(m, mut v, width) }
-        if id != 0 { subtitle_timing(p, mut v, m.options.delay_ms) }
+        if id != 0 && active(m.status) { subtitle_timing(p, mut v, m.options.delay_ms) }
         choice(p, mut v, width, "off", "Off", "", id == 0, .Subtitle(0))
     } else {
         choice(p, mut v, width, "default", "Default", "", id == 0, .Audio(0))

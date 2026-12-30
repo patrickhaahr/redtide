@@ -1,0 +1,76 @@
+namespace app
+
+priv fn track_info() -> str {
+    std.json.encode(protocol.Info {
+        duration_ms: 90000, direct: true
+        audio: [
+            protocol.Track { id: 1, language: "jpn", preferred: true }
+            protocol.Track { id: 2, language: "eng" }
+            protocol.Track { id: 3, language: "eng", title: "Commentary" }
+        ]
+        subtitles: [
+            protocol.Track { id: 11, language: "eng", title: "Signs" }
+            protocol.Track { id: 12, language: "eng", title: "Full" }
+        ]
+    })
+}
+
+test "every audio and subtitle choice made on a title page is what playback starts with" {
+    for audio in 0u32..4 {
+        for subtitle in [0u32, 11, 12] {
+            for width in [320.0f32, 1200.0] {
+                let s = SettingsScreen { m: signed_in(), w: ui.Scene.open<Msg>(512, width, 900.0) }
+                s.w.prefer(.Instant)
+                s.m.library.items[0].audio = "jpn,eng"
+                s.m.library.items[0].subtitles = "eng"
+                s.m.outbox.clear()
+                send(mut s.m, .Detail(0))
+                settings_frame(mut s)
+                let home = ui.key("home")
+                let buttons = home.child("library").child("detail-0").child("feature").child("copy").child("tracks")
+                let list = home.child("dialog").child("position").child("panel").child("list")
+                for captions in [false, true] {
+                    let opener = buttons.child(if captions { "subtitles" } else { "audio" })
+                    settings_tap(mut s, opener)
+                    assert dialog_open(s.m) && s.m.session is .Library
+                    settings_reply(mut s, "/api/info/8", 200, track_info())
+                    let id = if captions { subtitle } else { audio }
+                    let choice = if id != 0 { "track-$id" } else if captions { "off" } else { "default" }
+                    settings_tap(mut s, list.child(choice))
+                    assert !dialog_open(s.m) && s.w.focused() == opener
+                    settings_reply(mut s, if captions { "/api/preferences/subtitle" } else { "/api/preferences/audio" }, 204, "")
+                }
+                transition(mut s.m, .Select(0))
+                settings_reply(mut s, "/api/info/8", 200, track_info())
+                let .Load { options, .. } = s.m.outbox[0] else { assert false; return }
+                assert options.audio == audio && options.subtitle == subtitle
+            }
+        }
+    }
+}
+
+test "a failed track request can be dismissed or tried again and an expired session signs out" {
+    for status in [0u16, 401, 422, 503] {
+        let s = SettingsScreen { m: signed_in(), w: ui.Scene.open<Msg>(512, 390.0, 800.0) }
+        s.w.prefer(.Instant)
+        s.m.library.items[0].subtitles = "eng"
+        s.m.outbox.clear()
+        send(mut s.m, .Detail(0))
+        settings_frame(mut s)
+        let home = ui.key("home")
+        let opener = home.child("library").child("detail-0").child("feature").child("copy").child("tracks").child("subtitles")
+        settings_tap(mut s, opener)
+        settings_reply(mut s, "/api/info/8", status, "")
+        if status == 401 {
+            assert s.m.session is .SignIn && !dialog_open(s.m)
+            continue
+        }
+        assert announcement(s.m).contains("Try again")
+        s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
+        settings_frame(mut s)
+        assert !dialog_open(s.m) && s.m.browse.location is .Detail { .. }
+        settings_tap(mut s, opener)
+        settings_reply(mut s, "/api/info/8", 200, track_info())
+        assert s.m.tracks is .Open { .. }
+    }
+}

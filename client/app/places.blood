@@ -59,6 +59,7 @@ pub fn travel(from: Place, to: Place) -> Travel {
 pub fn return_to(mut m: Model, to: Place) {
     let from = place(m) ?? return
     if from == to { return }
+    m.tracks = .Closed
     if m.settings.phase is .Editing(_) { transition(mut m, .Back) }
     if from.watching != 0 || from.editing || from.settings { transition(mut m, .Back) }
     if !can_browse(m) { return }

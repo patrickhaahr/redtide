@@ -1,0 +1,155 @@
+namespace app
+
+@derive(Copy)
+enum Tracks {
+    Closed
+    Loading { id: u32, index: u64, captions: bool, from: ui.Id }
+    Open { index: u64, captions: bool, from: ui.Id }
+    Failed { index: u64, captions: bool, from: ui.Id }
+}
+
+@derive(Copy)
+struct Picks {
+    media: i64 = 0
+    audio: u32 = 0
+    subtitle: u32 = 0
+}
+
+pub fn dialog_open(m: Model) -> bool {
+    can_browse(m) && !(m.tracks is .Closed)
+}
+
+priv fn open_tracks(mut m: Model, index: u64, captions: bool, from: ui.Id) {
+    if !can_browse(m) || index >= m.library.items.len() || !m.library.items[index].available { return }
+    m.session = .Library
+    let media = m.library.items[index].id
+    let id = if local(m) { enqueue(mut m, .Inspect(media)) } else { request(mut m, "GET", "/api/info/$media", "") }
+    m.tracks = .Loading { id, index, captions, from }
+}
+
+priv fn close_tracks(mut m: Model) {
+    if m.tracks is .Closed { return }
+    m.tracks = .Closed
+    return_to_library(mut m)
+}
+
+priv fn tracks_loaded(mut m: Model, id: u32, status: u16, move info: Option<protocol.Info>) -> bool {
+    let .Loading { id: pending, index, captions, from } = m.tracks else { return false }
+    if id != pending { return false }
+    if status == 401 {
+        clear_session(mut m, "Session expired. Sign in again.")
+        return true
+    }
+    let .Some(data) = move info else {
+        m.tracks = .Failed { index, captions, from }
+        return true
+    }
+    choose_tracks(mut m, m.library.items[index].id, move data)
+    m.tracks = .Open { index, captions, from }
+    true
+}
+
+priv fn choose_tracks(mut m: Model, media: i64, move info: protocol.Info) {
+    let prefs = m.library.preferences.clone()
+    let picked = m.picks.media == media
+    m.info = move info
+    m.options.audio = if picked && (m.picks.audio == 0 || m.info.audio.any({ track => track.id == m.picks.audio })) { m.picks.audio }
+        else { preferred(m, m.info.audio, prefs.audio, false) }
+    if picked && set_subtitle(mut m, m.picks.subtitle).is_some() { return }
+    let subtitle = preferred(m, m.info.subtitles, prefs.subtitle, true)
+    let _ = set_subtitle(mut m, subtitle)
+}
+
+priv fn remember_picks(mut m: Model) {
+    let shown: Option<u64> = if m.tracks is .Open { index, .. } { .Some(index) } else if m.session is .Watching(index) { .Some(index) } else { .None }
+    if shown is .Some(index) {
+        m.picks = Picks { media: m.library.items[index].id, audio: m.options.audio, subtitle: m.options.subtitle }
+    }
+}
+
+priv fn expected_track(codes: str, language: str, fallback: str) -> str {
+    let target = language_name(language)
+    let first = ""
+    for code in codes.split(",") {
+        let name = language_name(code)
+        if !name.is_empty() && name == target { return move name }
+        if first.is_empty() { first = move name }
+    }
+    if fallback.is_empty() { first } else { fallback.clone() }
+}
+
+priv fn track_button(p: Palette, mut v: ui.View<Msg>, key: str, name: str, value: str, width: f32, index: u64, captions: bool) {
+    let style = button_style(p, mut v, false)
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(46.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style }) { mut v =>
+        let from = v.scope_id()
+        v.on_click(.Tracks { index, captions, from })
+        v.describe_click_label("$name, $value")
+        v.col("text", ui.Box { gap: 1.0 }) { mut v =>
+            v.text_box("name", name, .Fill, .Fixed(15.0), label(mut v, 12.0, ui.FACE_MEDIUM, p.muted))
+            let text = ui.tokens.fit(value, ((width - 48.0) / 8.8).to_u64(), .Right)
+            v.text_box("value", text, .Fill, .Fixed(19.0), label(mut v, 15.0, ui.FACE_SEMIBOLD, p.ink))
+        }
+        chevron(p, mut v, false)
+    }
+}
+
+priv fn several(codes: str) -> bool { codes.contains(",") }
+
+priv fn track_buttons(m: Model, mut v: ui.View<Msg>, index: u64, width: f32) {
+    let p = palette()
+    let item = m.library.items[index]
+    if !item.available || (!several(item.audio) && item.subtitles.is_empty()) { return }
+    let prefs = m.library.preferences
+    let size = std.num.min(184.0, (width - 10.0) * 0.5)
+    v.row("tracks", ui.Box { gap: 10.0 }) { mut v =>
+        if several(item.audio) {
+            track_button(p, mut v, "audio", "Audio", expected_track(item.audio, prefs.audio, ""), size, index, false)
+        }
+        if !item.subtitles.is_empty() {
+            track_button(p, mut v, "subtitles", "Subtitles", expected_track(item.subtitles, prefs.subtitle, "Off"), size, index, true)
+        }
+    }
+}
+
+priv fn track_dialog(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let (index, captions) = match m.tracks {
+        .Closed => return
+        .Loading { index, captions, .. } | .Open { index, captions, .. } | .Failed { index, captions, .. } => (index, captions)
+    }
+    let p = palette()
+    let shadow = v.style(ui.Style { overlay: true, bg: .Some(p.bg.with_alpha(0.72)) })
+    v.stack("dialog", ui.Box { h: .Fill, style: shadow }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseTracks)
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(.CloseTracks)
+        v.describe_click_label("Dismiss")
+        let w = std.num.min(460.0, width - 24.0)
+        let h = std.num.min(540.0, height - 24.0)
+        let inset = (height - h) * 0.5
+        v.col("position", ui.Box { h: .Fill, pad: ui.Insets.xy((width - w) * 0.5, inset) }) { mut v =>
+            let style = v.style(ui.Style {
+                overlay: true, bg: .Some(p.field), radius: 18.0, border: .Some(p.edge.with_alpha(0.62)), border_w: 1.0
+                shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.5
+            })
+            v.col("panel", ui.Box { h: .Fill, pad: ui.Insets.all(16.0), gap: 12.0, style }) { mut v =>
+                v.describe_dialog()
+                let content = w - 32.0
+                v.row("header", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                    v.col("title", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text_box("name", if captions { "Subtitles" } else { "Audio" }, .Fill, .Hug, label(mut v, 20.0, ui.FACE_BOLD, p.ink))
+                        v.describe_heading()
+                        let item = m.library.items[index]
+                        let name = if item.series.is_empty() { item.title.clone() } else { "${episode_code(item)} · ${item.title}" }
+                        settings_text(p, mut v, "media", ui.tokens.fit(name, ((content - 56.0) / 8.0).to_u64(), .Right))
+                    }
+                    icon_button(p, mut v, "done", "Close", .Clear, .CloseTracks, false)
+                }
+                v.scroll("list", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+                    if m.tracks is .Open { .. } {
+                        track_menu(m, mut v, content, if captions { m.info.subtitles } else { m.info.audio }, captions)
+                    } else { notice(m, mut v) }
+                }
+            }
+        }
+    }
+}

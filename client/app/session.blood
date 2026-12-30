@@ -50,6 +50,7 @@ pub fn inspection_path(path: str) -> bool {
 }
 
 pub fn active_inspection(m: Model) -> Option<u32> {
+    if m.tracks is .Loading { id, .. } { return .Some(id) }
     if m.session is .Scanning(id) | .Fetching { id, .. } { return .Some(id) }
     if m.session is .Library && m.posters.phase is .Pending { id, job } && (job is .Search | .Inspect { .. }) { return .Some(id) }
     m.inspection
@@ -152,6 +153,8 @@ priv fn clear_session(mut m: Model, notice: str) {
     m.settings = SettingsState {}
     m.posters = PosterEditor {}
     m.options = Options {}
+    m.tracks = .Closed
+    m.picks = Picks {}
     m.info = protocol.Info { duration_ms: 0, direct: false }
     m.warning = ""
     m.username = ""
@@ -195,6 +198,7 @@ priv fn install_library(mut m: Model, move library: protocol.Library) {
         m.notice = "Lookup is $value · $path"
     }
     m.posters = PosterEditor {}
+    m.tracks = .Closed
     reset_art(mut m)
     update_tiles(mut m.browse, m.library.items)
 }
@@ -207,6 +211,10 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
             .Available
         } else { .Closed }
         return
+    }
+    if m.tracks is .Loading { .. } {
+        let info: Option<protocol.Info> = if status == 200 { try std.json.decode<protocol.Info>(body) } else { .None }
+        if tracks_loaded(mut m, id, status, move info) { return }
     }
     if m.inspection == .Some(id) {
         m.inspection = .None
@@ -235,7 +243,7 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
         } else {
             m.saves[i].state = .Failed
         }
-        if m.session is .Library && m.library_stale && m.posters.phase is .Closed
+        if m.session is .Library && m.library_stale && m.posters.phase is .Closed && m.tracks is .Closed
             && !m.saves.any({ entry => entry.state is .Sending(_) }) { refresh(mut m) }
         return
     }

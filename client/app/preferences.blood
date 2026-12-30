@@ -20,12 +20,8 @@ priv fn preferred(m: Model, tracks: Vec<protocol.Track>, language: str, subtitle
 priv fn open_movie(mut m: Model, move info: protocol.Info) {
     let .Watching(index) = m.session else { return }
     if !(m.status is .Loading) { return }
-    let prefs = m.library.preferences
-    m.options.audio = preferred(m, info.audio, prefs.audio, false)
-    let subtitle = preferred(m, info.subtitles, prefs.subtitle, true)
-    m.options.height = if m.web { prefs.height } else { 0 }
-    m.info = move info
-    let _ = set_subtitle(mut m, subtitle)
+    choose_tracks(mut m, m.library.items[index].id, move info)
+    m.options.height = if m.web { m.library.preferences.height } else { 0 }
     open_source(mut m, index)
 }
 
@@ -119,12 +115,16 @@ priv fn configure(mut m: Model, msg: Msg) {
             let code = if id == 0 { "" } else { language(m.info.audio, id) ?? return }
             m.options.audio = id
             m.menu = .Closed
+            remember_picks(mut m)
+            close_tracks(mut m)
             m.library.preferences.audio = move code
             save_preferences(mut m, "audio")
         }
         .Subtitle(id) => {
             let code = set_subtitle(mut m, id) ?? return
             m.menu = .Closed
+            remember_picks(mut m)
+            close_tracks(mut m)
             m.library.preferences.subtitle = move code
             save_preferences(mut m, "subtitle")
         }
@@ -132,7 +132,7 @@ priv fn configure(mut m: Model, msg: Msg) {
             if m.library.preferences.rendering == mode { return }
             m.library.preferences.rendering = mode.clone()
             save_preferences(mut m, "rendering")
-            if !active(m.status) { return }
+            if !active(m.status) && m.tracks is .Closed { return }
             if set_subtitle(mut m, before.subtitle).is_none() {
                 let _ = set_subtitle(mut m, 0)
                 m.warning = "Subtitles off. Choose Auto to use this track."
@@ -146,7 +146,7 @@ priv fn configure(mut m: Model, msg: Msg) {
         }
         _ => return
     }
-    if before != m.options { m.outbox.push(.Configure(m.options)) }
+    if active(m.status) && before != m.options { m.outbox.push(.Configure(m.options)) }
 }
 
 priv fn next_episode(m: Model) -> Option<u64> {

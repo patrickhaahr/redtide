@@ -50,6 +50,8 @@ pub enum Msg {
     Detail(u64)
     Shelf { row: u32, page: u64 }
     Mark(u64)
+    Tracks { index: u64, captions: bool, from: ui.Id }
+    CloseTracks
     Settings
     Manage(Manage)
     Posters(PosterAction)
@@ -121,6 +123,8 @@ pub struct Model {
     reported_playing: bool = false
     probe: Option<u32> = .None
     pub inspection: Option<u32> = .None
+    tracks: Tracks = .Closed
+    picks: Picks = Picks {}
     preferences_requests: Vec<PreferenceSave> = []
     library: protocol.Library = protocol.Library { username: "", items: [] }
     library_stale: bool = false
@@ -193,7 +197,11 @@ priv fn transition(mut m: Model, msg: Msg) {
         return_to_library(mut m)
         return
     }
+    if dialog_open(m) && msg is .Back | .Escape | .CloseTracks { return close_tracks(mut m) }
+    if !(msg is .Audio(_) | .Subtitle(_) | .Rendering(_)) { m.tracks = .Closed }
     match msg {
+        .CloseTracks => {}
+        .Tracks { index, captions, from } => open_tracks(mut m, index, captions, from)
         .SwitchSource => if m.desktop is .Some(mode) && m.session is .Library | .Settings | .SignIn | .Unavailable | .Setup(.Failed) {
             m.desktop = if mode is .Local { .Some(.Server) } else { .Some(.Local) }
         }
@@ -262,7 +270,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.menu = menu
         }
         .Louder | .Quieter | .Volume(_) | .Mute | .Speed(_) | .Audio(_) | .Subtitle(_) | .Rendering(_) | .Delay(_) | .Quality(_) => {
-            if active(m.status) || (m.session is .Settings && msg is .Rendering(_)) { configure(mut m, msg) }
+            if active(m.status) || (m.session is .Settings && msg is .Rendering(_)) || m.tracks is .Open { .. } { configure(mut m, msg) }
         }
         .Next => advance(mut m)
         .CancelNext => m.countdown = 0
@@ -347,7 +355,12 @@ pub fn playback_ended(mut m: Model, mut scene: ui.Scene<Msg>, epoch: u32) {
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let epoch = m.epoch
     let remaining = m.countdown
+    let opener = match m.tracks {
+        .Loading { from, .. } | .Open { from, .. } | .Failed { from, .. } => from
+        .Closed => ui.Id.none()
+    }
     transition(mut m, msg)
+    if m.tracks is .Closed && !opener.is_none() { cmds.focus(opener) }
     if msg is .Header { focus, .. } { cmds.focus(focus) }
     if m.epoch != epoch { cmds.after(std.time.millis(15000), .Timeout(m.epoch)) }
     if m.countdown > 0 && m.countdown != remaining {

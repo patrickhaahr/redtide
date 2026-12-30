@@ -51,7 +51,7 @@ priv fn cast_row(m: Model, mut v: ui.View<Msg>, index: u64, content: f32) {
                 for i in row * columns..std.num.min(count, (row + 1) * columns) {
                     v.col_ix(i, ui.Box { w: .Fixed(width), align: .Center, gap: 6.0 }) { mut v =>
                         portrait(m, mut v, i, names[i], size)
-                        let limit = (width / 6.5).to_u64()
+                        let limit = (width / 7.2).to_u64()
                         wrapped_text(mut v, "name", preview_text(names[i], limit, 2), limit, v.style(ui.Style {
                             font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(p.ink)
                         }))

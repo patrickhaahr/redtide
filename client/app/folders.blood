@@ -153,7 +153,12 @@ pub fn library_error(mut m: Model, id: u32, message: str) {
 }
 
 pub fn local_info(mut m: Model, id: u32, move info: protocol.Info) {
-    if !local(m) || m.inspection != .Some(id) { return }
+    if !local(m) { return }
+    if m.tracks is .Loading { id: pending, .. } && pending == id {
+        let _ = tracks_loaded(mut m, id, 200, .Some(move info))
+        return
+    }
+    if m.inspection != .Some(id) { return }
     m.inspection = .None
     open_movie(mut m, move info)
 }

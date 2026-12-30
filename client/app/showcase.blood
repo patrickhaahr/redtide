@@ -48,7 +48,7 @@ pub fn rotate_feature(mut m: Model, mut scene: ui.Scene<Msg>, now_ns: u64, input
         m.browse.to_top = false
         if scene.eph.scroll_by(home, -scene.scroll_of(home), 0.0, now_ns) { scene.invalidate() }
     }
-    if input.suspended || !(m.browse.header is .Closed) || !(scene.motion.pref is .Full) || !(m.session is .Library) || !(m.posters.phase is .Closed)
+    if input.suspended || dialog_open(m) || !(m.browse.header is .Closed) || !(scene.motion.pref is .Full) || !(m.session is .Library) || !(m.posters.phase is .Closed)
         || !home_screen(m.browse) || m.browse.tiles.len() < 2 || scene.scroll_of(home) > 0.0 {
         reset_rotation(mut m.browse)
         return .None

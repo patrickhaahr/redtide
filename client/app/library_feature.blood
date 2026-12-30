@@ -134,6 +134,7 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
                 wrapped_text(mut v, "state", status, columns, label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
             }
             feature_actions(m, mut v, tile, width)
+            track_buttons(m, mut v, tile.index, width)
             if !item.director.is_empty() && item.series.is_empty() {
                 wrapped_text(mut v, "director", "Directed by ${item.director}", columns, label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
             }
@@ -146,11 +147,7 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
                 }))
             }
             let audio = language_list(item.audio)
-            if !audio.is_empty() { wrapped_text(mut v, "audio", "Audio  $audio", columns, label(mut v, 14.0, ui.FACE_REGULAR, p.muted)) }
-            let subtitles = language_list(item.subtitles)
-            if !subtitles.is_empty() {
-                wrapped_text(mut v, "subtitles", "Subtitles  $subtitles", columns, label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
-            }
+            if !audio.is_empty() && !several(item.audio) { wrapped_text(mut v, "audio", "Audio  $audio", columns, label(mut v, 14.0, ui.FACE_REGULAR, p.muted)) }
         }
     }
 }

@@ -100,6 +100,9 @@ pub fn announcement(m: Model) -> str {
             if m.folders.roots.any({ root => !root.online }) { "Folder offline. Reconnect it and select Refresh." }
             else { "No MP4 or MKV videos found." }
         }
+        .Library if m.tracks is .Loading { .. } => "Loading tracks…"
+        .Library if m.tracks is .Failed { .. } => "Could not read the tracks in this file. Try again."
+        .Library if m.tracks is .Open { .. } => "Choose a track"
         .Library if m.library.items.is_empty() && m.library.indexing => "Still scanning. Select Refresh for updates."
         .Library if m.library.items.is_empty() => "Add videos to the server folder, then select Refresh."
         .Library if m.browse.tiles.is_empty() => {
@@ -209,6 +212,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         if !first_local && (can_browse(m) || m.session is .Unavailable) {
             v.stack(m.viewer_root, ui.Box { h: .Fill, align: .Center, style: base }) { mut v =>
                 catalog(m, mut v, width, pad)
+                track_dialog(m, mut v, width, height)
             }
             return
         }
