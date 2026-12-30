@@ -105,7 +105,7 @@ test "search, tabs and artwork fit phone and desktop and keep stable media IDs" 
         w.input_with(mut m, .Up { x: b.rect.x + 20.0, y: b.rect.y + 20.0 }, draw, on)
         assert m.browse.location is .Series { season: 2, .. }
         let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
-        let first = root.child("show-2-2-0").child("seasons").child("Season 1")
+        let first = root.child("show-2-2").child("seasons").child("Season 1")
         let .Some(box) = w.rect_of(first) else { assert false; return }
         if box.y + box.h > 640.0 {
             w.input_with(mut m, .Wheel { x: 150.0, y: 240.0, dy: 240.0 }, draw, on)
@@ -221,7 +221,7 @@ test "a show opens on its first regular season unless a special has progress" {
     assert m.browse.tiles[0].index == 0
 }
 
-test "opening a show brings an unfinished episode on a later page into view" {
+test "opening a show lists the seasons far enough to include an unfinished later episode" {
     let m = mixed_library()
     for i in 3..25u32 {
         m.library.items.push(protocol.Video {
@@ -232,7 +232,7 @@ test "opening a show brings an unfinished episode on a later page into view" {
     update_tiles(mut m.browse, m.library.items)
     send(mut m, .Series(m.browse.tiles[1].index))
     assert m.browse.page == 1
-    assert m.browse.tiles[23].index == 25
+    assert m.browse.tiles[23].index == 25 && loaded_tiles(m.browse) == 24
     send(mut m, .Back)
     assert m.browse.page == 0
 }

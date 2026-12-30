@@ -61,13 +61,13 @@ test "the title switches to a row per genre and each row opens that genre at eve
         send(mut s.m, .Filter(.Movies))
         settings_frame(mut s)
         let library = ui.key(s.m.viewer_root).child("library")
-        let title = library.child("videos-${s.m.browse.filter}-0---false").child("heading").child("view")
+        let title = library.child("videos-${s.m.browse.filter}---false").child("heading").child("view")
         let before = s.w.rect_of(title)
         settings_tap(mut s, title)
         assert s.m.browse.choosing && s.w.rect_of(title) == before
-        settings_tap(mut s, library.child("videos-${s.m.browse.filter}-0---false").child("heading").child("genres"))
+        settings_tap(mut s, library.child("videos-${s.m.browse.filter}---false").child("heading").child("genres"))
         assert genre_rows(s.m.browse) && !s.m.browse.choosing
-        let rows = library.child("videos-${s.m.browse.filter}-0---true")
+        let rows = library.child("videos-${s.m.browse.filter}---true")
         settings_tap(mut s, rows.index(0).child("section").child("all"))
         assert s.m.browse.genre == s.m.browse.genres[0] && s.m.browse.tiles.len() == 4
         s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)

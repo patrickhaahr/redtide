@@ -40,30 +40,6 @@ priv fn navigation_icon(p: Palette, mut v: ui.View<Msg>, key: str, text: str, ki
     }
 }
 
-priv fn pages(p: Palette, b: Browse, mut v: ui.View<Msg>) {
-    let total = (b.tiles.len() + PAGE_SIZE - 1) / PAGE_SIZE
-    if total < 2 || genre_rows(b) { return }
-    let edges = total > 3
-    let edge_width: f32 = if edges { 50.0 } else { 0.0 }
-    v.row("pages", ui.Box { align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
-        if b.page > 0 {
-            if edges { icon_button(p, mut v, "first", "First page", .First, .Page(0), false) }
-            icon_button(p, mut v, "prev", "Previous", .Left, .Page(b.page - 1), false)
-        } else {
-            v.spacer("start", .Fixed(44.0 + edge_width), .Fixed(44.0))
-        }
-        v.text_box("count", "${b.page + 1} / $total", .Fixed(88.0), .Hug, v.style(ui.Style {
-            font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center), color: .Some(p.muted)
-        }))
-        if b.page + 1 < total {
-            icon_button(p, mut v, "next", "Next", .Right, .Page(b.page + 1), false)
-            if edges { icon_button(p, mut v, "last", "Last page", .Last, .Page(total - 1), false) }
-        } else {
-            v.spacer("end", .Fixed(44.0 + edge_width), .Fixed(44.0))
-        }
-    }
-}
-
 priv fn search(p: Palette, query: str, mut v: ui.View<Msg>, width: f32, posters: bool = false) {
     let style = v.style(ui.Style {
         bg: .Some(p.field), border: .Some(p.edge.with_alpha(0.65))
@@ -227,7 +203,6 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
         return
     }
     let available = can_browse(m) && !m.library.items.is_empty()
-    let p = palette()
     let compact = v.height() < 460.0
     let roomy = content >= 700.0
     let inset: f32 = if compact { 4.0 } else if roomy { 16.0 } else { 8.0 }
@@ -258,14 +233,13 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
                 return
             }
             .Series { index, season, .. } => {
-                v.scroll("show-$index-$season-${m.browse.page}", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+                v.scroll(list_key(m.browse), ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
                     feature(m, mut v, Tile { index }, content)
                     cast_row(m, mut v, index, content)
                     episodes(m, mut v, season, content)
                 }
             }
         }
-        pages(p, m.browse, mut v)
     }
     if m.browse.header is .Profile { profile_menu(m, mut v, content, inset) }
 }

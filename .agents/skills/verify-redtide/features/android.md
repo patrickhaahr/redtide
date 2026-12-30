@@ -34,9 +34,9 @@ Run these checks on the APK after a Blood upgrade. The scene tests supply the re
 
 ## Thumbnail reuse
 
-Use the [cold library setup](library.md#mobile-web-scrolling) with full-size 480 × 720 posters. Count requests with a loopback proxy that logs only paths. Start on Home, open Movies and check that all 20 posters are ready without scrolling. On a fresh page, delay responses by two seconds, swipe several rows forward and immediately reverse direction. Let the page fill. Each successful cover should have one request.
+Use the [cold library setup](library.md#mobile-web-scrolling) with full-size 480 × 720 posters. Count requests with a loopback proxy that logs only paths. Start on Home, open Movies and check that the first 20 posters are ready without scrolling. On a fresh page, delay responses by two seconds, swipe several rows forward and immediately reverse direction. Let the covers fill in. Each successful cover should have one request.
 
-Visit page two, return to page one and record a full scroll down and back. Check the edges of the viewport frame by frame for brief placeholders, including the first six posters on the return trip. Visit six pages and return two pages. With small WebP files there should be no downloads on those two return visits. Android keeps up to 20 decoded thumbnails, 64 encoded thumbnails within 12 MiB and 16 MiB of renderer images. Older entries can be evicted. Verify that sign-out during a delayed load clears the gallery.
+Scroll past 40 titles, return to the top and record it. Check the edges of the viewport frame by frame for brief placeholders, including the first six posters on the return trip. Scroll through 120 titles and back over the last 40. With small WebP files the return should download nothing. Android keeps up to 20 decoded thumbnails, 64 encoded thumbnails within 12 MiB and 16 MiB of renderer images. Older entries can be evicted. Verify that sign-out during a delayed load clears the gallery.
 
 ## Gotchas
 

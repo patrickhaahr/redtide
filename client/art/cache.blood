@@ -232,7 +232,7 @@ pub fn update(mut cache: Cache, mut model: app.Model, host: u64, scene: ui.Scene
             if !surface.visible { continue }
             let id = app.art_id(model, surface.slot_id) ?? continue
             if !cache.visible.contains(id) { cache.visible.push(id) }
-            if cache.visible.len() == 24 { break }
+            if cache.visible.len() == 40 { break }
         }
     }
     let keep = ready && app.keep_artwork(model)

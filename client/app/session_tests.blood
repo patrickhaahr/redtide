@@ -276,20 +276,17 @@ test "the library can open the final film in a 2200-item catalog at phone width"
     let sh = ui.FakeShell {}
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     let root = ui.key("home").child("library")
-    let next = root.child("pages").child("next")
-    let .Some(box) = w.rect_of(next) else { assert false; return }
-    assert box.x + box.w <= 320.0 && box.y + box.h <= 480.0
-    w.input_with(mut m, .Activate { id: next }, draw, on)
-    assert m.browse.page == 1
+    assert w.surface(21).is_some() && w.surface(22).is_none()
+    for page in 1..110u64 {
+        assert !load_more(mut m, mut w)
+        w.input_with(mut m, .Wheel { x: 150.0, y: 240.0, dy: 100000.0 }, draw, on)
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        assert load_more(mut m, mut w) && m.browse.page == page
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    }
+    w.input_with(mut m, .Wheel { x: 150.0, y: 240.0, dy: 100000.0 }, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut m, .Activate { id: root.child("pages").child("last") }, draw, on)
-    assert m.browse.page == 109
-    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
-    assert w.rect_of(next) is .None
-    let .Some(last) = w.surface(2201) else { assert false; return }
-    assert !last.visible
-    w.input_with(mut m, .Wheel { x: 150.0, y: 240.0, dy: 3000.0 }, draw, on)
-    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert !load_more(mut m, mut w) && w.surface(2202).is_none()
     let .Some(art) = w.surface(2201) else { assert false; return }
     assert art.visible
     let x = art.rect.x + 30.0

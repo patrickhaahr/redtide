@@ -92,14 +92,24 @@ test "phone prefetch fills one page, honours visible priority and recovers evict
         let shell = ui.FakeShell {}
         let pixels = image.jpeg_encode(image.Image { w: 12, h: 12, pixels: Vec.filled<u8>(12 * 12 * 4, 225) }, 90)?
         let deadline = std.sys.Clock.now() + 5_000_000_000
+        let _ = scene.step_with(model, mut shell, ui.OutlineText {}, app.draw)
+        while app.load_more(mut model, mut scene) { let _ = scene.step_with(model, mut shell, ui.OutlineText {}, app.draw) }
+        let .Some(top) = scene.surface(2) else { assert false; return }
+        let .Some(second) = scene.surface(4) else { assert false; return }
+        let pitch = second.rect.y - top.rect.y
         for turn in 0..4u64 {
             let page = turn % 3
-            let _ = app.on(mut model, .Page(page), .new())
-            scene.invalidate()
-            let _ = scene.step_with(model, mut shell, ui.OutlineText {}, app.draw)
+            for _ in 0..3u64 {
+                let .Some(now) = scene.surface(2) else { assert false; return }
+                let dy = now.rect.y - top.rect.y + pitch * 10.0 * page.to_f32()
+                if dy != 0.0 { scene.input_with(mut model, .Wheel { x: 150.0, y: 440.0, dy }, app.draw, app.on) }
+                scene.invalidate()
+                let _ = scene.step_with(model, mut shell, ui.OutlineText {}, app.draw)
+                while app.load_more(mut model, mut scene) { let _ = scene.step_with(model, mut shell, ui.OutlineText {}, app.draw) }
+            }
             let _ = update(mut cache, mut model, 1, scene, "first")
-            assert cache.visible.len() == 4
-            for id in cache.visible { assert cache.loaders.any({ loader => loader.load == .Fetching(id) }) }
+            assert cache.visible.len() == 6
+            for loader in cache.loaders { assert loader.load is .Fetching(id) && cache.visible.contains(id) }
             let lines: Vec<str> = []
             while pending(cache) && std.sys.Clock.now() < deadline {
                 let _ = update(mut cache, mut model, 1, scene, "first")

@@ -214,8 +214,7 @@ priv fn episodes(m: Model, mut v: ui.View<Msg>, season: u32, content: f32) {
             break
         }
     }
-    let first = m.browse.page * PAGE_SIZE
-    for i in first..std.num.min(first + PAGE_SIZE, m.browse.tiles.len()) {
+    for i in 0..loaded_tiles(m.browse) {
         episode_row(m, mut v, m.browse.tiles[i].index, content)
     }
 }

@@ -42,6 +42,7 @@ pub struct FeatureInput {
 }
 
 pub fn rotate_feature(mut m: Model, mut scene: ui.Scene<Msg>, now_ns: u64, input: FeatureInput = FeatureInput {}) -> Option<u64> {
+    if load_more(mut m, mut scene, input.root) { return .Some(now_ns) }
     let home = input.root.child(m.viewer_root).child("library").child("home")
     if m.browse.to_top {
         m.browse.to_top = false

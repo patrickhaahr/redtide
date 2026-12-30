@@ -46,9 +46,12 @@ pub fn place(m: Model) -> Option<Place> {
 
 pub fn travel(from: Place, to: Place) -> Travel {
     if from == to { return .Stay }
+    let grown = to.clone()
+    grown.page = from.page
+    if grown == from { return .Replace }
     if from.watching != 0 { return if to.watching != 0 { .Replace } else { .Leave } }
     if to.watching != 0 || from.settings != to.settings || from.editing != to.editing { return .Enter }
-    let typing = from.title == 0 && to.title == 0 && !from.query.is_empty() && !to.query.is_empty() && from.filter == to.filter && from.page == to.page
+    let typing = from.title == 0 && to.title == 0 && !from.query.is_empty() && !to.query.is_empty() && from.filter == to.filter
     let season = from.show && to.show && from.query == to.query
     if typing || season { .Replace } else { .Enter }
 }

@@ -170,11 +170,8 @@ priv fn grid(m: Model, mut v: ui.View<Msg>, content: f32) {
     let p = palette()
     let landscape = m.browse.filter is .Continue
     let columns = columns_for(content, landscape)
-    let first = m.browse.page * PAGE_SIZE
-    let last = std.num.min(first + PAGE_SIZE, m.browse.tiles.len())
-    let rows = (last - first + columns - 1) / columns
-    let key = "videos-${m.browse.filter}-${m.browse.page}-${m.browse.query}-${m.browse.genre}-${m.browse.grouped}"
-    v.scroll(key, ui.Box { h: .Fill, gap: if content < 560.0 { 12.0 } else { 20.0 } }) { mut v =>
+    let last = loaded_tiles(m.browse)
+    v.scroll(list_key(m.browse), ui.Box { h: .Fill, gap: if content < 560.0 { 12.0 } else { 20.0 } }) { mut v =>
         v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             if by_genre(m.browse) { view_title(p, m.browse, mut v, content) }
             else {
@@ -194,8 +191,8 @@ priv fn grid(m: Model, mut v: ui.View<Msg>, content: f32) {
             single_result(m, mut v, m.browse.tiles[0], content)
             return
         }
-        for row in 0..rows {
-            card_row(m, mut v, m.browse.tiles, first + columns * row, last, content, landscape)
+        for row in 0..(last + columns - 1) / columns {
+            card_row(m, mut v, m.browse.tiles, columns * row, last, content, landscape)
         }
     }
 }

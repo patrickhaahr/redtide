@@ -92,7 +92,7 @@ On a shared server, open a movie or series as an administrator and select the pe
 
 Redtide uses your selection first, then local artwork, an automatic match and finally a video frame. Backdrops prefer local fanart. For local artwork, use `poster.jpg`, `folder.png`, `cover.webp`, a matching filename such as `Orbit-poster.jpg`, or a relative NFO reference such as `<thumb aspect="poster">art/cover.jpg</thumb>`. Put series metadata in `tvshow.nfo`. Local images and media stay read-only. Redtide saves automatic matches, selections and uploads as 480 × 720 WebP images in SQLite. They are included in backups. Local artwork and video frames used as posters get WebP copies in the disk cache.
 
-Clients load visible covers first. Up to two background requests fill gaps on the current page. On Home, the client uses spare space in that 20-thumbnail budget for the first movies and shows. Signing out clears the client cache. Prefetching only contacts your Redtide server.
+Clients load visible covers first. Movies, Shows and episode lists grow by 20 as you scroll. Up to two background requests fetch the covers just ahead. On Home, they fetch the first movies and shows. Signing out clears the client cache. Prefetching only contacts your Redtide server.
 
 When upgrading a library with JPEG posters, update the desktop client and reinstall the [Android APK](#build-the-android-apk). Reload open browser tabs. The server converts saved covers in the background, even with lookup off. It keeps the original until conversion succeeds and retries on restart.
 

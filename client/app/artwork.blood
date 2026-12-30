@@ -123,9 +123,12 @@ pub fn thumbnail_page(m: Model, slots: [ui.engine.SurfacePlacement], mut page: V
         let slot = art_slot(m.browse.tiles[next].index, .Backdrop)
         if art_id(m, slot) is .Some(id) { page.push(id) }
     }
-    let limit = page.len() + PAGE_SIZE
+    let from = if home_screen(m.browse) { 0u64 } else { slots.find_index({ slot => slot.visible && slot.slot_id != LOGO_SLOT }) ?? return }
+    let shown = 0u64
+    for slot in slots { if slot.visible { shown += 1 } }
+    let limit = page.len() + std.num.max(PAGE_SIZE, shown + 8)
     let neighbors = 0u64
-    for slot in slots {
+    for slot in slots[from..] {
         if slot.slot_id / ART_BAND == NEIGHBOR_BAND && slot.slot_id != LOGO_SLOT {
             neighbors += 1
             continue
