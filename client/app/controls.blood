@@ -65,10 +65,10 @@ priv fn volume_slider(m: Model, mut v: ui.View<Msg>, width: f32) {
 priv fn cc_button(m: Model, mut v: ui.View<Msg>) {
     let p = palette()
     let on = m.options.subtitle != 0
-    v.col("cc", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, style: button_style(p, mut v, false) }) { mut v =>
+    v.col("cc", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: button_style(p, mut v, false) }) { mut v =>
         v.on_click(.Menu(.Subtitles))
         v.describe_click_label(if on { "Subtitles, on" } else { "Subtitles, off" })
-        v.text_box("label", "CC", .Fill, .Fixed(if on { 40.0 } else { 44.0 }), v.style(ui.Style {
+        v.text_box("label", "CC", .Fill, .Hug, v.style(ui.Style {
             font: ui.Font.aligned(16.0, ui.FACE_BOLD, .Center), color: .Some(if on { p.accent } else { p.ink })
         }))
         if on {
