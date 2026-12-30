@@ -20,4 +20,14 @@ Open the unpacked `index.html` from disk and drive every step with key codes: ar
 
 `client/web/link.sh` rewrites SIMD and other instructions that Chromium 68 lacks. `client/web/inter.woff2` has no `HVAR` table, which makes Chromium 68 space letters incorrectly.
 
+## Real TV
+
+With root SSH, forward the TV's port 9998 to reach the DevTools inspector of the running app. Profile there, because a desktop is far faster. Measure from a key press to the second animation frame.
+
+LG limits app graphics to 1920x1080 and shows video at full 4K. The package asks for 1920x1080. The page has a 1280x720 layout with a zoom of 1.5. A larger canvas looks no sharper and makes each key press take over a second.
+
+The TV plays Matroska and MP4 files directly when `info.tv` is true. Other files arrive as MPEG-TS, because webOS ends a fragmented MP4 stream after the part it has received. Let every playback check run past 20 seconds. Cover a direct file, a DTS file and burned subtitles.
+
+`luna-send -n 1` prints nothing over SSH. Use `luna-send -i` and stop it after the reply.
+
 A browser cannot verify hardware decoding, HDR, surround sound or TV memory limits. Report those separately after a check on a real TV.
