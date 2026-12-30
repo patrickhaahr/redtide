@@ -96,7 +96,7 @@ priv fn art_reply(req: http.Request, file: std.os.Fd, cache: ArtCache, identity:
 }
 
 priv fn artwork(req: http.Request, file: std.os.Fd, cache: ArtCache, item: storage.Stored, kind: Resource)
-    -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
+    -> media.Transfer needs { sql.Db, std.sys.Fs, std.sys.Process } {
     if !(kind is .Artwork) && !item.details.is_empty()
         && move catalog.cover(item.root, item.path, kind is .Poster, item.details) is .Some(cover) {
         defer std.sys.Fs.close_quiet(move cover)
@@ -105,11 +105,12 @@ priv fn artwork(req: http.Request, file: std.os.Fd, cache: ArtCache, item: stora
             && previews.image_source(header.view_of()) is .Some(source)
             && move art_reply(req, cover, cache, key, kind, source) is .Some(reply) { return move reply }
     }
+    if kind is .Backdrop && move (storage.backdrop(item.id) ?? .None) is .Some(bytes) { return poster_reply(move bytes) }
     art_reply(req, file, cache, item.identity, kind, .Video) ?? return status(404)
 }
 
 priv fn serve_item(req: http.Request, root: str, cache: ArtCache, item: storage.Stored, kind: Resource, probes: previews.ProbeCache)
-    -> media.Transfer needs { std.sys.Fs, std.sys.Process } {
+    -> media.Transfer needs { sql.Db, std.sys.Fs, std.sys.Process } {
     let mp4 = std.text.eq_ignore_ascii_case(std.path.extension(item.path) ?? "", "mp4")
     let content_type = if mp4 { "video/mp4" } else { "video/x-matroska" }
     let reply = media.open(req, root, item.path, content_type)

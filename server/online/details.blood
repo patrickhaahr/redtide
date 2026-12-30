@@ -122,6 +122,7 @@ priv fn read_title(document: std.json.DocNode, series: bool) -> Option<Title> {
         if !series { director = directors(credits) }
     }
     let poster = field(document, "poster_path")
+    let backdrop = field(document, "backdrop_path")
     let name = clean(field(document, if series { "name" } else { "title" }), 512)
     .Some(Title {
         id: "${if series { "tv" } else { "movie" }}/$id"
@@ -130,6 +131,7 @@ priv fn read_title(document: std.json.DocNode, series: bool) -> Option<Title> {
         info: storage.OnlineInfo {
             year, released: move released, description: clean(field(document, "overview"), 4096)
             rating: rating(document, "vote_average"), genres: names(document, "genres"), director: move director
+            backdrop: if image_path(backdrop) { move backdrop } else { "" }
             cast: std.text.join(people.map { person => person.name.clone() }, ", "), people: move people
         }
     })

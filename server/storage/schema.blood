@@ -104,6 +104,7 @@ priv fn schema() -> Vec<sql.Migration> {
         sql.Migration { version: 15, name: "media_facts", up: facts_schema() }
         sql.Migration { version: 16, name: "cast_portraits", up: people_schema() }
         sql.Migration { version: 17, name: "tmdb_titles", up: tmdb_schema() }
+        sql.Migration { version: 18, name: "tmdb_backdrops", up: backdrop_schema() }
     ]
 }
 

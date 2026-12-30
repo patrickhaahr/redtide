@@ -9,6 +9,7 @@ priv fn credited(photo: str, now: i64) -> OnlineInfo {
     info.people = film_cast(photo)
     info.cast = "Ada Reed, Ben Sol, Kit Moe"
     info.fetched = now
+    info.backdrop = "/orbit.jpg"
     move info
 }
 
@@ -61,6 +62,27 @@ test "online titles refresh after five months, survive an outage and replace onl
     }
 }
 
+test "a backdrop is fetched once per picture, renews after five months and a picture TMDB dropped is not retried" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        rescan([film()])?
+        let start = 1_800_000_000i64
+        let job = pending_lookups(start)?[0]
+        assert due_backdrops(start)?.is_empty()
+        assert save_lookup(job, .None, .Some(credited("/ada.jpg", start)), start, .Some(true))?
+        let id = job.subject.id
+        assert backdrop(id)?.is_none()
+        for bytes in [Vec.new<u8>(), [1u8, 2, 3]] {
+            let due = due_backdrops(start)?
+            assert due.len() == 1 && due[0].photo == "/orbit.jpg"
+            save_backdrop("/orbit.jpg", bytes, start)?
+            assert backdrop(id)?.is_some() == !bytes.is_empty()
+            assert due_backdrops(start + REFRESH)?.is_empty()
+            start += REFRESH + 1
+        }
+    }
+}
+
 test "a chosen TMDB poster renews in place while uploads never age" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
@@ -89,7 +111,9 @@ test "TMDB details, posters and photos older than six months expire but uploads 
             assert player_progress(id, 4321, false)?
             let job = Lookup { subject: poster_subject(id)? ?? fail sql.Error.NotFound, artwork: true, metadata: true, title_id: "movie/23" }
             assert save_lookup(job, .Some(matched_poster()), .Some(credited("/ada.jpg", saved)), saved, .Some(true))?
+            save_backdrop("/orbit.jpg", [1], saved)?
             expire_online()?
+            assert backdrop(id)?.is_some() == kept && sql"SELECT count(*) FROM backdrops".scalar<i64>()? == (if kept { 1 } else { 0 })
             let video = list(0)?[0]
             assert video.portraits.is_empty() != kept && video.cast.is_empty() != kept && video.description.is_empty() != kept
             assert portrait(11)?.is_some() == kept && poster(job.subject)?.is_some() == kept

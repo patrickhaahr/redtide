@@ -26,6 +26,9 @@ priv fn complete_webp(bytes: [u8]) -> bool {
 
 priv const PORTRAIT: str = "crop=iw:'min(ih,iw)':0:'(ih-oh)*0.2',scale=192:192:flags=lanczos,setsar=1,sidedata=mode=delete"
 
+priv const BACKDROP: str =
+    "scale=1280:720:force_original_aspect_ratio=increase:flags=lanczos,crop=1280:720,setsar=1,sidedata=mode=delete"
+
 priv fn artwork_args(path: Option<str>, poster: bool, source: Source, seek_ms: u64) -> Vec<str> {
     let width = if poster { 480u64 } else { 1280u64 }
     let filter = "crop='min(iw,ih*$width/720/sar)':'min(ih,iw*720/$width*sar)',scale=$width:720:flags=lanczos,setsar=1,sidedata=mode=delete"
@@ -57,6 +60,10 @@ priv fn artwork_args(path: Option<str>, poster: bool, source: Source, seek_ms: u
 
 pub fn poster_image(bytes: [u8], timeout_ns: u64 = ARTWORK_TIMEOUT) -> Option<Vec<u8>> needs { std.sys.Process } {
     webp_image(bytes, timeout_ns, .None)
+}
+
+pub fn backdrop_image(bytes: [u8]) -> Option<Vec<u8>> needs { std.sys.Process } {
+    webp_image(bytes, ARTWORK_TIMEOUT, .Some(BACKDROP))
 }
 
 pub fn portrait_image(bytes: [u8], timeout_ns: u64 = ARTWORK_TIMEOUT) -> Option<Vec<u8>> needs { std.sys.Process } {

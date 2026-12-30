@@ -61,6 +61,7 @@ pub struct OnlineInfo {
     pub year: u32 = 0
     pub genres: str = ""
     pub director: str = ""
+    pub backdrop: str = ""
     pub people: Vec<Person> = []
     pub fetched: i64 = 0
     pub episodes: Vec<EpisodeInfo> = []

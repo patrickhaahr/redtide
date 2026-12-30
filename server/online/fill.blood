@@ -88,6 +88,14 @@ pub fn fill(requested: std.sync.Atomic<bool>, forced: Option<bool>, notify: (i64
                 }
                 std.tasks.sleep(std.time.millis(if failures == 0 { 700 } else { 5000 })) ?? return
             }
+            for item in storage.due_backdrops(now()) ?? [] {
+                if failures >= 3 || !active(forced) { break }
+                if download_backdrop(item.photo) is .Some(bytes) {
+                    failures = 0
+                    storage.save_backdrop(item.photo, bytes, now()) ?? ()
+                } else { failures += 1 }
+                std.tasks.sleep(std.time.millis(200)) ?? return
+            }
             for item in storage.aging_choices(now()) ?? [] {
                 if failures >= 3 || refresh_choice(item, forced) is .Stopped { break }
                 std.tasks.sleep(std.time.millis(700)) ?? return

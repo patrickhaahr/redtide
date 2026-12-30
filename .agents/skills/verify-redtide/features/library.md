@@ -36,6 +36,8 @@ As ava, check **Settings → Server → Posters and metadata**. Enable it and ch
 
 For the TMDB upgrade, start the new server on a version 16 library with earlier matches. Old details and covers stay visible until `title_id` changes from `tt…` to `movie/…` or `tv/…`. Set `checked` back 151 days on a selected poster and expect a refetch with lookup on. Set it back 181 days with lookup off, restart, and expect the automatic cover. An uploaded poster of the same age survives.
 
+Backdrops download in the background after details. Check `select photo,length(bytes) from backdrops`, then that `/api/backdrop/{id}` returns `image/webp` at 1280 × 720 for a matched title, the same image for each episode of a series, local fanart when present, and a JPEG video frame for an unmatched title.
+
 Hold the initial poster details request, enter a different title and submit Search. Release the request and confirm the search uses the typed query. Hold a selection request and verify the preview takes the place of the old cover immediately. Return a 409 and check that the original cover and choices are restored. Retry the choice and confirm it persists. The selected preview should stay visible without a second image request. Unrelated covers and episode frames should still be cached. For series artwork, compare the saved images for two episodes as the other viewer.
 
 ## Mobile web scrolling

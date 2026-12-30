@@ -86,13 +86,13 @@ Redtide reads local NFO fields including title, plot, date, season, episode, cas
 
 [Online lookup](INSTALL.md#online-posters) starts off. Desktop and new servers each ask once during setup. Change it in **Manage local folders** on desktop or **Account settings → Server** as an administrator.
 
-When enabled, Redtide fills missing posters, plots, cast, genres, directors, TMDB user scores and dates from TMDB, and shows cast photos. Local files and edits take priority. With lookup off, saved results last [up to six months](INSTALL.md#online-posters).
+When enabled, Redtide fills missing posters, backdrops, plots, cast, genres, directors, TMDB user scores and dates from TMDB, and shows cast photos. Local files and edits take priority. With lookup off, saved results last [up to six months](INSTALL.md#online-posters).
 
 On a shared server, open a movie or series as an administrator and select the pencil. Search [TMDB](https://www.themoviedb.org) by title or IMDb ID, then select a preview to save it. In a desktop or mobile browser, **Upload image** also accepts JPEG, PNG or WebP up to 8 MiB. A change applies to all viewers and the entire series. **Restore default** removes your choice. Refresh other clients to see it.
 
-Redtide uses your selection first, then local artwork, an automatic match and finally a frame from the video. For local artwork, use `poster.jpg`, `folder.png`, `cover.webp`, a matching filename such as `Orbit-poster.jpg`, or a relative NFO reference such as `<thumb aspect="poster">art/cover.jpg</thumb>`. Put series metadata in `tvshow.nfo`. Local images and media stay read-only. Redtide saves automatic matches, selections and uploads as 480 × 720 WebP images in SQLite. They are included in backups. Local artwork and video frames used as posters get WebP copies in the disk cache.
+Redtide uses your selection first, then local artwork, an automatic match and finally a video frame. Backdrops prefer local fanart. For local artwork, use `poster.jpg`, `folder.png`, `cover.webp`, a matching filename such as `Orbit-poster.jpg`, or a relative NFO reference such as `<thumb aspect="poster">art/cover.jpg</thumb>`. Put series metadata in `tvshow.nfo`. Local images and media stay read-only. Redtide saves automatic matches, selections and uploads as 480 × 720 WebP images in SQLite. They are included in backups. Local artwork and video frames used as posters get WebP copies in the disk cache.
 
-Clients load visible covers first. Up to two background requests fill gaps on the current page. On Home, the client uses spare space in that 20-thumbnail budget for the first movies and shows. Recent covers stay in memory while you browse. Signing out clears the client cache. Prefetching only contacts your Redtide server.
+Clients load visible covers first. Up to two background requests fill gaps on the current page. On Home, the client uses spare space in that 20-thumbnail budget for the first movies and shows. Signing out clears the client cache. Prefetching only contacts your Redtide server.
 
 When upgrading a library with JPEG posters, update the desktop client and reinstall the [Android APK](#build-the-android-apk). Reload open browser tabs. The server converts saved covers in the background, even with lookup off. It keeps the original until conversion succeeds and retries on restart.
 

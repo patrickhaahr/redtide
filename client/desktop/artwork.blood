@@ -41,6 +41,7 @@ fn picture(root: str, id: i64) -> Option<Vec<u8>> needs { sql.Db, std.sys.Fs, st
             && previews.image_source(header.view_of()) is .Some(source)
             && move rendered(root, kind, cover, stamp, source) is .Some(bytes) { return .Some(move bytes) }
     }
+    if kind is .Backdrop && move (storage.backdrop(key) ?? .None) is .Some(bytes) { return .Some(move bytes) }
     let file = catalog.open_video(item) ?? return .None
     defer std.sys.Fs.close_quiet(move file)
     rendered(root, kind, file, item.identity, .Video)

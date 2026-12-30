@@ -59,7 +59,7 @@ Redtide sends the movie or series title and year to [TMDB](https://www.themovied
 
 SQLite stores matched details and WebP posters separately from local edits. Missing episode names and plots can come from the matching season and episode. Local metadata and artwork keep priority. New episodes can trigger an immediate check. Redtide retries incomplete results and misses on a scan after seven days, or sooner if a title, year or ID changes. Turning lookup off stops new automatic requests. Manual poster searches still contact TMDB.
 
-TMDB's terms limit caching to six months. With lookup on, Redtide renews details, covers and posters chosen from TMDB after five months. Anything not renewed is deleted at six months. Uploaded posters and local files never expire. After an upgrade from a version that used another provider, earlier details and covers stay until TMDB replaces them.
+TMDB's terms limit caching to six months. With lookup on, Redtide renews details, covers, backdrops and posters chosen from TMDB after five months. Anything not renewed is deleted at six months. Uploaded posters and local files never expire. After an upgrade from a version that used another provider, earlier details and covers stay until TMDB replaces them.
 
 Check the pencil, labelled **Edit poster**, on a movie and a series as an administrator. [Poster controls and file formats](README.md#posters)
 

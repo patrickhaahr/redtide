@@ -117,6 +117,12 @@ pub fn download_poster(path: str, move blank: storage.Poster, deadline: u64) -> 
     .Found(move blank)
 }
 
+priv fn download_backdrop(path: str) -> Option<Vec<u8>> needs { std.sys.Process, std.sys.Clock } {
+    if !image_path(path) { return .Some([]) }
+    let bytes = remote_get("$TMDB_IMAGES/w1280$path", 8_388_608, std.sys.Clock.now().saturating_add(10_000_000_000)) ?? return .None
+    .Some(previews.backdrop_image(bytes.view_of()) ?? [])
+}
+
 pub fn choice(item: Candidate, series: bool, deadline: u64) -> Lookup needs { std.sys.Process, std.sys.Clock } {
     let label = if item.item.year == 0 { item.item.title.clone() } else { "${item.item.title} (${item.item.year})" }
     let title_id = protocol.title_id(item.item.tmdb, series)

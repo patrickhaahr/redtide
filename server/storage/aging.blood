@@ -44,6 +44,7 @@ pub fn renew_choice(item: Choice, image: Poster, now: i64) needs { sql.Db } fail
 
 pub fn expire_online() needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM portraits WHERE checked < unixepoch() - $EXPIRY".exec()?
+    let _ = sql"DELETE FROM backdrops WHERE checked < unixepoch() - $EXPIRY".exec()?
     let _ = sql"""
         DELETE FROM posters WHERE instr(title_id, '/') > 0 AND length(bytes) > 0 AND checked < unixepoch() - $EXPIRY
     """.exec()?

@@ -1,0 +1,34 @@
+namespace storage
+
+priv fn backdrop_schema() -> str {
+    """
+        CREATE TABLE backdrops (
+            photo TEXT PRIMARY KEY NOT NULL,
+            checked INTEGER NOT NULL,
+            bytes BLOB NOT NULL
+        );
+    """
+}
+
+@derive(sql.Row)
+pub struct Backdrop {
+    pub photo: str
+}
+
+pub fn due_backdrops(now: i64) -> Vec<Backdrop> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT DISTINCT wanted.photo FROM (
+            SELECT json_extract(nullif(details, ''), '$.backdrop') AS photo FROM online_metadata
+        ) wanted LEFT JOIN backdrops USING (photo)
+        WHERE wanted.photo != '' AND (backdrops.checked IS NULL OR backdrops.checked < $now - $REFRESH)
+    """.query_as<Backdrop>()?
+}
+
+pub fn save_backdrop(photo: str, bytes: Vec<u8>, now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT OR REPLACE INTO backdrops VALUES ($photo, $now, $bytes)".exec()?
+}
+
+pub fn backdrop(id: i64) -> Option<Vec<u8>> needs { sql.Db } fails { sql.Error } {
+    let info = current_info(id)? ?? return .None
+    sql"SELECT bytes FROM backdrops WHERE photo = ${info.backdrop} AND length(bytes) > 0".scalar_opt<Vec<u8>>()?
+}
