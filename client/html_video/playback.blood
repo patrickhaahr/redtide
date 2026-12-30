@@ -53,9 +53,10 @@ pub fn Video.select_audio(video: Video, mut js: browser.Scope, position: u32) ne
     if tracks == browser.UNDEFINED { return }
     let count = js.read(tracks, c"length").to_u32()
     if position >= count { return }
+    let array = js.global(c"Array")
+    let list = js.call(array, c"from", [tracks])
     for i in 0..count {
-        let index = js.number(i.to_f64())
-        let track = js.call(tracks, c"item", [index])
+        let track = js.call(list, c"shift", [])
         let enabled = if i == position { browser.TRUE } else { browser.FALSE }
         if js.get(track, c"enabled") != enabled { js.set(track, c"enabled", enabled) }
     }

@@ -28,6 +28,8 @@ LG limits app graphics to 1920x1080 and shows video at full 4K. The package asks
 
 The TV plays Matroska and MP4 files directly when `info.tv` is true. Other files arrive as MPEG-TS, because webOS ends a fragmented MP4 stream after the part it has received. Let every playback check run past 20 seconds. Cover a direct file, a DTS file and burned subtitles.
 
+The `audioTracks` list has no `item()`, so index it. After playback starts, press Back once. A dead Back key means the page crashed.
+
 `luna-send -n 1` prints nothing over SSH. Use `luna-send -i` and stop it after the reply.
 
 A browser cannot verify hardware decoding, HDR, surround sound or TV memory limits. Report those separately after a check on a real TV.
