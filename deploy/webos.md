@@ -4,7 +4,7 @@ The Redtide server is also a [Homebrew Channel](https://www.webosbrew.org) repos
 
 ## Serve it over HTTPS
 
-Put Redtide behind a reverse proxy with a certificate from a public authority such as Let's Encrypt. TVs reject private and self-signed certificates. The proxy must pass `Host` and `X-Forwarded-Proto`, stream media without buffering and allow uploads of 8 MiB. The TV must be able to resolve and reach the address. LG TVs have no dependable Tailscale client.
+Put Redtide behind a reverse proxy with a certificate from a public authority such as Let's Encrypt. TVs reject private and self-signed certificates. The certificate needs a P-256 or RSA key, because Homebrew Channel on webOS 6 can't download from a server with a P-384 key. The proxy must pass `Host` and `X-Forwarded-Proto`, stream media without buffering and allow uploads of 8 MiB. The TV must be able to resolve and reach the address. LG TVs have no dependable Tailscale client.
 
 Check the repository from a machine on the same network as the TV. Replace the address with yours.
 
