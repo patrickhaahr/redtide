@@ -1,0 +1,54 @@
+namespace webos
+
+priv fn text(bytes: [u8]) -> str {
+    let copy: Vec<u8> = []
+    copy.push_bytes(bytes)
+    std.bytes.Bytes.into_str_lossy(std.bytes.Bytes.from_vec(move copy))
+}
+
+priv fn number(text: str) -> u64 { std.num.parse_u64(text.trim()) ?? 0 }
+
+test "every package lists each part with its exact size and the repository names its hash" {
+    for size in [0u64, 1, 2, 511, 512, 513, 4095] {
+        for host in ["https://redtide.example", "http://10.0.0.2:8787", "http://[fd00::1]:8787"] {
+            let filler: Vec<u8> = []
+            for i in 0..size { filler.push((i * 31 % 251).to_u8()) }
+            let ipk = package(Assets { page: filler.clone(), icon: filler.clone(), large_icon: filler.clone() }, host)?
+            assert text(ipk[0..8]) == "!<arch>\n"
+            let at = 8u64
+            let names: Vec<str> = []
+            while at < ipk.len() {
+                let header = text(ipk[at..at + 60])
+                assert header[58..60] == "`\n"
+                assert number(header[16..28]) > 0
+                names.push(header[0..16].trim().clone())
+                let length = number(header[48..58])
+                if names.len() > 1 {
+                    let archive = std.compress.gzip.decompress(ipk[at + 60..at + 60 + length], 1048576)?
+                    assert archive.len() % 512 == 0
+                    if names.len() == 3 {
+                        assert text(archive).contains("const server = \"$host\";")
+                    }
+                }
+                at += 60 + length + length % 2
+            }
+            assert at == ipk.len()
+            assert names == ["debian-binary", "control.tar.gz", "data.tar.gz"]
+            let listing = repository(ipk, host)
+            assert listing.contains("\"sha256\":\"${std.enc.hex_32(std.crypto.sha256(ipk))}\"")
+            assert listing.contains("\"ipkUrl\":\"$host/webos.ipk\"")
+        }
+    }
+}
+
+test "a host with any character outside a network address is refused" {
+    for c in 0..128u32 {
+        let byte = c.to_u8()
+        let allowed = std.text.is_ascii_alnum(byte) || ".-:[]".contains(text([byte]))
+        let host: Vec<u8> = []
+        host.push_str("tv")
+        host.push(byte)
+        host.push_str("example")
+        assert valid_host(text(host)) == allowed
+    }
+}

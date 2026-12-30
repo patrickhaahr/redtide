@@ -1,0 +1,23 @@
+# LG webOS
+
+## Sub-features
+
+Homebrew Channel repository, generated package, startup page, remote navigation and support for old Chromium.
+
+## How to get to it (user POV)
+
+Follow [the TV guide](../../../../deploy/webos.md). Open Redtide on the TV, sign in with the remote, play a title, seek, choose subtitles and press Back until the app closes.
+
+## Package
+
+Fetch `/webos.json` and `/webos.ipk` with `Host` and `X-Forwarded-Proto: https`. Compare the SHA-256. Run `ares-package -i` from `@webos-tools/cli` on the package. Unpack it and check that `server.js` holds the HTTPS address. Dates before 1980 fail to install on webOS 5.
+
+## Old browsers
+
+webOS 5, 6 and 22 use Chromium 68, 79 and 87. Chromium snapshots of these versions run headless and accept DevTools input. Set a user agent containing `Web0S` to enable remote control. Serve over HTTPS, because session cookies are `Secure`. Snapshots lack H.264, so substitute a VP9 copy for `/api/play/` responses.
+
+Open the unpacked `index.html` from disk and drive every step with key codes: arrows 37 to 40, OK 13, Back 461, Play 415, Pause 19, Stop 413, Rewind 412 and Fast forward 417. After each step read the focused label. Opening a title should focus Play or Resume. Back should restore the item it came from. At the first screen it should call `PalmSystem.platformBack`. Hide the document during playback and expect a pause.
+
+`client/web/link.sh` rewrites SIMD and other instructions that Chromium 68 lacks. `client/web/inter.woff2` has no `HVAR` table, which makes Chromium 68 space letters incorrectly.
+
+A browser cannot verify hardware decoding, HDR, surround sound or TV memory limits. Report those separately after a check on a real TV.

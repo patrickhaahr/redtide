@@ -1,0 +1,5 @@
+Package {
+    name: "webos"
+    caps: []
+    deps: [Dep { name: "tar", source: .Blood }]
+}

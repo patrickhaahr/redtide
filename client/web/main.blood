@@ -44,6 +44,8 @@ struct State {
     tuning: u32 = 0
     trail: Vec<app.Place> = []
     at: u64 = 0
+    remote_control: bool = false
+    remote: Remote = Remote {}
 }
 
 priv const DETACHED: u32 = 0
@@ -156,6 +158,11 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     js.set(controls, c"onsubmit", s.listener)
     js.set(controls, c"onwheel", s.listener)
     let navigator = js.global(c"navigator")
+    s.remote_control = js.read_text(navigator, c"userAgent").contains("Web0S")
+    if s.remote_control {
+        let root = js.get(doc, c"documentElement")
+        js.set_text(root, c"className", "remote")
+    }
     if js.read(navigator, c"maxTouchPoints") > 0.0 {
         s.touch = .Some(Scroll {})
         let scroller = js.element("scroller")
@@ -211,7 +218,7 @@ priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64, rotation: Opt
     }
     let picker_due: Option<f64> = if s.picker is .Some(picker) { .Some(picker.deadline) } else { .None }
     let feature: Option<f64> = if rotation is .Some(ns) { .Some(ns.to_f64() / 1000000.0) } else { .None }
-    for due in [s.playback.deadline(), picker_due, feature] {
+    for due in [s.playback.deadline(), picker_due, feature, s.remote.rest_at] {
         let .Some(due_ms) = due else { continue }
         let wait = std.num.max(1.0, due_ms - browser.Host.now())
         delay = if delay == 0.0 { wait } else { std.num.min(delay, wait) }
@@ -266,6 +273,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         s.page_art.clear()
         app.exit(mut s.model)
     }
+    rest(mut s, mut js)
     let rotation = rotate(mut s, mut js)
     let _ = step(mut s, ui.engine.EV_TICK, 0, 0, 0)
     perform(mut s, mut js, handle, leaving)
@@ -274,6 +282,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
     paint(mut js, s.surface, s.renderer, s.width, s.height, s.scale)
     presentation(mut s, mut js)
     controls(mut s, mut js, focus)
+    walk(mut s, mut js)
     sync_scroll(mut s, mut js, kind == SCROLLED)
     schedule(mut s, mut js, handle, rotation)
 }

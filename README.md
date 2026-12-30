@@ -1,12 +1,12 @@
 # Redtide
 
-Redtide plays movies and TV shows from folders on your Linux desktop. Choose a folder, browse posters and seasons, and pick up where you left off. You can also [run a private server](#install-redtide) to share a library across a browser, Linux and Android. Each server account gets its own history and preferences.
+Redtide plays movies and TV shows from folders on your Linux desktop. Choose a folder, browse posters and seasons, and pick up where you left off. You can also [run a private server](#install-redtide) to share a library across a browser, Linux, Android and [LG TVs](deploy/webos.md). Each server account gets its own history and preferences.
 
 The server, clients and browser bindings are written in [Blood](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). All clients share the `pkg/ui` screens and player state. The WebAssembly build uses Emscripten's generated JavaScript runtime and Blood's upstream renderer. Native clients use libmpv. Redtide has no handwritten JavaScript, Java, Kotlin or C.
 
 ## Watch local folders
 
-On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-only) and select **Choose folder**. Open a directory or paste a path, then choose **Add this folder**. For a first look, try the [fictional Pulse library](design/README.md).
+On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-only) and select **Choose folder**. Open a directory or paste a path, then choose **Add this folder**. Or try the [fictional Pulse library](design/README.md).
 
 - Select the folder icon at the top right to edit locations or autoplay. Redtide scans at launch. Select **Scan folders** there after adding files or reconnecting a drive. Removing a folder keeps your files and history.
 - Local playback needs no account or server. Redtide reads [artwork and NFO files](#media-and-data), searches titles, cast and genres, and uses video frames for missing artwork. Optional [online lookup](#posters) starts off.
@@ -142,7 +142,7 @@ with-env {
 }
 ```
 
-The build tests the Blood keyboard and touch scrolling, packages the `pkg/ui/android` NativeActivity host with [libmpv](mobile/android/NOTICE), and signs and verifies `out/redtide.apk`. It targets ARM64 devices with Android 11 or later and Vulkan 1.1. The phone and emulator builds use the same staged workspace and signing key. Build them one at a time.
+The build tests the Blood keyboard and touch scrolling, packages the `pkg/ui/android` NativeActivity host with [libmpv](mobile/android/NOTICE), and signs and verifies `out/redtide.apk`. It targets ARM64, Android 11 or later and Vulkan 1.1. The phone and emulator builds use the same staged workspace and signing key. Build them one at a time.
 
 Flick the library to keep scrolling after you lift your finger. Touch the list to stop it without opening a title, or hold still briefly before lifting for precise placement. The on-screen keyboard includes English and Danish letters.
 

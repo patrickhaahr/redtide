@@ -70,6 +70,7 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
             "/icon-192.png" | "/icon-512.png" => return .Static(media.open(req, web_root, path[1..], "image/png"))
             "/tmdb.webp" => return .Static(media.open(req, web_root, path[1..], "image/webp"))
             "/inter.woff2" => return .Static(media.open(req, web_root, path[1..], "font/woff2"))
+            "/webos.json" | "/webos.ipk" => return webos_app(req, web_root, path == "/webos.ipk")
             "/redtide.js" | "/renderer.js" | "/ui.wgsl" | "/LICENSE.blood-ui" | "/LICENSE.inter" => {
                 return .Static(media.open(req, web_root, path[1..]))
             }

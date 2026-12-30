@@ -9,5 +9,6 @@ Use the [launch and doctor](../SKILL.md) before driving a server journey. Each j
 - [Metadata plugins](plugins.md) covers activation, NFO priority, isolated failures and restart.
 - [Recovery](recovery.md) covers snapshots, restart and migration.
 - [Android](android.md) covers APK packaging, backgrounding and HTTPS.
+- [LG webOS](webos.md) covers the Homebrew Channel package, remote control and old Chromium.
 - [Performance](performance.md) measures competing streams, artwork, native playback and idle work.
 - [Native Nix](nix.md) covers the standalone package, desktop launcher and NixOS user service.

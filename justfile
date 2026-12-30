@@ -38,10 +38,13 @@ desktop: deps
 web: deps
     mkdir -p out/web
     BLOOD_WASM_LD="$REDTIDE_WEB_LINKER" EM_CACHE="$PWD/.devenv/emcache" blood build web --cdylib --target wasm32-unknown-unknown -o out/web/redtide.js
-    cd "$BLOOD_SOURCE/pkg/ui/web/js" && esbuild render.js --bundle --format=iife --global-name=BloodRenderer --define:import.meta.url=location.href --outfile="$OLDPWD/out/web/renderer.js"
+    cd "$BLOOD_SOURCE/pkg/ui/web/js" && esbuild render.js --bundle --format=iife --target=chrome68 --global-name=BloodRenderer --define:import.meta.url=location.href --outfile="$OLDPWD/out/web/renderer.js"
     sed -i 's/{s}px system-ui,sans-serif/{s}px Inter,Arial,sans-serif/g' out/web/renderer.js
     install -m644 "$BLOOD_SOURCE/pkg/ui/linux/shaders.wgsl.inc" out/web/ui.wgsl
     install -m644 client/web/{index.html,LICENSE.blood-ui,LICENSE.inter,inter.woff2,app.webmanifest,icon-192.png,icon-512.png,tmdb.webp} out/web/
+    install -m644 client/webos/index.html out/web/webos.html
+    install -m644 client/webos/icon.png out/web/webos-icon.png
+    install -m644 client/webos/icon-large.png out/web/webos-icon-large.png
 
 android: deps
     bash mobile/android/build.sh
@@ -59,7 +62,7 @@ deploy:
     nix-store --realise "$REDTIDE_RUNTIME" --add-root "$HOME/.local/share/redtide/runtime"
     install -m700 out/redtide-server "$HOME/.local/share/redtide/out/"
     install -Dm600 out/plugins/release-details.wasm "$HOME/.local/share/redtide/out/plugins/release-details.wasm"
-    install -m600 out/web/{index.html,redtide.js,renderer.js,ui.wgsl,LICENSE.blood-ui,LICENSE.inter,inter.woff2,app.webmanifest,icon-192.png,icon-512.png,tmdb.webp} "$HOME/.local/share/redtide/out/web/"
+    install -m600 out/web/{index.html,redtide.js,renderer.js,ui.wgsl,LICENSE.blood-ui,LICENSE.inter,inter.woff2,app.webmanifest,icon-192.png,icon-512.png,tmdb.webp,webos.html,webos-icon.png,webos-icon-large.png} "$HOME/.local/share/redtide/out/web/"
     if test -f out/redtide.apk; then install -m600 out/redtide.apk "$HOME/.local/share/redtide/out/"; fi
     install -m644 deploy/redtide.service "$HOME/.config/systemd/user/"
     systemctl --user daemon-reload

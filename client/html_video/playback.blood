@@ -66,7 +66,7 @@ pub fn Video.configure(video: Video, mut js: browser.Scope, volume: u32, muted: 
     js.set_number(video.element, c"volume", std.num.min(volume, 100u32).to_f64() / 100.0)
     let rate = speed.to_f64() / 100.0
     js.set_number(video.element, c"defaultPlaybackRate", rate)
-    js.set_number(video.element, c"playbackRate", rate)
+    if js.read(video.element, c"playbackRate") != rate { js.set_number(video.element, c"playbackRate", rate) }
 }
 
 priv fn clock(video: Video, mut js: browser.Scope) -> Option<(u64, u64)> needs { browser.Host } {

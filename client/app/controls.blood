@@ -3,6 +3,18 @@ namespace app
 @derive(Copy, Eq)
 pub enum Menu { Closed, Playback, Audio, Subtitles, Look, Speed, Quality }
 
+pub fn show_controls(mut m: Model) -> bool {
+    let hidden = m.controls is .Hidden
+    m.controls = .Visible
+    hidden
+}
+
+pub fn hide_controls(mut m: Model) -> bool {
+    if !(m.status is .Playing) || !(m.menu is .Closed) || m.controls is .Hidden { return false }
+    m.controls = .Hidden
+    true
+}
+
 priv fn shortcuts(m: Model, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Escape)
     if !active(m.status) { return }

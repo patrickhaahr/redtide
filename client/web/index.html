@@ -15,21 +15,21 @@
   @font-face { font-family: Inter; font-weight: 100 900; src: url(/inter.woff2) format("woff2"); font-display: swap }
   :root { color-scheme: dark; font: 16px Inter, Arial, sans-serif; --page: #09090b; background: var(--page); color: #fafafa; --accent: #ff515b }
   body { margin: 0; overflow: hidden }
-  #viewport { position: fixed; inset: 0; height: 100dvh; box-sizing: border-box; overflow: auto; overscroll-behavior: contain;
+  #viewport { position: fixed; top: 0; right: 0; bottom: 0; left: 0; height: 100%; height: 100dvh; box-sizing: border-box; overflow: auto; overscroll-behavior: contain;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
   main { position: relative; height: 100%; min-height: 250px; overflow: hidden; user-select: none; -webkit-user-select: none }
   canvas, img, video { position: absolute; pointer-events: none }
-  canvas { inset: 0; width: 100%; height: 100% }
-  #art { position: absolute; inset: 0; pointer-events: none; z-index: 1 }
+  canvas { top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100% }
+  #art { position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; z-index: 1 }
   img, #art canvas { object-fit: cover; z-index: 1 }
   #overlay, #overlay-labels { z-index: 2 }
   #logo { object-fit: contain }
-  #art:not(.featured) img[src^="/api/backdrop/"] { mask-image: linear-gradient(to top, transparent, black 36%) }
+  #art:not(.featured) img[src^="/api/backdrop/"] { -webkit-mask-image: linear-gradient(to top, transparent, black 36%); mask-image: linear-gradient(to top, transparent, black 36%) }
   @media (min-width: 760px), (min-width: 600px) and (max-height: 459px) {
-    #art:not(.featured) img[src^="/api/backdrop/"] { mask-image: linear-gradient(to right, transparent, black 44%), linear-gradient(to top, transparent, black 36%); mask-composite: intersect }
+    #art:not(.featured) img[src^="/api/backdrop/"] { -webkit-mask-image: linear-gradient(to right, transparent, black 44%), linear-gradient(to top, transparent, black 36%); -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent, black 44%), linear-gradient(to top, transparent, black 36%); mask-composite: intersect }
   }
   video { z-index: 1; background: #000; object-fit: contain }
-  #scroller { z-index: 2; position: absolute; inset: 0; overflow: hidden auto; overflow-anchor: none; scrollbar-width: none }
+  #scroller { z-index: 2; position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden auto; overflow-anchor: none; scrollbar-width: none }
   #scroller::-webkit-scrollbar { display: none }
   #controls { position: sticky; top: 0; height: 100%; touch-action: pan-y pinch-zoom }
   input, button { margin: 0; border: 0; padding: 0; background: transparent; color: inherit; position: absolute; font: inherit; box-sizing: border-box; border-radius: 10px }
@@ -51,9 +51,12 @@
   @media (prefers-reduced-motion: no-preference) {
     button { transition: background-color 140ms ease-out, box-shadow 140ms ease-out }
   }
-  button:is([aria-label="Show controls"], [aria-label="Hide controls"], [aria-label="Play video"], [aria-label="Pause video"]) { background: transparent }
+  button[aria-label="Show controls"], button[aria-label="Hide controls"], button[aria-label="Play video"], button[aria-label="Pause video"] { background: transparent }
   input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
   input[type=search]:focus-visible { outline-offset: -2px }
+  .remote button:focus, .remote input:focus { outline: 4px solid #fafafa; outline-offset: 2px; opacity: 1 }
+  .remote input[type=range]:focus { -webkit-appearance: none; background: transparent }
+  .remote input[type=range]::-webkit-slider-thumb { -webkit-appearance: none }
   #status { position: absolute; inset: 40% 10%; text-align: center; overflow-wrap: anywhere }
 </style>
 <div id="viewport">
@@ -72,6 +75,37 @@
     <p id="status" role="status">Opening Redtide…</p>
   </main>
 </div>
+<script>
+  if (!window.globalThis) window.globalThis = window;
+  if (navigator.userAgent.includes("Web0S")) Object.defineProperty(navigator, "gpu", { value: undefined });
+  if (/Chrome\/([4-7]\d|80)\./.test(navigator.userAgent)) {
+    const request = window.fetch.bind(window);
+    window.fetch = (url, options) => request(url, Object.assign({}, options, { keepalive: false }));
+  }
+  if (!Array.prototype.at) Array.prototype.at = function (index) { return this[index < 0 ? this.length + index : index]; };
+  if (!AbortSignal.timeout) AbortSignal.timeout = ms => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  };
+  for (const [property, attribute] of [["ariaLabel", "aria-label"], ["ariaChecked", "aria-checked"], ["ariaValueText", "aria-valuetext"]]) {
+    if (property in Element.prototype) continue;
+    Object.defineProperty(Element.prototype, property, {
+      get() { return this.getAttribute(attribute); },
+      set(value) { this.setAttribute(attribute, value); },
+    });
+  }
+  const canvas = CanvasRenderingContext2D.prototype;
+  if (!canvas.roundRect) canvas.roundRect = function (x, y, w, h, radii) {
+    const [a, b = a, c = a, d = b] = [].concat(radii).map(r => Math.min(r, w / 2, h / 2));
+    this.moveTo(x + a, y);
+    this.arcTo(x + w, y, x + w, y + h, b);
+    this.arcTo(x + w, y + h, x, y + h, c);
+    this.arcTo(x, y + h, x, y, d);
+    this.arcTo(x, y, x + w, y, a);
+    this.closePath();
+  };
+</script>
 <script src="renderer.js"></script>
 <script src="redtide.js"></script>
 </html>

@@ -1,0 +1,69 @@
+namespace web
+
+priv fn shelf(columns: u32, rows: u32, seed: u32) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    let w = 60.0f32 + (seed * 37 % 180).to_f32()
+    let h = 40.0f32 + (seed * 53 % 220).to_f32()
+    for row in 0..rows {
+        for column in 0..columns {
+            out.push(Spot {
+                id: (row * columns + column + 1).to_u64(), w, h
+                x: 24.0 + column.to_f32() * (w + 16.0), y: 80.0 + row.to_f32() * (h + 30.0)
+            })
+        }
+    }
+    move out
+}
+
+test "arrows reach the adjacent poster in every grid and stop at its edges" {
+    for seed in 0..60u32 {
+        let columns = 1 + seed % 7
+        let rows = 1 + seed % 5
+        let all = shelf(columns, rows, seed)
+        for spot in all {
+            let at = (spot.id - 1).to_u32()
+            let column = at % columns
+            let row = at / columns
+            for (toward, open, next) in [
+                (Direction.Left, column > 0, at.to_i64() - 1), (Direction.Right, column + 1 < columns, at.to_i64() + 1)
+                (Direction.Up, row > 0, at.to_i64() - columns.to_i64()), (Direction.Down, row + 1 < rows, at.to_i64() + columns.to_i64())
+            ] {
+                match neighbor(spot, all, toward) {
+                    .Some(found) => assert open && found.id == (next + 1).to_u64()
+                    .None => assert !open
+                }
+            }
+        }
+    }
+}
+
+test "walking one way always moves that way and ends" {
+    for seed in 1..400u32 {
+        let all: Vec<Spot> = []
+        let mix = seed
+        for id in 1..14u64 {
+            mix = (mix * 1103 + 12345) % 65521
+            let x = (mix % 1200).to_f32()
+            mix = (mix * 1103 + 12345) % 65521
+            let y = (mix % 660).to_f32()
+            all.push(Spot { id, x, y, w: 30.0 + (mix % 190).to_f32(), h: 30.0 + (mix % 90).to_f32() })
+        }
+        for toward in [Direction.Left, Direction.Right, Direction.Up, Direction.Down] {
+            let at = all[(seed % 13).to_u64()]
+            let steps: u32 = 0
+            while neighbor(at, all, toward) is .Some(next) {
+                match toward {
+                    .Left => assert next.x < at.x
+                    .Right => assert next.x > at.x
+                    .Up => assert next.y < at.y
+                    .Down => assert next.y > at.y
+                }
+                at = next
+                steps += 1
+                assert steps < 14
+            }
+        }
+        let found = nearest(all[0], all) ?? { assert false; return }
+        assert found.id == all[0].id
+    }
+}

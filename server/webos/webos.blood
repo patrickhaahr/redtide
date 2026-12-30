@@ -1,0 +1,145 @@
+namespace webos
+
+priv const ID: str = "me.haahr.redtide"
+priv const VERSION: str = "1.0.0"
+priv const RELEASED: i64 = 1798588800
+
+pub struct Assets {
+    pub page: Vec<u8>
+    pub icon: Vec<u8>
+    pub large_icon: Vec<u8>
+}
+
+@derive(std.Json)
+priv struct AppInfo {
+    id: str
+    version: str
+    vendor: str
+    r#type: str
+    main: str
+    title: str
+    icon: str
+    largeIcon: str
+    bgColor: str
+    resolution: str
+    disableBackHistoryAPI: bool
+}
+
+@derive(std.Json)
+priv struct PackageInfo {
+    id: str
+    version: str
+    app: str
+}
+
+@derive(std.Json)
+priv struct Hash { sha256: str }
+
+@derive(std.Json)
+priv struct Manifest {
+    id: str
+    version: str
+    r#type: str
+    title: str
+    appDescription: str
+    iconUri: str
+    rootRequired: bool
+    ipkUrl: str
+    ipkHash: Hash
+}
+
+@derive(std.Json)
+priv struct Listing {
+    id: str
+    title: str
+    iconUri: str
+    manifest: Manifest
+}
+
+@derive(std.Json)
+priv struct Repository { packages: Vec<Listing> }
+
+pub fn valid_host(host: str) -> bool {
+    if host.is_empty() || host.len > 255 { return false }
+    for i in 0..host.len {
+        let c = host.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == '.' || c == '-' || c == ':' || c == '[' || c == ']') { return false }
+    }
+    true
+}
+
+priv struct File {
+    path: str
+    data: Vec<u8>
+}
+
+priv fn File.new(path: str, data: [u8]) -> File {
+    let bytes: Vec<u8> = []
+    bytes.push_bytes(data)
+    File { path: path.clone(), data: bytes }
+}
+
+priv fn compressed(folders: [str], files: [File]) -> Vec<u8> fails { tar.Error } {
+    let archive: Vec<u8> = []
+    let writer = tar.Writer.for_format(.Ustar, tar.Options {})
+    for folder in folders {
+        let header = tar.Header.dir(folder)
+        header.mtime = RELEASED
+        writer.write_entry(header, [], mut archive)?
+    }
+    for file in files {
+        let header = tar.Header.file(file.path, file.data.len())
+        header.mtime = RELEASED
+        writer.write_entry(header, file.data, mut archive)?
+    }
+    writer.finish(mut archive)?
+    std.compress.gzip.compress(archive)
+}
+
+priv fn member(mut out: Vec<u8>, name: str, data: [u8]) {
+    for (text, width) in [(name.clone(), 16u64), ("$RELEASED", 12), ("0", 6), ("0", 6), ("100644", 8), ("${data.len}", 10)] {
+        out.push_str(text)
+        for _ in text.len..width { out.push(' ') }
+    }
+    out.push_str("`\n")
+    out.push_bytes(data)
+    if data.len % 2 == 1 { out.push('\n') }
+}
+
+pub fn package(assets: Assets, origin: str) -> Vec<u8> fails { tar.Error } {
+    let info = std.json.encode(AppInfo {
+        id: ID, version: VERSION, vendor: "Redtide", type: "web", main: "index.html", title: "Redtide"
+        icon: "icon.png", largeIcon: "icon-large.png", bgColor: "#09090b", resolution: "1280x720"
+        disableBackHistoryAPI: true
+    })
+    let manifest = std.json.encode(PackageInfo { id: ID, version: VERSION, app: ID })
+    let server = "const server = ${std.json.encode(origin)};\n"
+    let home = "usr/palm/applications/$ID"
+    let details = "usr/palm/packages/$ID"
+    let folders = ["usr/", "usr/palm/", "usr/palm/applications/", "$home/", "usr/palm/packages/", "$details/"]
+    let data = compressed(folders, [
+        File.new("$home/appinfo.json", info), File.new("$home/index.html", assets.page), File.new("$home/server.js", server)
+        File.new("$home/icon.png", assets.icon), File.new("$home/icon-large.png", assets.large_icon)
+        File.new("$details/packageinfo.json", manifest)
+    ])?
+    let control = compressed([], [File.new("control", "Package: $ID\nVersion: $VERSION\nSection: misc\nPriority: optional\nArchitecture: all\nInstalled-Size: ${data.len()}\nMaintainer: Redtide\nDescription: Redtide\nwebOS-Package-Format-Version: 2\nwebOS-Packager-Version: x.y.x\n")])?
+    let out: Vec<u8> = []
+    out.push_str("!<arch>\n")
+    member(mut out, "debian-binary", "2.0\n")
+    member(mut out, "control.tar.gz", control)
+    member(mut out, "data.tar.gz", data)
+    out
+}
+
+pub fn repository(ipk: [u8], origin: str) -> str {
+    let icon = "$origin/icon-192.png"
+    std.json.encode(Repository { packages: [Listing {
+        id: ID, title: "Redtide", iconUri: icon.clone()
+        manifest: Manifest {
+            id: ID, version: VERSION, type: "web", title: "Redtide"
+            appDescription: "Watch your Redtide library", iconUri: icon
+            rootRequired: false, ipkUrl: "$origin/webos.ipk"
+            ipkHash: Hash { sha256: std.enc.hex_32(std.crypto.sha256(ipk)) }
+        }
+    }] })
+}

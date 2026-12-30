@@ -1,0 +1,257 @@
+namespace web
+
+@derive(Copy, Eq)
+enum Direction { Left, Right, Up, Down }
+
+@derive(Copy)
+enum Walk {
+    Rest
+    Toward(Direction)
+    Nearest
+    Timeline
+}
+
+@derive(Copy)
+struct Spot {
+    id: u64 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+}
+
+struct Remote {
+    walk: Walk = .Rest
+    last: Spot = Spot {}
+    trail: Vec<Spot> = []
+    rest_at: Option<f64> = .None
+}
+
+priv const REST_MS: f64 = 4000.0
+priv const TOGGLE: i32 = 107
+priv const REWIND: i32 = 106
+priv const FORWARD: i32 = 108
+priv const ESCAPE: i32 = 27
+priv const BACK: i32 = 461
+priv const STOP: i32 = 413
+
+priv fn gap(from: f32, size: f32, other: f32, other_size: f32) -> f32 {
+    std.num.max(0.0, std.num.max(other - from - size, from - other - other_size))
+}
+
+priv fn center_gap(a: Spot, b: Spot) -> (f32, f32) {
+    ((b.x + b.w * 0.5 - a.x - a.w * 0.5).abs(), (b.y + b.h * 0.5 - a.y - a.h * 0.5).abs())
+}
+
+fn nearest(from: Spot, spots: [Spot]) -> Option<Spot> {
+    let best: Option<(f32, Spot)> = .None
+    for spot in spots {
+        let (x, y) = center_gap(from, spot)
+        if best is .None || best is .Some((score, _)) && x + y < score { best = .Some((x + y, spot)) }
+    }
+    if best is .Some((_, spot)) { .Some(spot) } else { .None }
+}
+
+fn neighbor(from: Spot, spots: [Spot], toward: Direction) -> Option<Spot> {
+    let best: Option<(f32, Spot)> = .None
+    for spot in spots {
+        let ahead = match toward {
+            .Left => spot.x < from.x && spot.x + spot.w < from.x + from.w
+            .Right => spot.x > from.x && spot.x + spot.w > from.x + from.w
+            .Up => spot.y < from.y && spot.y + spot.h < from.y + from.h
+            .Down => spot.y > from.y && spot.y + spot.h > from.y + from.h
+        }
+        if spot.id == from.id || !ahead { continue }
+        let across = gap(from.x, from.w, spot.x, spot.w)
+        let down = gap(from.y, from.h, spot.y, spot.h)
+        let (x, y) = center_gap(from, spot)
+        let score = match toward {
+            .Left | .Right => {
+                if down > 0.0 { continue }
+                across + y * 0.5
+            }
+            .Up | .Down => down + across * 2.0 + x * 0.1
+        }
+        if best is .None || best is .Some((least, _)) && score < least { best = .Some((score, spot)) }
+    }
+    if best is .Some((_, spot)) { .Some(spot) } else { .None }
+}
+
+priv fn backdrop(label: str) -> bool {
+    match label {
+        "Dismiss" | "Show controls" | "Hide controls" | "Play video" | "Pause video" | "Close playback settings" | "Move the tide" => true
+        _ => false
+    }
+}
+
+priv fn spots(s: State) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    let dialog = app.dialog_open(s.model)
+    for node in s.surface.controls {
+        if !operable(node, dialog) || backdrop(name(s.surface, node)) { continue }
+        out.push(Spot { id: node.id, x: node.x, y: node.y, w: node.w, h: node.h })
+    }
+    move out
+}
+
+priv fn focus_spot(mut s: State, mut js: browser.Scope, spot: Spot) needs { browser.Host } {
+    let el = js.element("ui-${spot.id}")
+    if el == browser.NULL { return }
+    let kind = js.read_text(el, c"type")
+    if kind == "text" || kind == "search" || kind == "password" { js.set(el, c"readOnly", browser.TRUE) }
+    let _ = js.call(el, c"focus", [])
+    s.remote.last = spot
+    let away = spot.y + spot.h * 0.5 - s.height.to_f32() * 0.5
+    if s.playback is .Idle && !app.dialog_open(s.model) && away.abs() > s.height.to_f32() * 0.2 { scroll_grid(mut s, away) }
+}
+
+priv fn arrive(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    let depth = s.at
+    if s.remote.trail.len() == depth { return }
+    if depth < s.remote.trail.len() {
+        s.remote.last = s.remote.trail[depth]
+        s.remote.trail.truncate(depth)
+    } else {
+        for _ in s.remote.trail.len()..depth { s.remote.trail.push(s.remote.last) }
+        s.remote.last = Spot { y: s.height.to_f32() * 0.4 }
+    }
+    let doc = js.global(c"document")
+    let active = js.get(doc, c"activeElement")
+    if s.playback is .Idle && target_id(mut js, active) == 0 { s.remote.walk = .Nearest }
+}
+
+fn walk(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    if !s.remote_control { return }
+    arrive(mut s, mut js)
+    let step = std.mem.replace(mut s.remote.walk, .Rest)
+    let all = spots(s)
+    let target = match step {
+        .Rest => return
+        .Toward(direction) => neighbor(s.remote.last, all, direction)
+        .Nearest => nearest(s.remote.last, all)
+        .Timeline => for node in s.surface.controls {
+            if name(s.surface, node) == "Playback position" { break Option.Some(Spot { id: node.id, x: node.x, y: node.y, w: node.w, h: node.h }) }
+        } else { .None }
+    }
+    if target is .Some(spot) { focus_spot(mut s, mut js, spot) }
+}
+
+fn rest(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    if !s.remote_control { return }
+    s.model.fullscreen = s.model.session is .Watching(_)
+    s.model.fullscreen_available = false
+    let playing = s.model.status is .Playing && !(s.playback is .Idle)
+    if !playing { s.remote.rest_at = .None; return }
+    let now = browser.Host.now()
+    match s.remote.rest_at {
+        .None => s.remote.rest_at = .Some(now + REST_MS)
+        .Some(at) if at <= now => {
+            s.remote.rest_at = .Some(now + REST_MS)
+            if app.hide_controls(mut s.model) { s.surface.win.invalidate() }
+        }
+        _ => {}
+    }
+}
+
+priv fn mark_spot(mut s: State, id: u64) {
+    for spot in spots(s) { if spot.id == id { s.remote.last = spot } }
+}
+
+priv fn back(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    if app.dialog_open(s.model) || !(s.playback is .Idle) || s.model.signup is .Creating || s.model.adding_profile {
+        s.model.fullscreen = false
+        let _ = step(mut s, ui.engine.EV_KEY, 0, ESCAPE, 0)
+        return
+    }
+    if s.at > 0 {
+        let history = js.global(c"history")
+        let _ = js.call(history, c"back", [])
+        return
+    }
+    let system = js.global(c"PalmSystem")
+    if system != browser.UNDEFINED { let _ = js.call(system, c"platformBack", []) }
+}
+
+fn remote_key(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool needs { browser.Host } {
+    let code = js.read(event, c"keyCode").to_i32()
+    let playing = !(s.playback is .Idle)
+    let held = js.get(event, c"repeat") == browser.TRUE
+    if code == BACK || (code == STOP && playing) {
+        let _ = js.call(event, c"preventDefault", [])
+        if !held { back(mut s, mut js) }
+        return true
+    }
+    let shortcut: i32 = match code {
+        415 if playing && s.model.status is .Paused => TOGGLE
+        19 if playing && s.model.status is .Playing => TOGGLE
+        412 if playing => REWIND
+        417 if playing => FORWARD
+        _ => 0
+    }
+    let direction: Option<Direction> = match code {
+        37 => .Some(.Left)
+        38 => .Some(.Up)
+        39 => .Some(.Right)
+        40 => .Some(.Down)
+        _ => .None
+    }
+    if shortcut == 0 && direction.is_none() && code != 13 { return false }
+    s.remote.rest_at = .None
+    let hidden = playing && app.show_controls(mut s.model)
+    if hidden { s.surface.win.invalidate() }
+    if shortcut != 0 {
+        let _ = js.call(event, c"preventDefault", [])
+        if !held || code == 412 || code == 417 { let _ = step(mut s, ui.engine.EV_KEY, 0, shortcut, 0) }
+        return true
+    }
+    let target = js.get(event, c"target")
+    let kind = js.read_text(target, c"type")
+    let field = js.read_text(target, c"tagName") == "INPUT" && kind != "range"
+    let seeking = kind == "range" && js.read_text(target, c"ariaLabel") == "Playback position"
+    if code == 13 {
+        if field && js.get(target, c"readOnly") == browser.TRUE {
+            let _ = js.call(event, c"preventDefault", [])
+            js.set(target, c"readOnly", browser.FALSE)
+            let _ = js.call(target, c"blur", [])
+            let _ = js.call(target, c"focus", [])
+            return true
+        }
+        if kind == "search" && !held {
+            mark_spot(mut s, target_id(mut js, target))
+            s.remote.walk = .Toward(.Down)
+        }
+        if !playing || (!hidden && !seeking && target_id(mut js, target) != 0) { return held && !field }
+        let _ = js.call(event, c"preventDefault", [])
+        if !held { let _ = step(mut s, ui.engine.EV_KEY, 0, TOGGLE, 0) }
+        s.remote.last = Spot { x: s.width.to_f32() * 0.5, y: s.height.to_f32() }
+        s.remote.walk = if seeking { .Timeline } else { .Nearest }
+        return true
+    }
+    let toward = direction ?? return false
+    let sideways = toward is .Left | .Right
+    if field && sideways && js.get(target, c"readOnly") != browser.TRUE { return true }
+    let _ = js.call(event, c"preventDefault", [])
+    let id = target_id(mut js, target)
+    if playing && sideways && (hidden || id == 0 || seeking) {
+        let _ = step(mut s, ui.engine.EV_KEY, 0, if toward is .Left { REWIND } else { FORWARD }, 0)
+        s.remote.walk = .Timeline
+        return true
+    }
+    if hidden || id == 0 {
+        if hidden { s.remote.last = Spot { x: s.width.to_f32() * 0.5, y: s.height.to_f32() } }
+        s.remote.walk = .Nearest
+        return true
+    }
+    let all = spots(s)
+    mark_spot(mut s, id)
+    let aside = if toward is .Down { Direction.Right } else { Direction.Left }
+    let next = neighbor(s.remote.last, all, toward)
+    if seeking && next is .None { next = neighbor(s.remote.last, all, aside) }
+    if next is .Some(spot) {
+        focus_spot(mut s, mut js, spot)
+    } else if !sideways {
+        scroll_grid(mut s, if toward is .Down { s.height.to_f32() * 0.5 } else { s.height.to_f32() * -0.5 })
+        s.remote.walk = .Toward(toward)
+    }
+    true
+}

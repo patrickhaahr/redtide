@@ -76,13 +76,11 @@ let
     cp -rL --no-preserve=mode ${deps}/lib/dbus-1.0/include/dbus "$out/include/dbus-1.0/"
     cp -rL --no-preserve=mode ${lib.getDev pkgs.stdenv.cc.libc}/include/. "$out/include/"
   '';
-  webLinker = pkgs.writeShellScript "blood-web-link" ''
-    set -eu
-    emcc "$2" -O1 -msimd128 -sMALLOC=none -sINITIAL_MEMORY=128MB -sSTACK_SIZE=1MB \
-      -sENVIRONMENT=web -sFILESYSTEM=0 -sDYNAMIC_EXECUTION=0 -sSINGLE_FILE \
-      -sSINGLE_FILE_BINARY_ENCODE=0 -sEXPORTED_RUNTIME_METHODS=HEAPU8,stringToUTF8 \
-      -lembind.js -lemval.js -o "$4.js"
-    mv "$4.js" "$4"
+  webLinker = pkgs.runCommand "blood-web-link" { } ''
+    mkdir "$out"
+    cp ${./client/web/link.sh} "$out/link.sh"
+    cp ${./client/web/plain.ll} "$out/plain.ll"
+    patchShebangs "$out/link.sh"
   '';
 in
 {
@@ -120,7 +118,7 @@ in
     BLOOD_SOURCE = "${source}";
     BLOOD_PKG_OFFICIAL_REPO = "${source}";
     BLOOD_CC = "${bloodClang}/bin/blood-clang";
-    REDTIDE_WEB_LINKER = "${webLinker}";
+    REDTIDE_WEB_LINKER = "${webLinker}/link.sh";
     BLOOD_WASM_LD = "${pkgs.llvmPackages_22.lld}/bin/wasm-ld";
   };
 }

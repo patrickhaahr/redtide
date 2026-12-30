@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Redtide</title>
+<style>
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #09090b; color: #fafafa; font: 32px Arial, sans-serif; text-align: center }
+  main { visibility: hidden }
+  h1 { font-size: 52px; margin: 0 0 24px }
+  p { margin: 0 0 48px; color: #a1a1aa }
+  button { border: 0; border-radius: 14px; padding: 22px 56px; background: #d92d3a; color: #fff; font: bold 32px Arial, sans-serif }
+  button:focus { outline: 5px solid #fafafa; outline-offset: 6px }
+</style>
+<main id="offline">
+  <h1>Can’t reach Redtide</h1>
+  <p id="address"></p>
+  <button id="retry">Try again</button>
+</main>
+<script src="server.js"></script>
+<script>
+  const offline = document.getElementById("offline");
+  const retry = document.getElementById("retry");
+  let timer = 0;
+  document.getElementById("address").textContent = "Check that " + server + " is on and that this TV is connected to your network.";
+  const connect = () => {
+    clearTimeout(timer);
+    const request = new XMLHttpRequest();
+    request.open("GET", server + "/webos.json?at=" + Date.now());
+    request.timeout = 8000;
+    request.onload = () => request.status === 200 ? location.replace(server + "/") : wait();
+    request.onerror = request.ontimeout = wait;
+    request.send();
+  };
+  const wait = () => {
+    offline.style.visibility = "visible";
+    retry.focus();
+    timer = setTimeout(connect, 5000);
+  };
+  retry.onclick = connect;
+  document.onkeydown = event => {
+    if (event.keyCode === 461 && window.PalmSystem) PalmSystem.platformBack();
+  };
+  connect();
+</script>
+</html>

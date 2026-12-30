@@ -34,7 +34,7 @@ fn resize(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     let _ = step(mut s, ui.engine.EV_RESIZE, 0, (s.width * 16.0).to_i32(), (s.height * 16.0).to_i32())
 }
 
-priv fn name(surface: ui.web.Surface<app.Msg>, node: ui.engine.A11yNode) -> str {
+fn name(surface: ui.web.Surface<app.Msg>, node: ui.engine.A11yNode) -> str {
     let d = surface.win.slab.v.decl
     for mark in d.marks {
         if mark.extra != ui.engine.MARK_CLICK_LABEL || d.id[mark.node.to_u64()].bits != node.id { continue }
@@ -79,6 +79,15 @@ priv fn create(mut js: browser.Scope, node: ui.engine.A11yNode, label: str, list
     el
 }
 
+priv fn toggles(node: ui.engine.A11yNode) -> bool {
+    node.role == ui.engine.Role.Switch.raw() || node.role == ui.engine.Role.RadioButton.raw()
+}
+
+fn operable(node: ui.engine.A11yNode, dialog: bool) -> bool {
+    if node.w < 1.0 || node.h < 1.0 || (dialog && node.flags & ui.web.CTRL_OVERLAY == 0) { return false }
+    toggles(node) || node.role == ui.engine.Role.TextField.raw() || node.role == ui.engine.Role.Button.raw()
+}
+
 fn controls(mut s: State, mut js: browser.Scope, last_focus: ui.Id) needs { browser.Host } {
     let notice = js.element("notice")
     let text = app.announcement(s.model)
@@ -93,13 +102,13 @@ fn controls(mut s: State, mut js: browser.Scope, last_focus: ui.Id) needs { brow
     }
     let form = js.element("controls")
     let dialog = app.dialog_open(s.model)
+    let doc = js.global(c"document")
+    let active = js.get(doc, c"activeElement")
     let before = js.get(form, c"firstElementChild")
     for node in s.surface.controls {
-        if node.w < 1.0 || node.h < 1.0 { continue }
-        if dialog && node.flags & ui.web.CTRL_OVERLAY == 0 { continue }
+        if !operable(node, dialog) { continue }
         let label = name(s.surface, node)
-        let toggle = node.role == ui.engine.Role.Switch.raw() || node.role == ui.engine.Role.RadioButton.raw()
-        if !toggle && node.role != ui.engine.Role.TextField.raw() && node.role != ui.engine.Role.Button.raw() { continue }
+        let toggle = toggles(node)
         let el = js.element("ui-${node.id}")
         if el == browser.NULL {
             el = create(mut js, node, label, s.listener)
@@ -133,7 +142,6 @@ fn controls(mut s: State, mut js: browser.Scope, last_focus: ui.Id) needs { brow
             js.set_text(el, c"ariaValueText", value)
         }
     }
-    let active = if before == browser.NULL { browser.NULL } else { js.get(js.global(c"document"), c"activeElement") }
     let removed_focus = false
     while before != browser.NULL {
         if js.same(active, before) { removed_focus = true }
@@ -141,14 +149,16 @@ fn controls(mut s: State, mut js: browser.Scope, last_focus: ui.Id) needs { brow
         let _ = js.call(before, c"remove", [])
         before = next
     }
+    let current = js.get(doc, c"activeElement")
+    if !removed_focus && active != browser.NULL && !js.same(current, active) { let _ = js.call(active, c"focus", []) }
     let focus = s.surface.win.focused()
-    if (removed_focus || focus != last_focus) && !focus.is_none() {
+    if ((removed_focus && !s.remote_control) || focus != last_focus) && !focus.is_none() {
         let target = js.element("ui-${focus.bits}")
         if target != browser.NULL { let _ = js.call(target, c"focus", []) }
     }
 }
 
-priv fn target_id(mut js: browser.Scope, el: browser.Value) -> u64 needs { browser.Host } {
+fn target_id(mut js: browser.Scope, el: browser.Value) -> u64 needs { browser.Host } {
     let id = js.read_text(el, c"id")
     std.num.parse_u64(id.strip_prefix("ui-") ?? "") ?? 0
 }
@@ -168,7 +178,7 @@ fn rotate(mut s: State, mut js: browser.Scope) -> Option<u64> needs { browser.Ho
         let rule = js.text("(hover: hover)")
         let hover = js.call(window, c"matchMedia", [rule])
         if js.get(hover, c"matches") == browser.TRUE { input.target = button_id(mut js, doc, "button:hover") }
-        input.focus = button_id(mut js, doc, "button:focus-visible")
+        input.focus = button_id(mut js, doc, if s.remote_control { "button:focus" } else { "button:focus-visible" })
         input.pressed = !button_id(mut js, doc, "button:active").is_none()
     }
     app.rotate_feature(mut s.model, mut s.surface.win, now, input)
@@ -210,7 +220,7 @@ priv fn scroll_center(win: ui.Scene<app.Msg>) -> Option<(f32, f32)> {
     center
 }
 
-priv fn scroll_grid(mut s: State, delta: f32) {
+fn scroll_grid(mut s: State, delta: f32) {
     let .Some((x, y)) = scroll_center(s.surface.win) else { return }
     scroll(mut s, x, y, delta)
 }
@@ -251,6 +261,7 @@ fn sync_scroll(mut s: State, mut js: browser.Scope, from_browser: bool) needs { 
 }
 
 priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { browser.Host } {
+    if s.remote_control && remote_key(mut s, mut js, event) { return }
     if js.get(event, c"isComposing") == browser.TRUE || js.get(event, c"repeat") == browser.TRUE
         || js.get(event, c"ctrlKey") == browser.TRUE || js.get(event, c"altKey") == browser.TRUE
         || js.get(event, c"metaKey") == browser.TRUE { return }
@@ -323,6 +334,11 @@ fn input(mut s: State, mut js: browser.Scope, kind: str, event: browser.Value) -
         }
         "submit" => { let _ = js.call(event, c"preventDefault", []) }
         "pagehide" => return true
+        "visibilitychange" if s.remote_control => {
+            let doc = js.global(c"document")
+            if js.get(doc, c"hidden") == browser.TRUE { app.suspend_playback(mut s.model) }
+            s.surface.win.invalidate()
+        }
         "popstate" => follow_history(mut s, mut js)
         "keydown" => key(mut s, mut js, event)
         "input" | "change" | "cancel" => {
