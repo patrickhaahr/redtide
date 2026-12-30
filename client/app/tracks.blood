@@ -15,7 +15,7 @@ struct Picks {
     subtitle: u32 = 0
 }
 
-pub fn dialog_open(m: Model) -> bool {
+priv fn tracks_open(m: Model) -> bool {
     can_browse(m) && !(m.tracks is .Closed)
 }
 
@@ -53,6 +53,7 @@ priv fn choose_tracks(mut m: Model, media: i64, move info: protocol.Info) {
     let prefs = m.library.preferences.clone()
     let picked = m.picks.media == media
     m.info = move info
+    m.options.look = prefs.style
     m.options.audio = if picked && (m.picks.audio == 0 || m.info.audio.any({ track => track.id == m.picks.audio })) { m.picks.audio }
         else { preferred(m, m.info.audio, prefs.audio, false) }
     if picked && set_subtitle(mut m, m.picks.subtitle).is_some() { return }
@@ -117,39 +118,22 @@ priv fn track_dialog(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
         .Loading { index, captions, .. } | .Open { index, captions, .. } | .Failed { index, captions, .. } => (index, captions)
     }
     let p = palette()
-    let shadow = v.style(ui.Style { overlay: true, bg: .Some(p.bg.with_alpha(0.72)) })
-    v.stack("dialog", ui.Box { h: .Fill, style: shadow }) { mut v =>
-        v.key(.Escape, ui.Mods {}, .CloseTracks)
-        v.rect("dismiss", ui.Box.fill())
-        v.on_click(.CloseTracks)
-        v.describe_click_label("Dismiss")
-        let w = std.num.min(460.0, width - 24.0)
-        let h = std.num.min(540.0, height - 24.0)
-        let inset = (height - h) * 0.5
-        v.col("position", ui.Box { h: .Fill, pad: ui.Insets.xy((width - w) * 0.5, inset) }) { mut v =>
-            let style = v.style(ui.Style {
-                overlay: true, bg: .Some(p.field), radius: 18.0, border: .Some(p.edge.with_alpha(0.62)), border_w: 1.0
-                shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.5
-            })
-            v.col("panel", ui.Box { h: .Fill, pad: ui.Insets.all(16.0), gap: 12.0, style }) { mut v =>
-                v.describe_dialog()
-                let content = w - 32.0
-                v.row("header", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-                    v.col("title", ui.Box { gap: 2.0 }) { mut v =>
-                        v.text_box("name", if captions { "Subtitles" } else { "Audio" }, .Fill, .Hug, label(mut v, 20.0, ui.FACE_BOLD, p.ink))
-                        v.describe_heading()
-                        let item = m.library.items[index]
-                        let name = if item.series.is_empty() { item.title.clone() } else { "${episode_code(item)} · ${item.title}" }
-                        settings_text(p, mut v, "media", ui.tokens.fit(name, ((content - 56.0) / 8.0).to_u64(), .Right))
-                    }
-                    icon_button(p, mut v, "done", "Close", .Clear, .CloseTracks, false)
-                }
-                v.scroll("list", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
-                    if m.tracks is .Open { .. } {
-                        track_menu(m, mut v, content, if captions { m.info.subtitles } else { m.info.audio }, captions)
-                    } else { notice(m, mut v) }
-                }
+    let content = std.num.min(460.0, width - 24.0) - 32.0
+    dialog(mut v, width, content, .Fixed(std.num.min(540.0, height - 24.0)), .CloseTracks) { mut v =>
+        v.row("header", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            v.col("title", ui.Box { gap: 2.0 }) { mut v =>
+                v.text_box("name", if captions { "Subtitles" } else { "Audio" }, .Fill, .Hug, label(mut v, 20.0, ui.FACE_BOLD, p.ink))
+                v.describe_heading()
+                let item = m.library.items[index]
+                let name = if item.series.is_empty() { item.title.clone() } else { "${episode_code(item)} · ${item.title}" }
+                settings_text(p, mut v, "media", ui.tokens.fit(name, ((content - 56.0) / 8.0).to_u64(), .Right))
             }
+            icon_button(p, mut v, "done", "Close", .Clear, .CloseTracks, false)
+        }
+        v.scroll("list", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+            if m.tracks is .Open { .. } {
+                track_menu(m, mut v, content, if captions { m.info.subtitles } else { m.info.audio }, captions)
+            } else { notice(m, mut v) }
         }
     }
 }

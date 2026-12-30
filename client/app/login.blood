@@ -86,7 +86,7 @@ priv fn sign_in_actions(m: Model, mut v: ui.View<Msg>, w: f32, compact: bool) {
             v.on_click(.SwitchAuth)
             v.describe_click_label(other)
             if !creating {
-                v.text("prompt", "New here?", label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+                v.text_box("prompt", "New here?", .Fixed(title_width(mut v, "New here?", 14.0)), .Hug, label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
             }
             v.text("action", other, label(mut v, 14.0, ui.FACE_SEMIBOLD, p.accent))
         }

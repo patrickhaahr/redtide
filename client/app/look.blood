@@ -1,0 +1,169 @@
+namespace app
+
+priv struct LookOption {
+    name: str
+    style: protocol.SubtitleStyle
+}
+
+priv fn standard_look() -> protocol.SubtitleStyle { protocol.SubtitleStyle {} }
+
+priv fn image_subtitle(codec: str) -> bool {
+    let name = codec.ascii_lower_str()
+    heavy_subtitle(name) && name != "ass" && name != "ssa"
+}
+
+priv fn restylable(m: Model) -> bool {
+    m.info.subtitles.any({ track => track.id == m.options.subtitle && !image_subtitle(track.codec) })
+}
+
+priv fn cue_layer(mut v: ui.View<Msg>, i: u64, text: str, size: f32, ink: ui.Color, dx: f32, dy: f32) {
+    let room = size * 0.2
+    v.col_ix(i, ui.Box { h: .Fill, pad: ui.Insets { left: room + dx, right: room - dx, top: room + dy, bottom: room - dy } }) { mut v =>
+        v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.aligned(size, ui.FACE_REGULAR, .Center), color: .Some(ink) }))
+    }
+}
+
+priv fn cue_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, style: protocol.SubtitleStyle) {
+    let dark = ui.Color.srgb(0, 0, 0, 1.0)
+    let shade = protocol.backdrop_percent(style.backdrop).to_f32() / 100.0
+    let box = v.style(ui.Style { bg: .Some(dark.with_alpha(shade)) })
+    let width = title_width(mut v, text, size) + size * 0.4
+    let t = std.num.max(1.0, size * 0.05)
+    v.row(key, ui.Box { justify: .Center }) { mut v =>
+        v.stack("line", ui.Box { w: .Fixed(width), h: .Fixed(size * 1.6), style: box }) { mut v =>
+            let offsets: Vec<(f32, f32)> = match style.edge {
+                .Outline => [(t, 0.0), (-t, 0.0), (0.0, t), (0.0, -t), (t * 0.7, t * 0.7), (-t * 0.7, t * 0.7), (t * 0.7, -t * 0.7), (-t * 0.7, -t * 0.7)]
+                .Shadow => [(t * 1.4, t * 1.4)]
+                .Plain => []
+            }
+            for i in 0..offsets.len() {
+                let (dx, dy) = offsets[i]
+                cue_layer(mut v, i, text, size, dark, dx, dy)
+            }
+            cue_layer(mut v, offsets.len(), text, size, rgb(protocol.text_rgb(style.color)), 0.0, 0.0)
+        }
+    }
+}
+
+priv fn scenery(mut v: ui.View<Msg>, w: f32, h: f32) {
+    v.canvas_static("scene", ui.Size { w, h }) { mut c =>
+        let sea = h * 0.56
+        let r = h * 0.17
+        let step = h / 48.0
+        for i in 0..48u64 {
+            let y = (i.to_f32() + 0.5) * step
+            let ink = if y < sea { ui.Color.over_srgb(rgb(0x1b2340), rgb(0xe59a78), (y / sea) * (y / sea)) }
+                else { ui.Color.over_srgb(rgb(0x7d4a52), rgb(0x0d1626), (y - sea) / (h - sea)) }
+            c.line(pt(0.0, y), pt(w, y), ui.canvas.StrokeStyle { width: step + 1.0, ink })
+        }
+        c.arc(pt(w * 0.68, sea), r * 0.5, 3.1416, 6.2832, ui.canvas.StrokeStyle { width: r, ink: rgb(0xffe9c4) })
+        for i in 0..5u64 {
+            let y = sea + h * 0.07 * (i.to_f32() + 0.8)
+            let half = r * (1.3 - 0.2 * i.to_f32())
+            c.line(pt(w * 0.68 - half, y), pt(w * 0.68 + half, y), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(0xffe9c4).with_alpha(0.5 - 0.08 * i.to_f32()), caps: ui.CAP_ROUND })
+        }
+    }
+}
+
+priv fn look_preview(mut v: ui.View<Msg>, style: protocol.SubtitleStyle, w: f32) {
+    let h = std.num.clamp(w * 0.46, 132.0, 250.0)
+    let size = std.num.clamp(w / 23.0, 13.0, 21.0) * protocol.text_scale(style.size).to_f32() / 100.0
+    v.stack("preview", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true, radius: 12.0 }) }) { mut v =>
+        scenery(mut v, w, h)
+        v.col("cues", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.xy(0.0, h * 0.06) }) { mut v =>
+            cue_line(mut v, "first", "The sea is rising.", size, style)
+            cue_line(mut v, "second", "Then we sail tonight.", size, style)
+        }
+    }
+}
+
+priv fn look_row(p: Palette, mut v: ui.View<Msg>, width: f32, title: str, current: protocol.SubtitleStyle, options: Vec<LookOption>) {
+    v.col(title, ui.Box { gap: 6.0 }) { mut v =>
+        v.text_box("label", title, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
+        v.row("options", segments(p, mut v)) { mut v =>
+            let item = (width - 4.0) / options.len().to_f32() - 4.0
+            for option in options {
+                segment(p, mut v, option.style == current, option.name, "$title, ${option.name}", item, .Look(option.style))
+            }
+        }
+    }
+}
+
+priv fn look_colors(p: Palette, mut v: ui.View<Msg>, current: protocol.SubtitleStyle) {
+    v.col("Color", ui.Box { gap: 6.0 }) { mut v =>
+        v.text_box("label", "Color", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
+        v.row("options", ui.Box { gap: 6.0 }) { mut v =>
+            let colors: Vec<(str, protocol.TextColor)> = [("White", .White), ("Yellow", .Yellow), ("Green", .Green), ("Cyan", .Cyan), ("Coral", .Coral)]
+            for (name, color) in colors {
+                let selected = color == current.color
+                let ring = v.style(ui.Style { border: .Some(if selected { p.accent } else { ui.Color.clear() }), border_w: 2.0, radius: 22.0, hover_bg: .Some(p.panel) })
+                v.row(name, ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: ring }) { mut v =>
+                    let style = current
+                    style.color = color
+                    v.on_click(.Look(style))
+                    v.describe_click_label(if selected { "Color, $name, selected" } else { "Color, $name" })
+                    v.rect("dot", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: v.style(ui.Style { bg: .Some(rgb(protocol.text_rgb(color))), radius: 14.0 }) })
+                }
+            }
+        }
+    }
+}
+
+priv fn look_controls(mut v: ui.View<Msg>, current: protocol.SubtitleStyle, width: f32) {
+    let p = palette()
+    let sizes: Vec<LookOption> = []
+    for (name, size) in [("Small", protocol.TextSize.Small), ("Medium", .Medium), ("Large", .Large), ("Huge", .Huge)] {
+        let style = current
+        style.size = size
+        sizes.push(LookOption { name: name.clone(), style })
+    }
+    let edges: Vec<LookOption> = []
+    for (name, edge) in [("Outline", protocol.TextEdge.Outline), ("Shadow", .Shadow), ("None", .Plain)] {
+        let style = current
+        style.edge = edge
+        edges.push(LookOption { name: name.clone(), style })
+    }
+    let backdrops: Vec<LookOption> = []
+    for (name, backdrop) in [("None", protocol.TextBackdrop.Clear), ("Shaded", .Shaded), ("Black", .Solid)] {
+        let style = current
+        style.backdrop = backdrop
+        backdrops.push(LookOption { name: name.clone(), style })
+    }
+    look_row(p, mut v, width, "Size", current, sizes)
+    look_colors(p, mut v, current)
+    look_row(p, mut v, width, "Edge", current, edges)
+    look_row(p, mut v, width, "Background", current, backdrops)
+    if current != standard_look() { button(p, mut v, "reset", "Reset", 92.0, .Look(standard_look()), false, "Reset subtitle look") }
+}
+
+priv fn look_menu(m: Model, mut v: ui.View<Msg>, width: f32) {
+    look_preview(mut v, m.library.preferences.style, width)
+    look_controls(mut v, m.library.preferences.style, width)
+}
+
+priv fn subtitle_settings(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let p = palette()
+    let style = m.library.preferences.style
+    let content = width - CARD_PAD * 2.0
+    v.col("subtitles", settings_panel(p, mut v)) { mut v =>
+        card_title(p, mut v, .Film, "Subtitles")
+        if width < 760.0 {
+            look_preview(mut v, style, content)
+            look_controls(mut v, style, content)
+        } else {
+            let half = (content - 24.0) * 0.5
+            v.row("look", ui.Box { gap: 24.0 }) { mut v =>
+                v.col("controls", ui.Box { w: .Fixed(half), gap: 14.0 }) { mut v => look_controls(mut v, style, half) }
+                v.col("example", ui.Box { w: .Fixed(half) }) { mut v => look_preview(mut v, style, half) }
+            }
+        }
+        let columns = (content / 8.5).to_u64()
+        let quiet = label(mut v, 14.0, ui.FACE_REGULAR, p.muted)
+        wrapped_text(mut v, "note", "Changing the color, edge or background also restyles subtitles with their own design. Image subtitles keep their look.", columns, quiet)
+        if !local(m) {
+            settings_text(p, mut v, "rendering-title", "Rendering", true)
+            rendering_modes(m, mut v, content)
+            wrapped_text(mut v, "help", rendering_help(m.library.preferences.rendering), columns, quiet)
+        }
+    }
+}

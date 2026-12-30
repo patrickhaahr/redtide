@@ -6,7 +6,7 @@ priv fn preferences(req: http.Request, digest: str, now: i64) -> media.Transfer 
         let prefs = req.json<protocol.Preferences>() ?? return status(400)
         protocol.PreferenceUpdate {
             audio: .Some(prefs.audio), subtitle: .Some(prefs.subtitle)
-            rendering: .Some(prefs.rendering)
+            rendering: .Some(prefs.rendering), style: .Some(prefs.style)
             height: .Some(prefs.height), autoplay: .Some(prefs.autoplay)
         }
     } else {
@@ -15,6 +15,7 @@ priv fn preferences(req: http.Request, digest: str, now: i64) -> media.Transfer 
             "/api/preferences/audio" => protocol.PreferenceUpdate { audio: .Some(fields.audio ?? return status(400)) }
             "/api/preferences/subtitle" => protocol.PreferenceUpdate { subtitle: .Some(fields.subtitle ?? return status(400)) }
             "/api/preferences/rendering" => protocol.PreferenceUpdate { rendering: .Some(fields.rendering ?? return status(400)) }
+            "/api/preferences/style" => protocol.PreferenceUpdate { style: .Some(fields.style ?? return status(400)) }
             "/api/preferences/height" => protocol.PreferenceUpdate { height: .Some(fields.height ?? return status(400)) }
             "/api/preferences/autoplay" => protocol.PreferenceUpdate { autoplay: .Some(fields.autoplay ?? return status(400)) }
             _ => return status(404)

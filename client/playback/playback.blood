@@ -28,7 +28,7 @@ priv linear struct Active {
     options: app.Options
     offset_ms: u64
     paused_ns: Option<u64>
-    pending_delay: Option<(i32, u64)> = .None
+    pending_restyle: Option<(app.Options, u64)> = .None
     settle_ns: Option<u64> = .None
     pixels: std.bytes.Bytes = std.bytes.Bytes.new()
 }
@@ -64,6 +64,7 @@ priv fn settings(o: app.Options, media: Media) -> mpv.Settings fails { mpv.Error
     mpv.Settings {
         volume: o.volume, muted: o.muted, speed: o.speed,
         audio: o.audio, subtitle: move subtitle, delay_ms: o.delay_ms
+        subtitle_style: protocol.mpv_style(o.look)
     }
 }
 
@@ -161,7 +162,7 @@ pub fn pending(player: Player) -> bool {
 
 priv fn restart(mut active: Active, position_ms: u64) needs { mpv.Host } fails { mpv.Error } {
     if !(active.phase is .Reopening { .. }) && active.paused_ns.is_none() { active.decoder.pause(true)? }
-    active.pending_delay = .None
+    active.pending_restyle = .None
     active.phase = .Reopening { position_ms, due_ns: std.perf.now_ns().saturating_add(REOPEN_DELAY_NS) }
 }
 
@@ -188,15 +189,15 @@ priv fn control(mut active: Active, action: app.Action, mut model: app.Model) ne
             else { active.decoder.seek(position_ms)? }
         }
         .Configure(options) => {
-            let retime = app.burn_delay_changed(active.options, options)
+            let retime = app.burn_restyled(active.options, options)
             if !retime && (options.burn || active.options.burn) && app.stream_changed(active.options, options) {
                 let position = if active.phase is .Reopening { position_ms, .. } { position_ms } else { model.position_ms }
                 restart(mut active, position)?
             } else if !(active.phase is .Reopening { .. }) {
                 active.decoder.configure(settings(options, active.media)?)?
                 if retime {
-                    let original = if active.pending_delay is .Some((ms, _)) { ms } else { active.options.delay_ms }
-                    active.pending_delay = if options.delay_ms == original { .None }
+                    let original = if active.pending_restyle is .Some((options, _)) { options } else { active.options }
+                    active.pending_restyle = if !app.stream_changed(original, options) { .None }
                         else { .Some((original, std.perf.now_ns().saturating_add(SUBTITLE_QUIET_NS))) }
                 }
             }
@@ -295,7 +296,7 @@ pub fn update(mut player: Player, mut model: app.Model, handle: u64, mut scene: 
         let _ = stop(move current)
         return false
     }
-    if current.phase is .Ready | .Opening(_) && current.pending_delay is .Some((_, due_ns)) && std.perf.now_ns() >= due_ns {
+    if current.phase is .Ready | .Opening(_) && current.pending_restyle is .Some((_, due_ns)) && std.perf.now_ns() >= due_ns {
         current.phase = .Reopening { position_ms: model.position_ms, due_ns }
     }
     let active = match current.phase {
@@ -326,7 +327,7 @@ pub fn update(mut player: Player, mut model: app.Model, handle: u64, mut scene: 
             true
         }
     }
-    if changed || active.pending_delay.is_some() || !active.decoder.settled() || model.image.is_none() || (player.platform is .Android && !app.paused_at_checkpoint(model)) {
+    if changed || active.pending_restyle.is_some() || !active.decoder.settled() || model.image.is_none() || (player.platform is .Android && !app.paused_at_checkpoint(model)) {
         active.settle_ns = .None
     } else if active.settle_ns.is_none() {
         active.settle_ns = .Some(std.perf.now_ns().saturating_add(300_000_000))

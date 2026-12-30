@@ -13,6 +13,7 @@ pub struct Options {
     pub burn: bool = false
     pub delay_ms: i32 = 0
     pub height: u32 = 0
+    pub look: protocol.SubtitleStyle = protocol.SubtitleStyle {}
 }
 
 pub enum Action {
@@ -66,6 +67,7 @@ pub enum Msg {
     Audio(u32)
     Subtitle(u32)
     Rendering(str)
+    Look(protocol.SubtitleStyle)
     Delay(i32)
     Quality(u32)
     Next
@@ -202,8 +204,8 @@ priv fn transition(mut m: Model, msg: Msg) {
         return
     }
     if m.session is .SignIn && m.adding_profile && !m.profiles.is_empty() && msg is .Back { return choose_again(mut m) }
-    if dialog_open(m) && msg is .Back | .Escape | .CloseTracks { return close_tracks(mut m) }
-    if !(msg is .Audio(_) | .Subtitle(_) | .Rendering(_)) { m.tracks = .Closed }
+    if tracks_open(m) && msg is .Back | .Escape | .CloseTracks { return close_tracks(mut m) }
+    if !(msg is .Audio(_) | .Subtitle(_) | .Rendering(_) | .Look(_)) { m.tracks = .Closed }
     match msg {
         .CloseTracks => {}
         .Tracks { index, captions, from } => open_tracks(mut m, index, captions, from)
@@ -276,8 +278,8 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.controls = .Visible
             m.menu = menu
         }
-        .Louder | .Quieter | .Volume(_) | .Mute | .Speed(_) | .Audio(_) | .Subtitle(_) | .Rendering(_) | .Delay(_) | .Quality(_) => {
-            if active(m.status) || (m.session is .Settings && msg is .Rendering(_)) || m.tracks is .Open { .. } { configure(mut m, msg) }
+        .Louder | .Quieter | .Volume(_) | .Mute | .Speed(_) | .Audio(_) | .Subtitle(_) | .Rendering(_) | .Look(_) | .Delay(_) | .Quality(_) => {
+            if active(m.status) || (m.session is .Settings && msg is .Rendering(_) | .Look(_)) || m.tracks is .Open { .. } { configure(mut m, msg) }
         }
         .Next => advance(mut m)
         .CancelNext => m.countdown = 0

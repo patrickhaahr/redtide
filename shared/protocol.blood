@@ -76,6 +76,7 @@ pub struct Preferences {
     pub audio: str = ""
     pub subtitle: str = ""
     pub rendering: str = "auto"
+    pub style: SubtitleStyle = SubtitleStyle {}
     pub autoplay: bool = true
     pub height: u32 = 0
 }

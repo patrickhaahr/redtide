@@ -343,9 +343,16 @@ test "the current and new passwords stay masked and can be submitted above the t
         s.w.invalidate()
         frame(mut s)
         assert app.announcement(s.model) == "Settings"
-        tap(mut s, home.child("settings").child("sections").child("Account").child("security").child("password"))
+        let sections = home.child("settings").child("sections")
+        let change = sections.child("Account").child("security").child("password")
+        let .Some(room) = s.w.rect_of(sections) else { assert false; return }
+        let .Some(target) = s.w.rect_of(change) else { assert false; return }
+        assert s.w.eph.scroll_by(sections, target.y + target.h - room.y - room.h, 10000.0, 0)
+        s.w.invalidate()
+        frame(mut s)
+        tap(mut s, change)
         assert app.announcement(s.model) == "Change password"
-        let form = home.child("settings-form").child("form")
+        let form = home.child("dialog").child("position").child("panel").child("form")
         tap(mut s, form.child("current"))
         assert s.keys is .Visible { .. }
         key(mut s, 0, "q")

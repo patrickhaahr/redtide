@@ -2,7 +2,9 @@ namespace app
 
 pub fn stream_path(id: i64, start_ms: u64, options: Options) -> str {
     let path = "/api/play/$id/$start_ms/${options.audio}/${options.height}"
-    if options.burn { "$path/${options.subtitle}/${options.delay_ms}" } else { move path }
+    if !options.burn { return move path }
+    let burned = "$path/${options.subtitle}/${options.delay_ms}"
+    if options.look == standard_look() { burned } else { "$burned/${protocol.style_code(options.look)}" }
 }
 
 pub fn stream_duration(info: protocol.Info, audio: u32) -> u64 {
@@ -14,10 +16,10 @@ pub fn stream_duration(info: protocol.Info, audio: u32) -> u64 {
 
 pub fn stream_changed(before: Options, after: Options) -> bool {
     before.audio != after.audio || before.height != after.height || before.burn != after.burn ||
-        (after.burn && (before.subtitle != after.subtitle || before.delay_ms != after.delay_ms))
+        (after.burn && (before.subtitle != after.subtitle || before.delay_ms != after.delay_ms || before.look != after.look))
 }
 
-pub fn burn_delay_changed(before: Options, after: Options) -> bool {
-    before.burn && after.burn && before.delay_ms != after.delay_ms && before.subtitle == after.subtitle &&
+pub fn burn_restyled(before: Options, after: Options) -> bool {
+    before.burn && after.burn && (before.delay_ms != after.delay_ms || before.look != after.look) && before.subtitle == after.subtitle &&
         before.audio == after.audio && before.height == after.height
 }

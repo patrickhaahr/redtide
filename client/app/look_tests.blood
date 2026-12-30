@@ -1,0 +1,51 @@
+namespace app
+
+priv fn look_choices(from: protocol.SubtitleStyle) -> Vec<(str, str, protocol.SubtitleStyle)> {
+    [
+        ("Size", "Huge", protocol.SubtitleStyle { size: .Huge, ..from }), ("Color", "Coral", protocol.SubtitleStyle { color: .Coral, ..from })
+        ("Edge", "None", protocol.SubtitleStyle { edge: .Plain, ..from }), ("Background", "Black", protocol.SubtitleStyle { backdrop: .Solid, ..from })
+    ]
+}
+
+test "each part of the subtitle look can be chosen in Settings at every size and keeps the others" {
+    for (width, height) in [(320.0f32, 568.0f32), (740.0, 360.0), (1440.0, 900.0)] {
+        for before in protocol.subtitle_styles() {
+            let s = settings_start(width, height)
+            s.m.library.preferences.style = before
+            settings_reply(mut s, "/api/settings", 200, saved_settings(1))
+            let sections = ui.key("home").child("settings").child("sections")
+            let card = sections.child("Account").child("subtitles")
+            let controls = if width >= 760.0 { card.child("look").child("controls") } else { card }
+            for (part, name, after) in look_choices(before) {
+                s.m.library.preferences.style = before
+                settings_frame(mut s)
+                profile_reachable(mut s, sections, controls.child(part).child("options").child(name))
+                assert s.m.library.preferences.style == after
+                if after != before { settings_reply(mut s, "/api/preferences/style", 204, "") }
+            }
+        }
+    }
+}
+
+test "changing the look while playing updates the picture and saves it" {
+    for before in protocol.subtitle_styles() {
+        let m = episode_player()
+        m.options.subtitle = 1
+        m.options.look = before
+        m.library.preferences.style = before
+        m.menu = .Look
+        let w = ui.Scene.open<Msg>(256, 1280.0, 1000.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let reset = ui.key("player").child("panel").child("Appearance").child("reset")
+        if before == standard_look() {
+            assert w.rect_of(reset).is_none()
+            continue
+        }
+        press_player(mut w, mut m, reset)
+        assert m.options.look == standard_look() && m.library.preferences.style == standard_look() && m.menu is .Look
+        assert m.outbox.len() == 2 && m.outbox[0] is .Request { method: "PUT", path: "/api/preferences/style", .. }
+        assert m.outbox[1] is .Configure(options) && options.look == standard_look()
+    }
+}

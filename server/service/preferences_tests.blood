@@ -23,13 +23,17 @@ priv fn save_on_two_devices() needs { media.Routes, std.sys.Fs, std.tasks.Tasks 
     first.rendering = "server"
     assert api("PUT /api/preferences/rendering", phone, std.json.encode(first)).status == 204
     assert api("PUT /api/preferences/rendering", laptop, "{\"rendering\":\"other\"}").status == 400
+    first.style = protocol.SubtitleStyle { size: .Huge, color: .Cyan }
+    assert api("PUT /api/preferences/style", phone, std.json.encode(first)).status == 204
+    assert api("PUT /api/preferences/style", laptop, "{\"style\":{\"size\":\"Giant\"}}").status == 400
+    assert api("PUT /api/preferences/style", laptop, "{}").status == 400
     first.audio = "da"
     second.subtitle = "-"
     assert api("PUT /api/preferences/audio", phone, std.json.encode(first)).status == 204
     assert api("PUT /api/preferences/subtitle", laptop, std.json.encode(second)).status == 204
     let combined = library_preferences(phone)?
     assert combined.audio == "da" && combined.subtitle == "-"
-    assert combined.autoplay && combined.height == 480
+    assert combined.style == first.style && combined.autoplay && combined.height == 480
     first.autoplay = false
     second.height = 720
     scope {

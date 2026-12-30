@@ -66,6 +66,7 @@ priv fn menu_title(menu: Menu) -> str {
         .Closed | .Playback => "Playback"
         .Audio => "Audio"
         .Subtitles => "Subtitles"
+        .Look => "Appearance"
         .Speed => "Speed"
         .Quality => "Quality"
     }
@@ -169,6 +170,9 @@ priv fn track_menu(m: Model, mut v: ui.View<Msg>, width: f32, tracks: Vec<protoc
     if captions {
         if !local(m) { subtitle_rendering(m, mut v, width) }
         if id != 0 && active(m.status) { subtitle_timing(p, mut v, m.options.delay_ms) }
+        if restylable(m) && active(m.status) {
+            setting_row(p, mut v, width, .Look, if m.library.preferences.style == standard_look() { "Standard" } else { "Custom" })
+        }
         choice(p, mut v, width, "off", "Off", "", id == 0, .Subtitle(0))
     } else {
         choice(p, mut v, width, "default", "Default", "", id == 0, .Audio(0))
@@ -202,7 +206,7 @@ priv fn menu_panel(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
     v.col("panel", ui.Box { w: .Fixed(width), h: .Fixed(height), align: .Center, gap: 8.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
         v.row("header", ui.Box { w: .Fixed(content), align: .Center, gap: 12.0 }) { mut v =>
             if !(m.menu is .Playback) {
-                icon_button(p, mut v, "back", "Back to playback settings", if v.rtl() { .Right } else { .Left }, .Menu(.Playback), false)
+                icon_button(p, mut v, "back", if m.menu is .Look { "Back to subtitles" } else { "Back to playback settings" }, if v.rtl() { .Right } else { .Left }, .Menu(if m.menu is .Look { .Subtitles } else { .Playback }), false)
             }
             v.text_box("title", title, .Fill, .Hug, label(mut v, 20.0, ui.FACE_BOLD, p.ink))
             v.describe_heading()
@@ -215,6 +219,7 @@ priv fn menu_panel(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
                 .Playback => playback_menu(m, mut v, content)
                 .Audio => track_menu(m, mut v, content, m.info.audio, false)
                 .Subtitles => track_menu(m, mut v, content, m.info.subtitles, true)
+                .Look => look_menu(m, mut v, content)
                 .Speed => for rate in [50u32, 75, 100, 125, 150, 175, 200] {
                     choice(p, mut v, content, "rate-$rate", speed_name(rate), "", rate == m.options.speed, .Speed(rate))
                 }

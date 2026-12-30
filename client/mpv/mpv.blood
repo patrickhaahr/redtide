@@ -18,6 +18,7 @@ pub struct Settings {
     pub audio: u32 = 0
     pub subtitle: Subtitle = .Off
     pub delay_ms: i32 = 0
+    pub subtitle_style: Vec<str> = []
 }
 
 priv enum External { Idle, Adding(str), Selected, Failed }

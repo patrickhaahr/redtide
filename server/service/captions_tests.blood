@@ -78,3 +78,18 @@ test "only canonical playback heights are accepted across the SD to 4K range" {
         assert resource("/api/play/1/500/2/0$height").is_none()
     }
 }
+
+test "every subtitle look has one canonical playback path and nothing past the last is accepted" {
+    let path = "/api/play/1/500/2/480/3/-250"
+    let looks = protocol.subtitle_styles()
+    for i in 0..looks.len() {
+        let look = looks[i]
+        let code = protocol.style_code(look)
+        assert code.to_u64() == i && protocol.style_from(code) == .Some(look)
+        assert resource("$path/$code") is .Some((1, kind)) && kind is .Video { sid: 3, delay_ms: -250, look: parsed, .. } && parsed == look
+        assert resource("$path/0$code").is_none() && resource("$path/$code/0").is_none()
+        let saved = std.json.encode(protocol.Preferences { style: look })
+        assert std.json.decode<protocol.Preferences>(saved)?.style == look
+    }
+    assert resource("$path/${looks.len()}").is_none() && resource("$path/").is_none()
+}

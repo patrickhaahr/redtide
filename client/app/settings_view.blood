@@ -120,14 +120,10 @@ priv fn activity_time(seconds: i64) -> str {
 
 priv fn account_settings(m: Model, mut v: ui.View<Msg>, width: f32) {
     let p = palette()
-    settings_columns(mut v, width, |mut v: ui.View<Msg>, w: f32| {
+    settings_columns(mut v, width, |mut v: ui.View<Msg>, _w: f32| {
         v.col("playback", settings_panel(p, mut v)) { mut v =>
             card_title(p, mut v, .Play, "Playback")
             autoplay_switch(p, mut v, m.library.preferences.autoplay)
-            settings_text(p, mut v, "subtitles", "Subtitle rendering", true)
-            rendering_modes(m, mut v, w - CARD_PAD * 2.0)
-            wrapped_text(mut v, "help", rendering_help(m.library.preferences.rendering), ((w - CARD_PAD * 2.0) / 8.5).to_u64(),
-                label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
         }
     }, |mut v: ui.View<Msg>, w: f32| {
         v.col("security", settings_panel(p, mut v)) { mut v =>
@@ -238,6 +234,7 @@ priv fn settings_section(m: Model, data: protocol.Settings, tab: SettingsTab, mu
                         profile_tiles(mut v, data.profiles, data.username, 64.0, width - CARD_PAD * 2.0, .Start)
                     }
                 }
+                subtitle_settings(m, mut v, width)
                 account_settings(m, mut v, width)
             }
             .Devices => device_settings(p, data, mut v, width)
@@ -260,11 +257,7 @@ priv fn settings_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
     let inset: f32 = if width < 540.0 { 12.0 } else { 28.0 }
     let content = std.num.min(1040.0, width - inset * 2.0)
     let gap: f32 = if height < 460.0 { 8.0 } else if width < 540.0 { 12.0 } else { 18.0 }
-    v.key(.Escape, ui.Mods {}, .Back)
-    if s.phase is .Editing(change) {
-        settings_form(p, s, change, mut v, std.num.min(432.0, content), height)
-        return
-    }
+    if !(s.phase is .Editing(_)) { v.key(.Escape, ui.Mods {}, .Back) }
     v.col("settings", ui.Box { h: .Fill, pad: ui.Insets.xy((width - content) * 0.5, gap), gap }) { mut v =>
         v.row("header", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             navigation_icon(p, mut v, "back", "Back to library", .Left, .Back)

@@ -126,11 +126,15 @@ test "seeking into a rotated recording preserves the display matrix and coded re
     }
 }
 
-priv fn peak_luma(path: str, ms: u64) -> u32 needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+priv fn luma(path: str, ms: u64, stat: str) -> f64 needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let lines = ffmpeg(["-v", "error", "-ss", "${ms}ms", "-i", path.clone(), "-map", "0:V:0", "-frames:v", "1",
-        "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-", "-f", "null", "-"])?
-    let reading = lines.split_once("YMAX=") ?? { assert false; return 0 }
-    std.num.parse_u32(reading.after.split("\n")[0]) ?? { assert false; return 0 }
+        "-vf", "signalstats,metadata=print:key=lavfi.signalstats.$stat:file=-", "-f", "null", "-"])?
+    let reading = lines.split_once("$stat=") ?? { assert false; return 0.0 }
+    std.num.parse_f64(reading.after.split("\n")[0]) ?? { assert false; return 0.0 }
+}
+
+priv fn peak_luma(path: str, ms: u64) -> u32 needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    luma(path, ms, "YMAX")?.to_u32()
 }
 
 test "burned ASS keeps its color and selected audio, seeks into a cue and delays only the subtitle" {
@@ -241,5 +245,34 @@ test "a PGS bitmap is visible on the first frame after seeking and clears on its
         assert previews.inspect(source, false) is .Some(info) && info.subtitles[0].burn && !info.subtitles[0].web
         assert render(source, output, 3000, 0, 0, .Some(Burn { sid: 1, delay_ms: 500, matroska: true }))?
         assert peak_luma(output, 0)? > 180 && peak_luma(output, 1200)? > 180 && peak_luma(output, 1800)? < 30
+    }
+}
+
+priv fn burn_with(source: str, output: str, move style: Vec<str>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    assert render(source, output, 0, 0, 0, .Some(Burn { sid: 1, delay_ms: 0, matroska: true, style: move style }))?
+}
+
+test "a chosen look resizes and recolors both plain and styled burned subtitles" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-look")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let output = "${temp.path()}/Playback.mp4"
+        let cues = "${temp.path()}/Look.srt"
+        std.sys.write_text(cues, "1\n00:00:00,000 --> 00:00:04,000\nRising\n")?
+        for codec in ["srt", "ass"] {
+            let source = "${temp.path()}/$codec.mkv"
+            let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:r=10:d=4", "-i", cues.clone(),
+                "-map", "0", "-map", "1", "-threads", "1", "-g", "10", "-c:v", "libx264", "-c:s", codec.clone(), source.clone()])?
+            burn_with(source, output, [])?
+            let normal = luma(output, 1000, "YAVG")?
+            assert peak_luma(output, 1000)? > 200
+            burn_with(source, output, ["sub-scale=0.75"])?
+            assert luma(output, 1000, "YAVG")? < normal
+            burn_with(source, output, ["sub-scale=1.7"])?
+            assert luma(output, 1000, "YAVG")? > normal
+            burn_with(source, output, ["sub-color=#FF7A85", "sub-ass-override=force"])?
+            let coral = peak_luma(output, 1000)?
+            assert coral > 120 && coral < 190
+        }
     }
 }

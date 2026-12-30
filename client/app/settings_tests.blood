@@ -142,7 +142,7 @@ test "an administrator controls viewer signups until the server manages them" {
     settings_show(mut s, "Users")
     let signups = root.child("sections").child("Users").child("signups")
     let toggle = signups.child("toggle")
-    let actions = ui.key("home").child("settings-form").child("form").child("actions")
+    let actions = ui.key("home").child("dialog").child("position").child("panel").child("form").child("actions")
     assert s.w.rect_of(toggle).is_some() && s.m.settings.tab is .Users
     settings_tap(mut s, toggle)
     assert announcement(s.m).contains("watch the entire library")
@@ -182,7 +182,7 @@ test "a viewer can retry settings, toggle autoplay and sign out another device b
     settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
     assert s.w.rect_of(root.child("tabs").child("Server")).is_none()
     assert s.w.rect_of(root.child("tabs").child("Users")).is_none()
-    settings_tap(mut s, root.child("sections").child("Account").child("playback").child("autoplay"))
+    profile_reachable(mut s, root.child("sections"), root.child("sections").child("Account").child("playback").child("autoplay"))
     assert !s.m.library.preferences.autoplay
     settings_reply(mut s, "/api/preferences/autoplay", 204, "")
     settings_show(mut s, "Devices")
@@ -190,7 +190,7 @@ test "a viewer can retry settings, toggle autoplay and sign out another device b
     assert s.w.rect_of(devices.index(8).child("identity").child("revoke")).is_none()
     assert s.w.rect_of(devices.index(9).child("stream")).is_some()
     settings_tap(mut s, devices.index(9).child("identity").child("revoke"))
-    let actions = ui.key("home").child("settings-form").child("form").child("actions")
+    let actions = ui.key("home").child("dialog").child("position").child("panel").child("form").child("actions")
     settings_tap(mut s, actions.child("cancel"))
     assert s.m.outbox.is_empty()
     settings_tap(mut s, devices.index(9).child("identity").child("revoke"))
@@ -216,7 +216,7 @@ test "an administrator creates a viewer, resets their password and changes their
     let users = root.child("sections").child("Users")
     assert s.w.rect_of(users.child("user").index(3).child("actions")).is_none()
     settings_tap(mut s, users.child("summary").child("add"))
-    let form = ui.key("home").child("settings-form").child("form")
+    let form = ui.key("home").child("dialog").child("position").child("panel").child("form")
     let submit = form.child("actions").child("submit")
     settings_tap(mut s, submit)
     assert s.m.outbox.is_empty() && announcement(s.m) == "Enter a username."
@@ -289,7 +289,7 @@ test "server activity can be refreshed, backed up and rescanned and folder chang
     assert announcement(s.m) == "Scan complete."
     settings_show(mut s, "Server")
     settings_tap(mut s, left.child("folder").index(0).child("details").child("toggle"))
-    settings_tap(mut s, ui.key("home").child("settings-form").child("form").child("actions").child("submit"))
+    settings_tap(mut s, ui.key("home").child("dialog").child("position").child("panel").child("form").child("actions").child("submit"))
     let .Request { body, .. } = s.m.outbox[0] else { assert false; return }
     assert body == std.json.encode(protocol.FolderToggle { root: "/films", enabled: false })
     settings_reply(mut s, "/api/folder", 204, "")

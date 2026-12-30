@@ -28,6 +28,13 @@ priv fn apply_settings(handle: u64, before: Settings, after: Settings) needs { H
     if after.speed != before.speed { set(handle, c"speed", "${after.speed.to_f64() / 100.0}")? }
     if after.audio != before.audio { set(handle, c"aid", if after.audio == 0 { "auto" } else { "${after.audio}" })? }
     if after.delay_ms != before.delay_ms { set(handle, c"sub-delay", "${after.delay_ms.to_f64() / 1000.0}")? }
+    if after.subtitle_style != before.subtitle_style {
+        for rule in after.subtitle_style {
+            let pair = rule.split_once("=") ?? { fail Error.InvalidSource }
+            if !pair.before.starts_with("sub-") { fail Error.InvalidSource }
+            provide { std.mem.Arena } { set(handle, string_arg(pair.before)?, pair.after)? }
+        }
+    }
 }
 
 priv fn select_subtitle(mut p: Player) needs { Host } {

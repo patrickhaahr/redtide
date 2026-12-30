@@ -1,0 +1,99 @@
+namespace protocol
+
+@derive(Copy, Eq, std.Json)
+pub enum TextSize { Small, Medium, Large, Huge }
+
+@derive(Copy, Eq, std.Json)
+pub enum TextColor { White, Yellow, Green, Cyan, Coral }
+
+@derive(Copy, Eq, std.Json)
+pub enum TextEdge { Outline, Shadow, Plain }
+
+@derive(Copy, Eq, std.Json)
+pub enum TextBackdrop { Clear, Shaded, Solid }
+
+@derive(Copy, Eq, std.Json)
+pub struct SubtitleStyle {
+    pub size: TextSize = .Medium
+    pub color: TextColor = .White
+    pub edge: TextEdge = .Outline
+    pub backdrop: TextBackdrop = .Clear
+}
+
+pub fn text_scale(size: TextSize) -> u32 {
+    match size {
+        .Small => 75
+        .Medium => 100
+        .Large => 130
+        .Huge => 170
+    }
+}
+
+pub fn text_rgb(color: TextColor) -> u32 {
+    match color {
+        .White => 0xffffff
+        .Yellow => 0xffe14d
+        .Green => 0x7cf29a
+        .Cyan => 0x6fe3ff
+        .Coral => 0xff7a85
+    }
+}
+
+pub fn backdrop_percent(backdrop: TextBackdrop) -> u32 {
+    match backdrop {
+        .Clear => 0
+        .Shaded => 60
+        .Solid => 100
+    }
+}
+
+pub fn subtitle_styles() -> Vec<SubtitleStyle> {
+    let all: Vec<SubtitleStyle> = []
+    for size in [TextSize.Small, .Medium, .Large, .Huge] {
+        for color in [TextColor.White, .Yellow, .Green, .Cyan, .Coral] {
+            for edge in [TextEdge.Outline, .Shadow, .Plain] {
+                for backdrop in [TextBackdrop.Clear, .Shaded, .Solid] { all.push(SubtitleStyle { size, color, edge, backdrop }) }
+            }
+        }
+    }
+    move all
+}
+
+pub fn style_code(style: SubtitleStyle) -> u32 {
+    let index = subtitle_styles().find_index({ candidate => candidate == style }) ?? 0
+    index.to_u32()
+}
+
+pub fn style_from(code: u32) -> Option<SubtitleStyle> {
+    let all = subtitle_styles()
+    if code.to_u64() < all.len() { .Some(all[code.to_u64()]) } else { .None }
+}
+
+priv fn hex(rgb: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = "#"
+    for i in 0..6u32 {
+        let at = ((rgb >> (20 - i * 4)) & 15).to_u64()
+        out.push(digits[at..at + 1])
+    }
+    move out
+}
+
+pub fn mpv_style(style: SubtitleStyle) -> Vec<str> {
+    let original = style == SubtitleStyle { size: style.size }
+    let (border, back, offset) = match style.backdrop {
+        .Shaded => ("background-box", "#99000000", "4")
+        .Solid => ("background-box", "#FF000000", "4")
+        .Clear if style.edge is .Shadow => ("outline-and-shadow", "#E6000000", "2.5")
+        .Clear => ("outline-and-shadow", "#AF000000", "0")
+    }
+    [
+        "sub-scale=${text_scale(style.size).to_f64() / 100.0}"
+        "sub-color=${hex(text_rgb(style.color))}"
+        "sub-outline-size=${if style.edge is .Outline { "1.65" } else { "0" }}"
+        "sub-border-style=$border"
+        "sub-back-color=$back"
+        "sub-shadow-offset=$offset"
+        "sub-ass-override=${if original { "scale" } else { "force" }}"
+    ]
+}

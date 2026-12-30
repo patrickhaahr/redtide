@@ -79,6 +79,20 @@ pub fn Video.delay_subtitles(video: Video, mut js: browser.Scope, previous_ms: i
     shift(mut js, cues, (delay_ms.to_f64() - previous_ms.to_f64()) / 1000.0)
 }
 
+pub fn Video.style_subtitles(video: Video, mut js: browser.Scope, rules: str) needs { browser.Host } {
+    let sheet = js.element("subtitle-style")
+    if sheet == browser.NULL {
+        sheet = js.create("style")
+        js.set_text(sheet, c"id", "subtitle-style")
+        let head = js.get(js.global(c"document"), c"head")
+        let _ = js.call(head, c"appendChild", [sheet])
+    }
+    let text = "video::cue { $rules }"
+    if js.read_text(sheet, c"textContent") == text { return }
+    js.set_text(sheet, c"textContent", text)
+    video.refresh_subtitles(mut js)
+}
+
 fn Video.refresh_subtitles(video: Video, mut js: browser.Scope) needs { browser.Host } {
     let .Showing { element, .. } = video.captions else { return }
     let track = js.get(element, c"track")

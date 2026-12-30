@@ -75,7 +75,7 @@ priv fn source(info: protocol.Info, options: app.Options, id: i64, position_ms: 
 
 priv fn reopen_at(info: protocol.Info, current: html_video.Timeline, before: app.Options, after: app.Options,
     now_ms: f64, pending: Option<f64>) -> Option<f64> {
-    if app.burn_delay_changed(before, after) { return .Some(now_ms + 500.0) }
+    if app.burn_restyled(before, after) { return .Some(now_ms + 500.0) }
     if !app.stream_changed(before, after) || (current is .Direct { .. } && direct(info, after)) { return pending }
     .Some(now_ms)
 }
@@ -86,9 +86,22 @@ priv fn caption_failed(mut s: State, epoch: u32, mut options: app.Options) {
     s.surface.win.invalidate()
 }
 
+priv fn cue_style(style: protocol.SubtitleStyle) -> str {
+    let rgb = protocol.text_rgb(style.color)
+    let edge = match style.edge {
+        .Outline => "0.05em 0 #000, -0.05em 0 #000, 0 0.05em #000, 0 -0.05em #000, 0.035em 0.035em #000, -0.035em 0.035em #000, 0.035em -0.035em #000, -0.035em -0.035em #000"
+        .Shadow => "0.07em 0.07em 0.08em rgb(0 0 0 / 90%)"
+        .Plain => "none"
+    }
+    let size = protocol.text_scale(style.size)
+    let backdrop = protocol.backdrop_percent(style.backdrop)
+    "font: $size% Inter, sans-serif; color: rgb(${rgb >> 16} ${(rgb >> 8) & 255} ${rgb & 255}); text-shadow: $edge; background: rgb(0 0 0 / $backdrop%)"
+}
+
 priv fn apply(mut s: State, mut js: browser.Scope, handle: u64, move video: html_video.Video, id: i64,
     previous: app.Options, move options: app.Options, due_ms: Option<f64> = .None) needs { browser.Host } {
     video.configure(mut js, options.volume, options.muted, options.speed)
+    video.style_subtitles(mut js, cue_style(options.look))
     if options.burn {
         video.clear_subtitles(mut js)
     } else if options.subtitle != previous.subtitle {

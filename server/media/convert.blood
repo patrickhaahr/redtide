@@ -9,6 +9,7 @@ pub struct Burn {
     pub delay_ms: i32
     pub matroska: bool
     pub sidecar: Option<std.os.Fd> = .None
+    pub style: Vec<str> = []
 }
 
 pub fn close_burn(move burn: Option<Burn>) needs { std.sys.Fs } {
@@ -83,12 +84,13 @@ priv fn burn_in(path: str, streams: previews.Streams, start_ms: u64, height: u32
         "--demuxer-mkv-subtitle-preroll=yes", "--demuxer-mkv-subtitle-preroll-secs=8", "--demuxer-mkv-subtitle-preroll-secs-index=120",
         "--vid=1", "--vd-lavc-threads=4", "--hr-seek=yes", "--start=${start_ms.to_f64() / 1000.0}",
         if streams.audio == 0 { "--aid=no" } else { "--aid=${streams.audio}" },
-        "--sid=${track.sid}", "--sub-delay=$delay", "--sub-ass-override=no",
+        "--sid=${track.sid}", "--sub-delay=$delay",
         "--vf=scale=w=-2:h=${height - height % 2},format=yuv420p", "--ovc=libx264",
         "--ovcopts=threads=4,preset=veryfast,tune=zerolatency,crf=21,g=48,maxrate=${rate}M,bufsize=${rate * 2}M",
         "--oac=aac", "--oacopts=b=160k", "--audio-channels=stereo", "--of=mp4",
         "--ofopts=movflags=delay_moov+default_base_moof+frag_keyframe,frag_duration=750000", "--o=-"
     ]
+    for rule in track.style { cmd.args.push("--$rule") }
     if track.sidecar is .Some(file) {
         let sidecar = descriptor(file)
         if !previews.valid_sidecar(sidecar) { return .None }

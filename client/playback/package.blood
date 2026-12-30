@@ -4,6 +4,7 @@ Package {
     test_caps: [.Env, .Process, .Clock, .Net]
     deps: [
         Dep { name: "app" }
+        Dep { name: "protocol" }
         Dep { name: "mpv", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]

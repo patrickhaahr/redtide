@@ -117,7 +117,7 @@ For a converted stream, FFmpeg copies compatible tracks when possible. A precise
 
 ## Subtitles
 
-Open **CC** or **Playback settings → Subtitles** on any client. Choose a language and a rendering mode. The choice follows your account across devices. **Off** hides the captions. **Earlier** and **Later** adjust the current video in 100 ms steps up to 30 seconds in either direction.
+Open **CC** or **Playback settings → Subtitles** on any client. Choose a language and a rendering mode. **Appearance**, also in **Settings → Account**, sets size, color, edge and background. Choices follow your account. **Earlier** and **Later** shift the current video's subtitles by up to 30 seconds.
 
 | Mode | Behavior |
 | --- | --- |

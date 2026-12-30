@@ -220,7 +220,10 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         if m.session is .Settings {
             v.stack(m.viewer_root, ui.Box { h: .Fill, style: base }) { mut v =>
                 if height >= 580.0 { pulse(m, mut v, width, height) }
-                if local(m) { folder_view(m, mut v, width, height) } else { settings_view(m, mut v, width, height) }
+                if local(m) { folder_view(m, mut v, width, height) } else {
+                    settings_view(m, mut v, width, height)
+                    if m.settings.phase is .Editing(change) { settings_form(p, m.settings, change, mut v, width, height) }
+                }
             }
             return
         }

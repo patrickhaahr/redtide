@@ -1,0 +1,26 @@
+namespace app
+
+pub fn dialog_open(m: Model) -> bool {
+    tracks_open(m) || (m.session is .Settings && m.settings.phase is .Editing(_))
+}
+
+priv fn dialog(mut v: ui.View<Msg>, width: f32, content: f32, height: ui.Sizing, dismiss: Msg, body: (mut ui.View<Msg>) -> ()) {
+    let p = palette()
+    let shadow = v.style(ui.Style { overlay: true, bg: .Some(p.bg.with_alpha(0.72)) })
+    v.stack("dialog", ui.Box { h: .Fill, style: shadow }) { mut v =>
+        v.key(.Escape, ui.Mods {}, dismiss.clone())
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(dismiss.clone())
+        v.describe_click_label("Dismiss")
+        v.col("position", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.xy((width - content) * 0.5 - 16.0, 0.0) }) { mut v =>
+            let style = v.style(ui.Style {
+                overlay: true, bg: .Some(p.field), radius: 18.0, border: .Some(p.edge.with_alpha(0.62)), border_w: 1.0
+                shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.5
+            })
+            v.col("panel", ui.Box { h: height, pad: ui.Insets.all(16.0), gap: 12.0, style }) { mut v =>
+                v.describe_dialog()
+                body(mut v)
+            }
+        }
+    }
+}

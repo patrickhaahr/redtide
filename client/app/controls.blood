@@ -1,7 +1,7 @@
 namespace app
 
 @derive(Copy, Eq)
-pub enum Menu { Closed, Playback, Audio, Subtitles, Speed, Quality }
+pub enum Menu { Closed, Playback, Audio, Subtitles, Look, Speed, Quality }
 
 priv fn shortcuts(m: Model, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Escape)

@@ -119,6 +119,11 @@ test "desktop file playback keeps its position and subtitles through a paused re
         assert model.duration_ms == 8000
         assert model.options.subtitle == FIRST_SIDECAR
         assert !incoming(listener, 20_000_000)?
+        for look in protocol.subtitle_styles() {
+            model.options.look = look
+            command(mut player, .Configure(model.options), mut model, 0, "", "")
+            assert model.status is .Paused
+        }
         command(mut player, .Pause { paused: false }, mut model, 0, "", "")
         let _ = update(mut player, mut model, 0, mut scene, "")
         assert model.status is .Playing

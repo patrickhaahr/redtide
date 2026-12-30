@@ -6,7 +6,7 @@ Persistent sign-in, saved profiles, password changes, adding and disabling accou
 
 ## How to get to it (user POV)
 
-Select the profile icon. Settings is one scrolling page. The Account, Devices, Users and Server tabs stay at the top, jump to their section and follow the scroll position. Under **Account → Playback**, change **Subtitle rendering** and confirm the player menu shows the same choice. Use a second signed-in client to observe changes.
+Select the profile icon. Settings is one scrolling page. The Account, Devices, Users and Server tabs stay at the top, jump to their section and follow the scroll position. Under **Account → Subtitles**, change the look and check that the preview follows. Play a file with SRT and ASS tracks. The player's **Subtitles → Appearance** must show the same choice and change the picture at once. Burned ASS takes the color, keeps positioned signs and returns to its own design after **Reset**. Change **Rendering** and confirm that the player menu agrees. Confirmations and password forms open as a centered dialog that Escape closes. Use a second signed-in client to observe changes.
 
 ## Driving it with Ardia
 

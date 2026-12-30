@@ -24,19 +24,20 @@ priv fn open_sidecar(req: http.Request, root: str, path: str, sid: u32) -> Resul
     }
 }
 
-priv fn burn_track(req: http.Request, file: std.os.Fd, root: str, path: str, sid: u32, delay_ms: i32, probes: previews.ProbeCache, identity: str)
+priv fn burn_track(req: http.Request, file: std.os.Fd, root: str, path: str, sid: u32, delay_ms: i32, look: protocol.SubtitleStyle, probes: previews.ProbeCache, identity: str)
     -> Result<Option<media.Burn>, u16> needs { std.sys.Fs, std.sys.Process } {
     if sid == 0 { return .Ok(.None) }
     let data = probes.inspect(media.descriptor(file), identity, false) ?? return .Err(422)
     if sid < catalog.FIRST_SIDECAR {
         if sid.to_u64() > data.subtitles.len() { return .Err(404) }
         if !data.subtitles[sid.to_u64() - 1].burn { return .Err(422) }
-        return .Ok(.Some(media.Burn { sid, delay_ms, matroska: data.matroska }))
+        return .Ok(.Some(media.Burn { sid, delay_ms, matroska: data.matroska, style: protocol.mpv_style(look) }))
     }
     match move open_sidecar(req, root, path, sid) {
         .Err(code) => .Err(code)
         .Ok(sidecar) => .Ok(.Some(media.Burn {
             sid: data.subtitles.len().to_u32() + 1, delay_ms, matroska: data.matroska, sidecar: .Some(move sidecar)
+            style: protocol.mpv_style(look)
         }))
     }
 }

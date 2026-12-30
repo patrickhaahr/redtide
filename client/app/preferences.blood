@@ -138,6 +138,12 @@ priv fn configure(mut m: Model, msg: Msg) {
                 m.warning = "Subtitles off. Choose Auto to use this track."
             }
         }
+        .Look(style) => {
+            if m.library.preferences.style == style { return }
+            m.library.preferences.style = style
+            m.options.look = style
+            save_preferences(mut m, "style")
+        }
         .Quality(height) if m.web && (height == 0 || height == 480 || height == 720 || height == 1080) => {
             m.options.height = height
             m.menu = .Closed
