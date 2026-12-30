@@ -1,0 +1,79 @@
+namespace app
+
+@derive(Eq)
+pub struct Place {
+    watching: i64 = 0
+    settings: bool = false
+    editing: bool = false
+    filter: Filter = .All
+    query: str = ""
+    grouped: bool = false
+    genre: str = ""
+    title: i64 = 0
+    show: bool = false
+    season: u32 = 0
+    page: u64 = 0
+    origin: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Travel { Stay, Replace, Enter, Leave }
+
+pub fn place(m: Model) -> Option<Place> {
+    let b = m.browse
+    let at = Place { filter: b.filter, query: b.query.clone(), grouped: b.grouped, genre: b.genre.clone(), page: b.page }
+    match b.location {
+        .Library => {}
+        .Detail { index, return_page } => {
+            at.title = m.library.items[index].id
+            at.origin = return_page
+        }
+        .Series { index, season, return_page } => {
+            at.title = m.library.items[index].id
+            at.show = true
+            at.season = season
+            at.origin = return_page
+        }
+    }
+    match m.session {
+        .Watching(index) => at.watching = m.library.items[index].id
+        .Settings => at.settings = true
+        _ if can_browse(m) => at.editing = !(m.posters.phase is .Closed)
+        _ => return .None
+    }
+    .Some(move at)
+}
+
+pub fn travel(from: Place, to: Place) -> Travel {
+    if from == to { return .Stay }
+    if from.watching != 0 { return if to.watching != 0 { .Replace } else { .Leave } }
+    if to.watching != 0 || from.settings != to.settings || from.editing != to.editing { return .Enter }
+    let typing = from.title == 0 && to.title == 0 && !from.query.is_empty() && !to.query.is_empty() && from.filter == to.filter && from.page == to.page
+    let season = from.show && to.show && from.query == to.query
+    if typing || season { .Replace } else { .Enter }
+}
+
+pub fn return_to(mut m: Model, to: Place) {
+    let from = place(m) ?? return
+    if from == to { return }
+    if m.settings.phase is .Editing(_) { transition(mut m, .Back) }
+    if from.watching != 0 || from.editing || from.settings { transition(mut m, .Back) }
+    if !can_browse(m) { return }
+    m.browse.header = if to.query.is_empty() { .Closed } else { .Search }
+    m.browse.filter = to.filter
+    m.browse.query = to.query.clone()
+    m.browse.grouped = to.grouped
+    m.browse.genre = to.genre.clone()
+    m.browse.choosing = false
+    m.browse.page = to.page
+    m.browse.location = .Library
+    if to.title != 0 && m.library.items.find_index({ item => item.id == to.title }) is .Some(index) {
+        m.browse.location = if to.show { .Series { index, season: to.season, return_page: to.origin } }
+            else { .Detail { index, return_page: to.origin } }
+    }
+    update_tiles(mut m.browse, m.library.items)
+    if to.settings { transition(mut m, .Settings) }
+    if to.watching != 0 && m.library.items.find_index({ item => item.id == to.watching }) is .Some(index) {
+        transition(mut m, .Select(index))
+    }
+}

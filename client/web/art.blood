@@ -61,11 +61,11 @@ priv fn draw_copy(mut js: browser.Scope, img: browser.Value, canvas: browser.Val
     js.set(canvas, c"hidden", browser.FALSE)
 }
 
-priv fn copy_image(mut js: browser.Scope, id: i64) -> browser.Value needs { browser.Host } {
-    let canvas = js.element("copy-$id")
+priv fn copy_image(mut js: browser.Scope, id: i64, turn: u32) -> browser.Value needs { browser.Host } {
+    let canvas = js.element("copy-$id-$turn")
     if canvas != browser.NULL { return canvas }
     canvas = js.create("canvas")
-    js.set_text(canvas, c"id", "copy-$id")
+    js.set_text(canvas, c"id", "copy-$id-$turn")
     js.set(canvas, c"hidden", browser.TRUE)
     let parent = js.element("art")
     let _ = js.call(parent, c"appendChild", [canvas])
@@ -74,8 +74,8 @@ priv fn copy_image(mut js: browser.Scope, id: i64) -> browser.Value needs { brow
     canvas
 }
 
-priv fn remove_copy(mut js: browser.Scope, id: i64) needs { browser.Host } {
-    let canvas = js.element("copy-$id")
+priv fn remove_copy(mut js: browser.Scope, id: i64, turn: u32) needs { browser.Host } {
+    let canvas = js.element("copy-$id-$turn")
     if canvas != browser.NULL { let _ = js.call(canvas, c"remove", []) }
 }
 
@@ -87,8 +87,9 @@ fn image_result(mut s: State, mut js: browser.Scope, img: browser.Value, loaded:
     if loaded {
         if s.art.contains(id) {
             js.set(img, c"hidden", browser.FALSE)
-            if s.repeated_art.contains(id) {
-                let canvas = js.element("copy-$id")
+            for (copied, turn) in s.repeated_art {
+                if copied != id { continue }
+                let canvas = js.element("copy-$id-$turn")
                 draw_copy(mut js, img, canvas)
             }
         } else {
@@ -141,7 +142,7 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     let style_name = if app.showing_feature(s.model) { "featured" } else { "" }
     if js.read_text(parent, c"className") != style_name { js.set_text(parent, c"className", style_name) }
     if s.art_epoch != s.model.art_epoch {
-        for id in s.repeated_art { remove_copy(mut js, id) }
+        for (id, turn) in s.repeated_art { remove_copy(mut js, id, turn) }
         s.repeated_art.clear()
         s.loading_art.retain { id => app.retained_art(s.model, s.art_epoch, id) == id }
         refresh_images(mut s.recent_art, s.model, s.art_epoch, mut js)
@@ -156,9 +157,11 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
         let .Some(id) = app.art_id(s.model, slot.slot_id) else { continue }
         let element = if s.art.contains(id) {
             let (kind, _) = app.art_key(id)
-            if !(kind is .Poster) || s.repeated_art.contains(id) { continue }
-            s.repeated_art.push(id)
-            copy_image(mut js, id)
+            if !(kind is .Poster) { continue }
+            let turn = 0u32
+            for (copied, _) in s.repeated_art { if copied == id { turn += 1 } }
+            s.repeated_art.push((id, turn))
+            copy_image(mut js, id, turn)
         } else {
             s.art.push(id)
             show_image(mut s, mut js, id, previous.contains(id))
@@ -178,8 +181,8 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
             js.set_text(style, c"clipPath", "")
         }
     }
-    for id in previous_copies {
-        if !s.repeated_art.contains(id) { remove_copy(mut js, id) }
+    for (id, turn) in previous_copies {
+        if !s.repeated_art.contains((id, turn)) { remove_copy(mut js, id, turn) }
     }
     for id in previous {
         if s.art.contains(id) { continue }

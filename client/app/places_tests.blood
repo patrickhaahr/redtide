@@ -1,0 +1,37 @@
+namespace app
+
+priv fn wander(mut m: Model, roll: u64) {
+    let item = (roll / 16) % m.library.items.len()
+    match roll % 12 {
+        0 => send(mut m, .Home)
+        1 => send(mut m, .Filter(.Movies))
+        2 => send(mut m, .Filter(.Shows))
+        3 => send(mut m, .Genres(true))
+        4 => send(mut m, .Genre("Drama"))
+        5 => send(mut m, .Search("film"))
+        6 => send(mut m, .Settings)
+        7 => send(mut m, if m.library.items[item].series.is_empty() { .Detail(item) } else { .Series(item) })
+        8 => send(mut m, .Select(item))
+        9 => send(mut m, .Search("${roll % 7}"))
+        _ => send(mut m, .Back)
+    }
+}
+
+test "every place reached by browsing can be left and visited again in any order" {
+    for seed in 1u64..25 {
+        let m = genre_library()
+        let places: Vec<Place> = [Place {}]
+        let roll = seed * 7919
+        for _ in 0..40 {
+            roll = (roll * 1103515245 + 12345) % 2147483648
+            wander(mut m, roll / 64)
+            if place(m) is .Some(at) { places.push(move at) }
+        }
+        for i in 0..places.len() * 2 {
+            let target = places[(i * 17 + seed) % places.len()]
+            return_to(mut m, target)
+            let .Some(now) = place(m) else { assert false; return }
+            assert now == target && travel(now, target) is .Stay
+        }
+    }
+}

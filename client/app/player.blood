@@ -46,7 +46,8 @@ pub enum Msg {
     Series(u64)
     Season(u32)
     Genre(str)
-    Genres
+    Genres(bool)
+    Views
     Detail(u64)
     Shelf { row: u32, page: u64 }
     Mark(u64)
@@ -245,11 +246,11 @@ priv fn transition(mut m: Model, msg: Msg) {
                 .Search => m.browse.header = .Search
                 .Profile => m.browse.header = .Profile
                 .Clear => navigate(mut m.browse, m.library.items, .Search(""))
-                .Dismiss => transition(mut m, .Back)
+                .Dismiss => if m.browse.header is .Profile { transition(mut m, .Back) } else { close_search(mut m.browse, m.library.items) }
                 .Refresh => transition(mut m, .Refresh)
             }
         }
-        .Home | .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Genre(_) | .Genres | .Detail(_) | .Shelf { .. } => if can_browse(m) {
+        .Home | .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Genre(_) | .Genres(_) | .Views | .Detail(_) | .Shelf { .. } => if can_browse(m) {
             navigate(mut m.browse, m.library.items, msg)
         }
         .Settings => if can_browse(m) {

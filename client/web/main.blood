@@ -29,7 +29,7 @@ struct State {
     playback: Playback = .Idle
     generation: u32 = 0
     art: Vec<i64> = []
-    repeated_art: Vec<i64> = []
+    repeated_art: Vec<(i64, u32)> = []
     recent_art: Vec<i64> = []
     page_art: Vec<i64> = []
     loading_art: Vec<i64> = []
@@ -42,6 +42,8 @@ struct State {
     reduced: bool = false
     reactive: bool = false
     tuning: u32 = 0
+    trail: Vec<app.Place> = []
+    at: u64 = 0
 }
 
 priv const DETACHED: u32 = 0
@@ -116,6 +118,7 @@ pub fn type_name(_id: u32) -> u32 needs { Events } {
 
 priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser.Value) needs { browser.Host } {
     s.model.web = true
+    restore_history(mut s, mut js)
     s.renderer = renderer.hold()
     s.listener = callback(mut js, handle, INPUT).hold()
     s.received = callback(mut js, handle, RECEIVED).hold()
@@ -223,7 +226,6 @@ priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64, rotation: Opt
 priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data: browser.Value)
     needs { browser.Host, Planes } {
     let leaving = false
-    let idle = s.model.status is .Idle
     let focus = s.surface.win.focused()
     match kind {
         DETACHED => return
@@ -268,16 +270,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
     let _ = step(mut s, ui.engine.EV_TICK, 0, 0, 0)
     perform(mut s, mut js, handle, leaving)
     if leaving { return }
-    if idle != (s.model.status is .Idle) {
-        let history = js.global(c"history")
-        let player = js.get(history, c"state") == browser.TRUE
-        if idle && !player {
-            let title = js.text("")
-            let _ = js.call(history, c"pushState", [browser.TRUE, title])
-        } else if !idle && player {
-            let _ = js.call(history, c"back", [])
-        }
-    }
+    record_history(mut s, mut js)
     paint(mut js, s.surface, s.renderer, s.width, s.height, s.scale)
     presentation(mut s, mut js)
     controls(mut s, mut js, focus)

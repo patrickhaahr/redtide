@@ -190,7 +190,7 @@ priv fn showcase(m: Model, mut v: ui.View<Msg>, w: f32) {
         featured_summary(m, mut v, width, wide || width >= 480.0)
     }
     v.end(move feature)
-    shelf(m, mut v, m.browse.continuing, .Continue, 0, w)
-    shelf(m, mut v, m.browse.movies, .Movies, 1, w)
-    shelf(m, mut v, m.browse.shows, .Shows, 2, w)
+    shelf(m, mut v, m.browse.continuing, "Continue watching", .Filter(.Continue), 0, w, true)
+    shelf(m, mut v, m.browse.movies, "Movies", .Filter(.Movies), 1, w)
+    shelf(m, mut v, m.browse.shows, "Shows", .Filter(.Shows), 2, w)
 }

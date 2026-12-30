@@ -108,24 +108,23 @@ priv fn card_row(m: Model, mut v: ui.View<Msg>, tiles: Vec<Tile>, from: u64, las
     }
 }
 
-priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, filter: Filter, row: u32, content: f32) {
+priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, name: str, open: Msg, row: u32, content: f32, landscape: bool = false) {
     let p = palette()
     let count = row_items.tiles.len()
     if count == 0 { return }
-    let name = collection_name(filter)
-    let landscape = filter is .Continue
     let columns = columns_for(content, landscape)
     let total = (count + columns - 1) / columns
     let page = std.num.min(row_items.page, total - 1)
     v.col_ix(row.to_u64(), ui.Box { gap: 8.0 }) { mut v =>
         v.row("section", ui.Box { align: .Center, gap: if content < 540.0 { 4.0 } else { 14.0 } }) { mut v =>
             v.row("all", ui.Box { h: .Fixed(44.0), align: .Center, gap: 4.0, style: navigation_style(p, mut v) }) { mut v =>
-                v.on_click(.Filter(filter))
+                v.on_click(open.clone())
                 v.describe_click_label("$name, view all")
                 let size: f32 = if content < 335.0 { 16.0 } else if content < 400.0 { 17.0 } else { 22.0 }
-                v.text_box("heading", name, .Fill, .Hug, label(mut v, size, ui.FACE_BOLD, p.ink))
+                let width = std.num.min(content - 130.0, title_width(mut v, name, size))
+                v.text_box("heading", name, .Fixed(width), .Hug, label(mut v, size, ui.FACE_BOLD, p.ink))
                 v.describe_heading()
-                if total < 2 { icon(mut v, .Right, p.accent) }
+                icon(mut v, .Right, p.accent)
             }
             if total > 1 {
                 if page > 0 {
@@ -174,16 +173,23 @@ priv fn grid(m: Model, mut v: ui.View<Msg>, content: f32) {
     let first = m.browse.page * PAGE_SIZE
     let last = std.num.min(first + PAGE_SIZE, m.browse.tiles.len())
     let rows = (last - first + columns - 1) / columns
-    let key = "videos-${m.browse.filter}-${m.browse.page}-${m.browse.query}-${m.browse.genre}"
+    let key = "videos-${m.browse.filter}-${m.browse.page}-${m.browse.query}-${m.browse.genre}-${m.browse.grouped}"
     v.scroll(key, ui.Box { h: .Fill, gap: if content < 560.0 { 12.0 } else { 20.0 } }) { mut v =>
-        v.row("heading", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            let title = if m.browse.query.trim().is_empty() { collection_name(m.browse.filter) }
-                else if m.browse.filter is .All { "Search results" }
-                else { "Results in ${collection_name(m.browse.filter)}" }
-            library_heading(p, mut v, title, if content < 500.0 { 21.0 } else { 28.0 })
-            genre_button(p, m.browse, mut v)
+        v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if by_genre(m.browse) { view_title(p, m.browse, mut v, content) }
+            else {
+                let name = collection_name(m.browse.filter)
+                let title = if m.browse.query.trim().is_empty() { name } else if m.browse.filter is .All { "Search results" } else { "Results in $name" }
+                library_heading(p, mut v, title, if content < 500.0 { 21.0 } else { 28.0 })
+            }
         }
-        genre_choices(p, m.browse, mut v, content)
+        if genre_rows(m.browse) {
+            for i in 0..m.browse.groups.len() {
+                let name = m.browse.genres[i]
+                shelf(m, mut v, m.browse.groups[i], name, .Genre(name.clone()), i.to_u32(), content)
+            }
+            return
+        }
         if !landscape && m.browse.tiles.len() == 1 {
             single_result(m, mut v, m.browse.tiles[0], content)
             return

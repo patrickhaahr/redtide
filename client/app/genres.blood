@@ -24,58 +24,68 @@ priv fn update_genres(mut b: Browse, items: Vec<protocol.Video>) {
     if !b.genres.any({ name => name.eq_ignore_ascii_case(current) }) { b.genre = "" }
 }
 
-priv fn genre_shows(b: Browse, items: Vec<protocol.Video>) -> Set<str> {
+priv fn genre_shows(genre: str, items: Vec<protocol.Video>) -> Set<str> {
     let shows = Set.new<str>()
-    if b.genre.is_empty() { return shows }
+    if genre.is_empty() { return shows }
     for item in items {
-        if !item.series.is_empty() && has_genre(item, b.genre) { let _ = shows.insert_str_view(item.series) }
+        if !item.series.is_empty() && has_genre(item, genre) { let _ = shows.insert_str_view(item.series) }
     }
     move shows
 }
 
-priv fn genre_button(p: Palette, b: Browse, mut v: ui.View<Msg>) {
-    if !by_genre(b) || b.genres.is_empty() { return }
-    let text = if b.genre.is_empty() { "Genres" } else { b.genre.clone() }
-    let action = if b.choosing { "Close genres" } else if b.genre.is_empty() { "Choose a genre" } else { "Genre, $text. Change" }
-    v.row("genres", ui.Box {
-        h: .Fixed(44.0), w: .Fixed(genre_width(text) + 26.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: button_style(p, mut v, false)
-    }) { mut v =>
-        v.on_click(.Genres)
-        v.describe_click_label(action)
-        v.text_box("label", text, .Fill, .Hug, label(mut v, 14.0, ui.FACE_SEMIBOLD, p.ink))
-        chevron(p, mut v, b.choosing)
+priv fn genre_rows(b: Browse) -> bool {
+    b.grouped && b.genre.is_empty() && by_genre(b)
+}
+
+priv fn update_groups(mut b: Browse, items: Vec<protocol.Video>) {
+    let old = std.mem.take(mut b.groups)
+    if !genre_rows(b) { return }
+    for i in 0..b.genres.len() {
+        let name = b.genres[i].clone()
+        let shows = genre_shows(name, items)
+        let row = Shelf { page: if old.len() == b.genres.len() { old[i].page } else { 0 } }
+        for tile in b.tiles {
+            let item = items[tile.index]
+            if if item.series.is_empty() { has_genre(item, name) } else { shows.contains(item.series) } { row.tiles.push(tile) }
+        }
+        b.groups.push(move row)
     }
 }
 
-priv fn genre_choices(p: Palette, b: Browse, mut v: ui.View<Msg>, content: f32) {
-    if !b.choosing || !by_genre(b) || b.genres.is_empty() { return }
-    let names: Vec<str> = [""]
-    for name in b.genres { names.push(name.clone()) }
-    v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
-        let at = 0u64
-        while at < names.len() {
-            let first = at
-            let used: f32 = 0.0
-            while at < names.len() {
-                let width = genre_width(names[at])
-                if at > first && used + width > content { break }
-                used += width + 8.0
-                at += 1
-            }
-            v.row_ix(first, ui.Box { gap: 8.0 }) { mut v =>
-                for i in first..at {
-                    let name = names[i]
-                    let selected = name.eq_ignore_ascii_case(b.genre)
-                    let text = if name.is_empty() { "All genres" } else { name.clone() }
-                    button(p, mut v, "genre-$name", text, std.num.min(content, genre_width(name)), .Genre(name.clone()), selected,
-                        if selected { "$text, selected" } else { text.clone() })
-                }
-            }
+priv fn title_width(mut v: ui.View<Msg>, text: str, size: f32) -> f32 {
+    let advance = v.measure_text(text, ui.Font.sized(size, ui.FACE_BOLD))
+    let ems: f32 = 0.0
+    for c in text.chars() {
+        ems += match c {
+            'm' | 'w' | 'M' | 'W' => 0.93
+            'i' | 'j' | 'l' | 'f' | 't' | 'r' | 'I' | ' ' | '-' => 0.42
+            upper if upper >= 'A' && upper <= 'Z' => 0.76
+            _ => 0.65
         }
     }
+    std.num.max(advance, ems * size) + 4.0
 }
 
-priv fn genre_width(name: str) -> f32 {
-    let cells = if name.is_empty() { 10u64 } else { ui.tokens.str_width_with(name, .Unicode) }
-    std.num.max(64.0, cells.to_f32() * 8.4 + 30.0)
+priv fn view_title(p: Palette, b: Browse, mut v: ui.View<Msg>, content: f32) {
+    let size: f32 = if content < 500.0 { 21.0 } else { 28.0 }
+    let name = if !b.genre.is_empty() { b.genre.clone() } else if b.grouped { "Genres" } else { collection_name(b.filter) }
+    if b.genres.is_empty() {
+        library_heading(p, mut v, name, size)
+        return
+    }
+    let room = content - 28.0 - if b.choosing { 164.0 } else { 0.0 }
+    let text = ui.tokens.fit(name, (room / (size * 0.62)).to_u64(), .Right)
+    let width = std.num.min(room, title_width(mut v, text, size))
+    v.row("view", ui.Box { w: .Fixed(width + 24.0), h: .Fixed(44.0), align: .Center, gap: 8.0, style: navigation_style(p, mut v) }) { mut v =>
+        v.on_click(.Views)
+        v.describe_click_label(if b.choosing { "$name, close views" } else { "$name, change view" })
+        v.text_box("title", text, .Fixed(width), .Hug, label(mut v, size, ui.FACE_BOLD, p.ink))
+        v.describe_heading()
+        chevron(p, mut v, b.choosing)
+    }
+    if b.choosing {
+        let kind = if b.filter is .Movies { "movies" } else { "shows" }
+        button(p, mut v, "everything", "All", 60.0, .Genres(false), !b.grouped, "All $kind")
+        button(p, mut v, "genres", "Genres", 88.0, .Genres(true), b.grouped, "Show $kind by genre")
+    }
 }

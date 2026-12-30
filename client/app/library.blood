@@ -42,7 +42,7 @@ priv fn navigation_icon(p: Palette, mut v: ui.View<Msg>, key: str, text: str, ki
 
 priv fn pages(p: Palette, b: Browse, mut v: ui.View<Msg>) {
     let total = (b.tiles.len() + PAGE_SIZE - 1) / PAGE_SIZE
-    if total < 2 { return }
+    if total < 2 || genre_rows(b) { return }
     let edges = total > 3
     let edge_width: f32 = if edges { 50.0 } else { 0.0 }
     v.row("pages", ui.Box { align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
@@ -139,10 +139,22 @@ priv fn filters(p: Palette, b: Browse, mut v: ui.View<Msg>, content: f32, search
     }
 }
 
+priv fn search_escapes(b: Browse) -> bool {
+    b.header is .Search && (b.location is .Library || b.query.is_empty())
+}
+
+priv fn back_to_library(p: Palette, mut v: ui.View<Msg>) {
+    v.row("back", ui.Box { w: .Fixed(80.0), h: .Fixed(44.0), align: .Center, gap: 6.0, style: navigation_style(p, mut v) }) { mut v =>
+        v.on_click(.Back)
+        v.describe_click_label("Back to library")
+        icon(mut v, .Left, p.ink)
+        v.text_box("label", "Back", .Fill, .Hug, label(mut v, 15.0, ui.FACE_SEMIBOLD, p.ink))
+    }
+}
+
 priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32, available: bool) {
     let p = palette()
-    let browsing = available && m.browse.location is .Library
-    let searching = browsing && (m.browse.header is .Search || !m.browse.query.is_empty())
+    let searching = available && (m.browse.header is .Search || !m.browse.query.is_empty())
     let inline = content >= 670.0
     let centered = content >= 760.0
     let side = (content - 758.0) * 0.5
@@ -152,16 +164,7 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32,
     let header = v.scope_id().child("header")
     let cancel = Msg.Header { action: .Dismiss, focus: header.child("find") }
     v.row("header", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-        if !available || browsing {
-            brand(m, mut v, browsing, mark)
-        } else {
-            v.row("back", ui.Box { w: .Fixed(108.0), h: .Fixed(44.0), align: .Center, gap: 6.0, style: navigation_style(p, mut v) }) { mut v =>
-                v.on_click(.Back)
-                v.describe_click_label("Back to library")
-                icon(mut v, .Left, p.ink)
-                v.text("label", "Library", label(mut v, 16.0, ui.FACE_SEMIBOLD, p.ink))
-            }
-        }
+        brand(m, mut v, available, mark)
         if searching && beside {
             let field = std.num.min(360.0, side - 6.0)
             v.spacer("lead", .Fixed(side - field - 6.0), .Hug)
@@ -169,22 +172,22 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32,
         } else if searching && !inline {
             search(p, m.browse.query, mut v, if mark { content - 166.0 } else { room })
         } else { v.space() }
-        if browsing {
+        if available {
             let find = if searching { cancel.clone() } else { Msg.Header { action: .Search, focus: header.child("search").child("query") } }
             navigation_icon(p, mut v, "find", if searching { "Close search" } else { "Search" }, .Search, find, searching)
             if inline {
                 if searching && !beside { search(p, m.browse.query, mut v, 376.0) }
-                else { filters(p, m.browse, mut v, content, searching) }
+                else { filters(p, m.browse, mut v, content, searching && m.browse.location is .Library) }
                 v.space()
                 if centered { v.spacer("balance", .Fixed(88.0), .Hug) }
             }
         }
         profile_button(m, mut v, root)
     }
-    if searching && m.browse.header is .Search { v.key(.Escape, ui.Mods {}, cancel.clone()) }
-    if browsing && !inline {
+    if available && search_escapes(m.browse) { v.key(.Escape, ui.Mods {}, cancel.clone()) }
+    if available && !inline {
         v.row("sections", ui.Box { justify: .Center }) { mut v =>
-            filters(p, m.browse, mut v, content, searching)
+            filters(p, m.browse, mut v, content, searching && m.browse.location is .Library)
         }
     }
     if available && m.session is .Library && !m.notice.is_empty() {
@@ -241,7 +244,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
     let root = v.scope_id()
     v.col("library", ui.Box { h: .Fill, pad: ui.Insets.xy((width - content) * 0.5, inset), gap }) { mut v =>
         library_header(m, mut v, root, content, available)
-        if !(m.browse.header is .Search && m.browse.location is .Library) && !home_screen(m.browse) { v.key(.Escape, ui.Mods {}, .Back) }
+        if !search_escapes(m.browse) && !home_screen(m.browse) { v.key(.Escape, ui.Mods {}, .Back) }
         if !available || m.browse.tiles.is_empty() {
             empty_library(m, mut v)
             return
@@ -257,6 +260,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
             .Library => grid(m, mut v, content)
             .Detail { index, .. } => {
                 v.scroll("detail-$index", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+                    back_to_library(p, mut v)
                     feature(m, mut v, Tile { index }, content)
                     cast_row(m, mut v, index, content)
                     let item = m.library.items[index]
@@ -268,6 +272,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
             }
             .Series { index, season, .. } => {
                 v.scroll("show-$index-$season-${m.browse.page}", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+                    back_to_library(p, mut v)
                     feature(m, mut v, Tile { index }, content)
                     cast_row(m, mut v, index, content)
                     episodes(m, mut v, season, content)

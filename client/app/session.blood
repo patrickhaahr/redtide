@@ -112,6 +112,8 @@ pub fn suspend_playback(mut m: Model) {
     }
 }
 
+pub fn signed_out(m: Model) -> bool { m.session is .SignIn }
+
 priv fn login(mut m: Model) {
     if !(m.session is .SignIn) { return }
     if m.username.trim().is_empty() || m.password.value.is_empty() {

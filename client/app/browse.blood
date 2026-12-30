@@ -44,6 +44,8 @@ struct Browse {
     seasons: Vec<u32> = []
     genre: str = ""
     genres: Vec<str> = []
+    grouped: bool = false
+    groups: Vec<Shelf> = []
     choosing: bool = false
     continuing: Shelf = Shelf {}
     movies: Shelf = Shelf {}
@@ -128,7 +130,7 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
     let home = home_screen(b)
     let groups = Map.new<str, u64>()
     update_genres(mut b, items)
-    let shows = genre_shows(b, items)
+    let shows = genre_shows(b.genre, items)
     for index in 0..items.len() {
         let item = items[index]
         if b.location is .Series { index: show, season, .. } {
@@ -175,12 +177,27 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
     } else if b.filter is .Continue && b.location is .Library {
         b.tiles.sort_by { a, z => items[z.index].updated_at.cmp(items[a.index].updated_at) }
     }
+    update_groups(mut b, items)
     b.page = std.num.min(b.page, b.tiles.len().saturating_sub(1) / PAGE_SIZE)
 }
 
 priv fn clear_genre(mut b: Browse) {
     b.genre = ""
     b.choosing = false
+    b.grouped = false
+    b.groups.clear()
+}
+
+priv fn close_search(mut b: Browse, items: Vec<protocol.Video>) {
+    b.header = .Closed
+    if b.query.is_empty() { return }
+    b.query = ""
+    match b.location {
+        .Library => b.page = 0
+        .Detail { index, .. } => b.location = .Detail { index, return_page: 0 }
+        .Series { index, season, .. } => b.location = .Series { index, season, return_page: 0 }
+    }
+    update_tiles(mut b, items)
 }
 
 priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
@@ -196,6 +213,11 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
         }
         .Page(page) => {
             if page <= b.tiles.len().saturating_sub(1) / PAGE_SIZE { b.page = page }
+            return
+        }
+        .Shelf { row, page } if genre_rows(b) => {
+            let at = row.to_u64()
+            if at < b.groups.len() && page < b.groups[at].tiles.len() { b.groups[at].page = page }
             return
         }
         .Shelf { row, page } if home_screen(b) => {
@@ -235,7 +257,12 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
             b.choosing = false
             b.page = 0
         }
-        .Genres if by_genre(b) => {
+        .Genres(grouped) if by_genre(b) => {
+            clear_genre(mut b)
+            b.grouped = grouped
+            b.page = 0
+        }
+        .Views if by_genre(b) => {
             b.choosing = !b.choosing
             return
         }
@@ -251,6 +278,7 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
                 b.genre = ""
                 b.page = 0
             }
+            .Library if b.grouped && by_genre(b) => clear_genre(mut b)
             .Library => {
                 if b.header is .Search { b.header = .Closed }
                 else if b.query.is_empty() { b.filter = .All }

@@ -322,9 +322,7 @@ fn input(mut s: State, mut js: browser.Scope, kind: str, event: browser.Value) -
         }
         "submit" => { let _ = js.call(event, c"preventDefault", []) }
         "pagehide" => return true
-        "popstate" => if !(s.model.status is .Idle) && js.get(event, c"state") != browser.TRUE {
-            let _ = step(mut s, ui.engine.EV_KEY, 0, 27, 0)
-        }
+        "popstate" => follow_history(mut s, mut js)
         "keydown" => key(mut s, mut js, event)
         "input" | "change" | "cancel" => {
             let target = js.get(event, c"target")

@@ -48,16 +48,24 @@ test "opening and closing search keeps the rest of the header in place at every 
         let field = header.child("search").child("query")
         let sections = library.child("sections").child("filters").child("Movies")
         let fixed = [find, header.child("profile"), sections]
-        let before = [s.w.rect_of(fixed[0]), s.w.rect_of(fixed[1]), s.w.rect_of(fixed[2])]
-        settings_tap(mut s, find)
-        assert s.w.focused() == field
-        let .Some(input) = s.w.rect_of(field) else { assert false; return }
-        let .Some(button) = s.w.rect_of(find) else { assert false; return }
-        assert input.w >= 90.0 && input.y >= button.y && input.y + input.h <= button.y + button.h
-        assert input.x >= button.x + button.w || input.x + input.w <= button.x
-        for i in 0..fixed.len() { assert s.w.rect_of(fixed[i]) == before[i] }
-        settings_tap(mut s, find)
-        assert s.w.rect_of(field).is_none() && s.w.focused() == find
-        for i in 0..fixed.len() { assert s.w.rect_of(fixed[i]) == before[i] }
+        for opened in [false, true] {
+            if opened {
+                send(mut s.m, .Detail(0))
+                s.w.invalidate()
+                settings_frame(mut s)
+            }
+            let before = [s.w.rect_of(fixed[0]), s.w.rect_of(fixed[1]), s.w.rect_of(fixed[2])]
+            settings_tap(mut s, find)
+            assert s.w.focused() == field
+            let .Some(input) = s.w.rect_of(field) else { assert false; return }
+            let .Some(button) = s.w.rect_of(find) else { assert false; return }
+            assert input.w >= 90.0 && input.y >= button.y && input.y + input.h <= button.y + button.h
+            assert input.x >= button.x + button.w || input.x + input.w <= button.x
+            for i in 0..fixed.len() { assert s.w.rect_of(fixed[i]) == before[i] }
+            settings_tap(mut s, find)
+            assert s.w.rect_of(field).is_none() && s.w.focused() == find
+            for i in 0..fixed.len() { assert s.w.rect_of(fixed[i]) == before[i] && (i == 2 || before[i].is_some()) }
+            assert opened == (s.m.browse.location is .Detail { .. })
+        }
     }
 }

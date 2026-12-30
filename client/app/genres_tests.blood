@@ -27,6 +27,9 @@ test "each genre lists exactly its movies or whole shows and search finds the sa
         for i in 0..3u64 {
             send(mut m, .Filter(filter))
             assert m.browse.tiles.len() == 8 && m.browse.genres.len() == 3 && m.browse.genre.is_empty()
+            send(mut m, .Genres(true))
+            assert m.browse.groups.len() == 3
+            for at in 0..3u64 { assert m.browse.groups[at].tiles.len() == 4 }
             send(mut m, .Genre(names[i].clone()))
             assert m.browse.tiles.len() == 4
             for tile in m.browse.tiles {
@@ -40,7 +43,9 @@ test "each genre lists exactly its movies or whole shows and search finds the sa
             send(mut m, .Back)
             assert m.browse.tiles.len() == 4 && m.browse.genre == names[i]
             send(mut m, .Back)
-            assert m.browse.tiles.len() == 8 && m.browse.filter == filter
+            assert m.browse.tiles.len() == 8 && genre_rows(m.browse)
+            send(mut m, .Back)
+            assert m.browse.filter == filter && !m.browse.grouped && m.browse.groups.is_empty()
             send(mut m, .Search(names[i].lower()))
             assert m.browse.genre.is_empty() && m.browse.tiles.len() >= 4
             send(mut m, .Back)
@@ -48,21 +53,27 @@ test "each genre lists exactly its movies or whole shows and search finds the sa
     }
 }
 
-test "the genre list opens, fits and filters at every phone and desktop width" {
+test "the title switches to a row per genre and each row opens that genre at every width" {
     for step in 0u32..18 {
         let width = 320.0 + step.to_f32() * 64.0
         let s = SettingsScreen { m: genre_library(), w: ui.Scene.open<Msg>(1024, width, 844.0) }
         s.w.prefer(.Instant)
         send(mut s.m, .Filter(.Movies))
         settings_frame(mut s)
-        let grid = ui.key(s.m.viewer_root).child("library").child("videos-${s.m.browse.filter}-0--")
-        settings_tap(mut s, grid.child("heading").child("genres"))
-        assert s.m.browse.choosing
-        let drama = grid.child("choices").index(0).child("genre-Drama")
-        settings_tap(mut s, drama)
-        assert !s.m.browse.choosing && s.m.browse.genre == "Drama" && s.m.browse.tiles.len() == 4
+        let library = ui.key(s.m.viewer_root).child("library")
+        let title = library.child("videos-${s.m.browse.filter}-0---false").child("heading").child("view")
+        let before = s.w.rect_of(title)
+        settings_tap(mut s, title)
+        assert s.m.browse.choosing && s.w.rect_of(title) == before
+        settings_tap(mut s, library.child("videos-${s.m.browse.filter}-0---false").child("heading").child("genres"))
+        assert genre_rows(s.m.browse) && !s.m.browse.choosing
+        let rows = library.child("videos-${s.m.browse.filter}-0---true")
+        settings_tap(mut s, rows.index(0).child("section").child("all"))
+        assert s.m.browse.genre == s.m.browse.genres[0] && s.m.browse.tiles.len() == 4
         s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
-        assert s.m.browse.genre.is_empty() && s.m.browse.filter is .Movies
+        assert genre_rows(s.m.browse)
+        s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
+        assert !s.m.browse.grouped && s.m.browse.filter is .Movies
     }
 }
 
