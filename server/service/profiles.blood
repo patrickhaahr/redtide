@@ -1,0 +1,56 @@
+namespace redtide
+
+priv const PROFILE_LIMIT: u64 = 8
+
+struct Saved {
+    token: str
+    digest: str
+    user: storage.User
+}
+
+priv fn saved_profiles(req: http.Request, now: i64) -> Vec<Saved> needs { sql.Db, credentials.Sodium } fails { sql.Error } {
+    let found: Vec<Saved> = []
+    let header = req.header("Cookie") ?? return found
+    let jar = http.Cookie.get(header, "redtide") ?? return found
+    let departed = http.Cookie.get(header, "redtide_logout")
+    for token in jar.split(".") {
+        if found.len() == PROFILE_LIMIT { break }
+        let digest = credentials.digest(token) ?? continue
+        if departed == .Some(digest[0..32].clone()) {
+            storage.revoke(digest)?
+            continue
+        }
+        let user = storage.session(digest, now)? ?? continue
+        if found.any({ prior => prior.user.id == user.id }) { continue }
+        found.push(Saved { token: token.clone(), digest, user })
+    }
+    move found
+}
+
+priv fn listed(saved: Vec<Saved>) -> Vec<protocol.Profile> {
+    let list: Vec<protocol.Profile> = []
+    for profile in saved { list.push(protocol.Profile { id: profile.user.id, username: profile.user.username.clone() }) }
+    list.sort_by_key { profile => profile.username.clone() }
+    move list
+}
+
+priv fn activate(token: str, digest: str, others: Vec<Saved>) -> media.Transfer {
+    let jar = token.clone()
+    for i in 0..std.num.min(others.len(), PROFILE_LIMIT - 1) { jar = "$jar.${others[i].token}" }
+    cookie(jar, SESSION_SECONDS, digest[0..32])
+}
+
+priv fn switch_profile(req: http.Request, now: i64) -> media.Transfer needs { sql.Db, credentials.Sodium } fails { sql.Error } {
+    let choice = req.json<protocol.ProfileChoice>() ?? return status(400)
+    let saved = saved_profiles(req, now)?
+    let index = saved.find_index({ profile => profile.user.id == choice.id }) ?? return status(404)
+    let chosen = saved.remove(index) ?? return status(404)
+    activate(chosen.token, chosen.digest, saved)
+}
+
+priv fn sign_out(req: http.Request, digest: str, now: i64) -> media.Transfer needs { sql.Db, credentials.Sodium } fails { sql.Error } {
+    storage.revoke(digest)?
+    let others = saved_profiles(req, now)?
+    if others.is_empty() { return cookie("", 0, "") }
+    activate("", digest, others)
+}

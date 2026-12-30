@@ -36,6 +36,8 @@ pub enum Msg {
     Password(ui.FieldChange)
     SwitchAuth
     Login
+    Profile(i64)
+    AddProfile
     Logout
     Refresh
     Home
@@ -131,6 +133,8 @@ pub struct Model {
     next_id: u32 = 0
     latest: i64 = 0
     signup: Signup = .Closed
+    profiles: Vec<protocol.Profile> = []
+    adding_profile: bool = false
     username: str = ""
     password: ui.TextField = ui.TextField {}
     notice: str = ""
@@ -197,6 +201,7 @@ priv fn transition(mut m: Model, msg: Msg) {
         return_to_library(mut m)
         return
     }
+    if m.session is .SignIn && m.adding_profile && !m.profiles.is_empty() && msg is .Back { return choose_again(mut m) }
     if dialog_open(m) && msg is .Back | .Escape | .CloseTracks { return close_tracks(mut m) }
     if !(msg is .Audio(_) | .Subtitle(_) | .Rendering(_)) { m.tracks = .Closed }
     match msg {
@@ -224,6 +229,8 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.notice = ""
         }
         .Login => login(mut m)
+        .Profile(id) => switch_profile(mut m, id)
+        .AddProfile => add_profile(mut m)
         .Logout => if !local(m) && (can_browse(m) || m.session is .Unavailable | .Settings | .Setup(.Failed)) {
             reset_art(mut m)
             m.settings = SettingsState {}

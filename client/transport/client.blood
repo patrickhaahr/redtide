@@ -14,6 +14,7 @@ priv struct Flight {
 pub linear struct Client {
     priv origin: str
     priv session_file: str = ""
+    priv jar: str = ""
     pub token: str = ""
     priv flight: std.sync.Shared<std.sync.Mutex<Flight>>
     priv jobs: std.sync.Sink<Request>
@@ -129,11 +130,12 @@ pub fn start(origin: str, directory: str = "") -> Client
     }
     let trusted = checked_origin(origin)
     let path = session_path(directory, trusted)
-    let token = read_session(path)
+    let jar = read_session(path)
     Client {
         origin: move trusted
         session_file: move path
-        token: move token
+        token: active_token(jar)
+        jar: move jar
         flight: move flight
         jobs: move jobs
         replies: move replies
@@ -146,10 +148,24 @@ pub fn origin(client: Client) -> str { client.origin.clone() }
 pub fn pending(client: Client) -> bool { client.outstanding > 0 }
 
 priv fn forget(mut client: Client) needs { std.sys.Fs } {
-    if !client.token.is_empty() && read_session(client.session_file) == client.token {
-        std.sys.Fs.remove(client.session_file) ?? ()
+    if client.token.is_empty() { return }
+    let rest = client.jar[client.token.len..].clone()
+    if read_session(client.session_file) == client.jar {
+        if rest.is_empty() { std.sys.Fs.remove(client.session_file) ?? () } else { write_session(client.session_file, rest) }
     }
+    adopt(mut client, move rest)
+}
+
+priv fn active_token(jar: str) -> str {
+    let end = std.num.min<u64>(jar.len, 64)
+    if jar.starts_with(".") { "" } else { jar[0..end].clone() }
+}
+
+priv fn adopt(mut client: Client, move jar: str) {
+    std.text.zeroize(mut client.jar)
     std.text.zeroize(mut client.token)
+    client.token = active_token(jar)
+    client.jar = move jar
 }
 
 priv fn select_inspection(client: Client, id: Option<u32>) {
@@ -158,7 +174,7 @@ priv fn select_inspection(client: Client, id: Option<u32>) {
 
 pub fn submit(mut client: Client, mut model: app.Model, id: u32, method: str, path: str, move body: str, final_save: bool = false)
     needs { std.sys.Fs } {
-    let built: Option<Request> = try request(client.origin, client.token, id, method, path, move body, .Some(model.device.clone()))
+    let built: Option<Request> = try request(client.origin, client.jar, id, method, path, move body, .Some(model.device.clone()))
     if path == "/api/logout" { forget(mut client) }
     if move built is .Some(req) {
         let wanted = app.active_inspection(model)
@@ -185,11 +201,10 @@ pub fn poll(mut client: Client, mut model: app.Model) -> bool needs { std.sys.Fs
     let changed = false
     while client.replies.try_recv() is .Ok(reply) {
         client.outstanding -= 1
-        if reply.status == 401 { forget(mut client) }
-        if !reply.token.is_empty() {
-            std.text.zeroize(mut client.token)
-            client.token = move reply.token
-            write_session(client.session_file, client.token)
+        if reply.denied { forget(mut client) }
+        if !reply.jar.is_empty() {
+            adopt(mut client, move reply.jar)
+            write_session(client.session_file, client.jar)
         }
         app.response(mut model, reply.id, reply.status, reply.body)
         changed = true
@@ -198,9 +213,10 @@ pub fn poll(mut client: Client, mut model: app.Model) -> bool needs { std.sys.Fs
 }
 
 pub fn close(move client: Client) {
-    let Client { token, flight, jobs, replies, thread, .. } = move client
+    let Client { token, jar, flight, jobs, replies, thread, .. } = move client
     std.sync.Shared.release_mutex(move flight)
     std.text.zeroize(mut token)
+    std.text.zeroize(mut jar)
     std.sync.Sink.release(move jobs)
     if move thread is .Some(t) { std.sys.Thread.join(move t) }
     std.sync.Channel.release(move replies)

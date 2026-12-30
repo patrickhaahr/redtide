@@ -11,16 +11,16 @@ fn read_session(path: str) -> str needs { std.sys.Fs } {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return ""
     defer std.sys.Fs.close_quiet(move fd)
     let info = std.sys.Fs.stat_fd(fd) ?? return ""
-    if !(info.kind is .File) || info.mode & 0o7777 != 0o600 || info.nlink != 1 || info.len != 64 { return "" }
+    if !(info.kind is .File) || info.mode & 0o7777 != 0o600 || info.nlink != 1 || info.len > JAR_MAX { return "" }
     let bytes = std.bytes.Bytes.new()
-    if (std.sys.Fs.read_at(fd, 0, 65, mut bytes) ?? 0) != 64 { return "" }
-    checked_token(std.bytes.Bytes.into_str(move bytes) ?? "")
+    if (std.sys.Fs.read_at(fd, 0, JAR_MAX + 1, mut bytes) ?? 0) != info.len { return "" }
+    checked_jar(std.bytes.Bytes.into_str(move bytes) ?? "")
 }
 
-fn write_session(path: str, token: str) needs { std.sys.Fs } {
+fn write_session(path: str, jar: str) needs { std.sys.Fs } {
     if path.is_empty() { return }
     let file = std.sys.AtomicFile.create(path, 0o600) ?? return
-    std.sys.AtomicFile.write_all(file, token) ?? {
+    std.sys.AtomicFile.write_all(file, jar) ?? {
         std.sys.AtomicFile.abort(move file)
         return
     }

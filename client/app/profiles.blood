@@ -1,0 +1,95 @@
+namespace app
+
+priv const PROFILE_TILE: f32 = 104.0
+
+priv fn choosing_profile(m: Model) -> bool {
+    m.session is .SignIn && !m.adding_profile && !m.profiles.is_empty()
+}
+
+priv fn switch_profile(mut m: Model, id: i64) {
+    let settled = m.session is .Settings && m.settings.phase is .Ready | .Loading { .. }
+    let saved = if settled && m.settings.data is .Some(data) { data.profiles.clone() } else { m.profiles.clone() }
+    if !settled && !choosing_profile(m) { return }
+    let index = saved.find_index({ profile => profile.id == id }) ?? return
+    let username = saved[index].username.clone()
+    if settled { clear_session(mut m, "") }
+    m.profiles = move saved
+    m.username = move username
+    m.notice = ""
+    m.session = .SigningIn(request(mut m, "POST", "/api/profiles", std.json.encode(protocol.ProfileChoice { id })))
+}
+
+priv fn add_profile(mut m: Model) {
+    if m.session is .Settings { clear_session(mut m, "") }
+    if !(m.session is .SignIn) { return }
+    m.adding_profile = true
+    m.username = ""
+    m.notice = ""
+}
+
+priv fn choose_again(mut m: Model) {
+    m.adding_profile = false
+    if m.signup is .Creating { m.signup = .Available }
+    m.password.set("")
+    m.notice = ""
+}
+
+priv fn profile_tile(mut v: ui.View<Msg>, size: f32, text: str, name: str, active: bool, msg: Msg) {
+    let p = palette()
+    if !active {
+        v.on_click(msg.clone())
+        v.describe_click_label(text)
+    }
+    let ring = v.style(ui.Style { border: .Some(if active { p.accent } else { ui.Color.clear() }), border_w: 2.0, radius: size * 0.3 + 4.0 })
+    v.row("face", ui.Box { w: .Fixed(size + 8.0), h: .Fixed(size + 8.0), align: .Center, justify: .Center, style: ring }) { mut v =>
+        if msg is .AddProfile {
+            let blank = v.style(ui.Style { bg: .Some(p.field), radius: size * 0.3, border: .Some(p.edge), border_w: 1.0 })
+            v.row("blank", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: blank }) { mut v => icon(mut v, .Plus, p.ink) }
+        } else { avatar(mut v, name, size) }
+    }
+    v.text_box("name", ui.tokens.fit(name, 12, .Right), .Fill, .Hug, v.style(ui.Style {
+        font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center), color: .Some(if active { p.accent } else { p.ink })
+    }))
+}
+
+priv fn profile_tiles(mut v: ui.View<Msg>, profiles: Vec<protocol.Profile>, current: str, size: f32, width: f32, justify: ui.Justify) {
+    let columns = std.num.max((width / PROFILE_TILE).to_u64(), 1)
+    let tile = ui.Box { w: .Fixed(PROFILE_TILE), align: .Center, gap: 6.0, pad: ui.Insets.xy(0.0, 8.0), style: navigation_style(palette(), mut v) }
+    let count = profiles.len() + 1
+    for row in 0..(count + columns - 1) / columns {
+        v.row_ix(row, ui.Box { justify }) { mut v =>
+            for i in row * columns..std.num.min((row + 1) * columns, count) {
+                if i == profiles.len() {
+                    v.col("add", tile) { mut v => profile_tile(mut v, size, "Add profile", "Add profile", false, .AddProfile) }
+                } else {
+                    let profile = profiles[i]
+                    v.col_at("profile", profile.id.to_u64(), tile) { mut v =>
+                        profile_tile(mut v, size, "Switch to ${profile.username}", profile.username, profile.username == current, .Profile(profile.id))
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn profile_chooser(m: Model, mut v: ui.View<Msg>, width: f32, small: bool) {
+    let p = palette()
+    let content = std.num.min(width - 24.0, PROFILE_TILE * 5.0)
+    let size: f32 = if small || width < 540.0 { 72.0 } else { 88.0 }
+    let columns = std.num.max((content / PROFILE_TILE).to_u64(), 1)
+    let rows = (m.profiles.len() + columns) / columns
+    let inset = (width - content) * 0.5
+    let top = std.num.max(if small { 56.0 } else { 24.0 }, (v.height() - rows.to_f32() * (size + 55.0) - 65.0) * 0.5)
+    let layout = ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets { left: inset, right: inset, top, bottom: 0.0 } }
+    v.scroll("profiles", layout) { mut v =>
+        v.text_box("heading", "Who's watching?", .Fill, .Hug, v.style(ui.Style {
+            font: ui.Font.aligned(if small || width < 540.0 { 26.0 } else { 36.0 }, ui.FACE_BOLD, .Center), color: .Some(p.ink)
+        }))
+        v.describe_heading()
+        v.col("tiles", ui.Box { gap: 8.0 }) { mut v => profile_tiles(mut v, m.profiles, "", size, content, .Center) }
+        if !m.notice.is_empty() {
+            v.text_box("error", m.notice, .Fill, .Hug, v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center), color: .Some(p.accent) }))
+            v.describe_live_polite()
+        }
+    }
+}

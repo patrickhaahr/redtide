@@ -31,7 +31,10 @@ priv fn login(req: http.Request, now: i64, dummy: str) -> media.Transfer
     let token = credentials.token()
     let digest = credentials.digest(token) ?? return status(500)
     if !storage.sign_in(user, digest, now, now + SESSION_SECONDS.to_i64(), device_name(data.device, req))? { return status(401) }
-    cookie(token, SESSION_SECONDS, digest[0..32])
+    let others = saved_profiles(req, now)?
+    for other in others { if other.user.id == user.id { storage.revoke(other.digest)? } }
+    others.retain { other => other.user.id != user.id }
+    activate(token, digest, others)
 }
 
 priv fn item_id(path: str, prefix: str) -> Option<i64> {
@@ -79,8 +82,8 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
     let now = wall_seconds()
     if path == "/api/signup" {
         if read {
-            let policy = protocol.Signups { allow_signups: storage.allow_signups(state.signups)? }
-            return response(http.Response.json(200, policy))
+            let entrance = protocol.Entrance { allow_signups: storage.allow_signups(state.signups)?, profiles: listed(saved_profiles(req, now)?) }
+            return response(http.Response.json(200, entrance))
         }
         if !(method is .Post) { return status(405) }
         if state.registering.swap(true, .AcqRel) { return status(429) }
@@ -89,15 +92,17 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
         return add_account(req, .Signup { forced: state.signups, now })?
     }
     if path == "/api/login" && method is .Post { return login(req, now, dummy)? }
+    if path == "/api/profiles" && method is .Post { return switch_profile(req, now)? }
     let header = req.header("Cookie") ?? return status(401)
-    let token = http.Cookie.get(header, "redtide") ?? return status(401)
-    let digest = credentials.digest(token) ?? return status(401)
+    let jar = http.Cookie.get(header, "redtide") ?? return status(401)
+    let digest = credentials.digest(jar.split(".")[0]) ?? return status(401)
     if req.header("X-Redtide-Session") is .Some(binding) && binding != digest[0..32] { return status(401) }
     let user = storage.session(digest, now)? ?? return status(401)
     let logout = path == "/api/logout" && method is .Post
-    if logout || http.Cookie.get(header, "redtide_logout") == .Some(digest[0..32].clone()) {
+    if logout { return sign_out(req, digest, now)? }
+    if http.Cookie.get(header, "redtide_logout") == .Some(digest[0..32].clone()) {
         storage.revoke(digest)?
-        return if logout { cookie("", 0, "") } else { status(401) }
+        return status(401)
     }
     if path == "/api/session" && read { return status(204) }
     if path.starts_with("/api/posters/") {

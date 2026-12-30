@@ -20,6 +20,17 @@ pub struct Device {
 }
 
 @derive(std.Json)
+pub struct Profile {
+    pub id: i64
+    pub username: str
+}
+
+@derive(Copy, std.Json)
+pub struct ProfileChoice {
+    pub id: i64
+}
+
+@derive(std.Json)
 pub struct Settings {
     pub username: str
     pub admin: bool
@@ -27,11 +38,18 @@ pub struct Settings {
     pub devices: Vec<Device>
     pub allow_signups: bool = false
     pub signups_managed: bool = true
+    pub profiles: Vec<Profile> = []
 }
 
 @derive(Copy, std.Json)
 pub struct Signups {
     pub allow_signups: bool
+}
+
+@derive(std.Json)
+pub struct Entrance {
+    pub allow_signups: bool = false
+    pub profiles: Vec<Profile> = []
 }
 
 @derive(std.Json)

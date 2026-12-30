@@ -3,13 +3,13 @@ namespace network
 priv const TOKEN: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 test "only a valid Redtide session cookie can be used for playback" {
-    assert session_token("redtide=$TOKEN; HttpOnly; SameSite=Strict; Path=/") == TOKEN
-    assert session_token("redtide=$TOKEN") == TOKEN
-    assert session_token("other=redtide=$TOKEN") == ""
-    assert session_token("redtide=bad; HttpOnly") == ""
-    assert session_token("redtide=${TOKEN}0") == ""
-    assert session_token("redtide=X${TOKEN[1..64]}") == ""
-    assert session_token("redtide=${TOKEN}\n") == ""
+    assert session_jar("redtide=$TOKEN; HttpOnly; SameSite=Strict; Path=/") == TOKEN
+    assert session_jar("redtide=$TOKEN") == TOKEN
+    assert session_jar("other=redtide=$TOKEN") == ""
+    assert session_jar("redtide=bad; HttpOnly") == ""
+    assert session_jar("redtide=${TOKEN}0") == ""
+    assert session_jar("redtide=X${TOKEN[1..64]}") == ""
+    assert session_jar("redtide=${TOKEN}\n") == ""
 }
 
 test "authenticated playback stays on the loopback origin" {
@@ -30,10 +30,10 @@ test "login returns just the cookie token and only for the login request" {
         http.ClientStubCtrl.on_put("/api/progress/12", 204, "")
         let login = request("http://127.0.0.1:9876", "", 3, "POST", "/api/login", "{}")?
         let reply = execute(move login)
-        assert reply.status == 204 && reply.token == TOKEN && reply.id == 3
-        let movies = execute(request("http://127.0.0.1:9876", reply.token, 4, "GET", "/api/library", "")?)
-        assert movies.status == 200 && movies.body == "movies" && movies.token.is_empty()
-        let save = execute(request("http://127.0.0.1:9876", reply.token, 5, "PUT", "/api/progress/12", "{}")?)
+        assert reply.status == 204 && reply.jar == TOKEN && reply.id == 3
+        let movies = execute(request("http://127.0.0.1:9876", reply.jar, 4, "GET", "/api/library", "")?)
+        assert movies.status == 200 && movies.body == "movies" && movies.jar.is_empty()
+        let save = execute(request("http://127.0.0.1:9876", reply.jar, 5, "PUT", "/api/progress/12", "{}")?)
         assert save.status == 204
         let seen = http.ClientStubCtrl.requests()
         assert seen.len() == 3
@@ -116,7 +116,7 @@ test "session storage refuses links, malformed content and files with other perm
     }
 }
 
-test "signup ignores prior credentials and persists only the session from the successful POST" {
+test "signup carries saved profiles and persists only the session from the successful POST" {
     provide { Live } {
         let temp = std.r#test.TempDir.new_in("/tmp", "redtide-signup")?
         defer std.r#test.TempDir.close_quiet(move temp)
@@ -135,15 +135,17 @@ test "signup ignores prior credentials and persists only the session from the su
             let peer = next_request(listener, deadline)?
             defer peer.close()
             assert peer.read_line_str(4096, deadline)? == .Some("$method /api/signup HTTP/1.1")
+            let carried = false
             while peer.read_line_str(4096, deadline)? is .Some(line) {
                 if line.is_empty() { break }
-                assert !line.ascii_lower_str().starts_with("cookie:")
+                if line.ascii_lower_str() == "cookie: redtide=$old" { carried = true }
             }
-            peer.write_all("HTTP/1.1 204 No Content\r\nSet-Cookie: redtide=$TOKEN; HttpOnly\r\nConnection: close\r\n\r\n", deadline)?
+            assert carried
+            peer.write_all("HTTP/1.1 204 No Content\r\nSet-Cookie: redtide=$TOKEN.$old; HttpOnly\r\nConnection: close\r\n\r\n", deadline)?
             while pending(client) && std.sys.Clock.now() < deadline { let _ = poll(mut client, mut model) }
             assert !pending(client)
-            if method == "POST" { assert client.token == TOKEN } else { assert client.token == old }
-            assert read_session(path) == client.token
+            if method == "POST" { assert client.token == TOKEN && client.jar == "$TOKEN.$old" } else { assert client.token == old }
+            assert read_session(path) == client.jar
         }
     }
 }
@@ -171,7 +173,7 @@ test "a private session survives restart only for its origin and clears on expir
         assert pending(client) && !poll(mut client, mut model)
         let .Ok(login) = jobs.try_recv() else { assert false; return }
         assert login.http.url == "https://library.test:8787/api/login"
-        assert client.replies.try_send(Reply { id: 1, status: 204, token: TOKEN }) is .Ok(_)
+        assert client.replies.try_send(Reply { id: 1, status: 204, jar: TOKEN }) is .Ok(_)
         assert poll(mut client, mut model) && !pending(client) && client.token == TOKEN
         assert std.sys.Fs.stat(path)?.mode & 0o7777 == 0o600
         assert std.sys.Fs.read_text(path)? == TOKEN
@@ -186,15 +188,39 @@ test "a private session survives restart only for its origin and clears on expir
         let .Ok(library) = jobs.try_recv() else { assert false; return }
         assert library.http.max_response_bytes >= 8388608
         assert library.http.headers.get("Cookie") == .Some("redtide=$TOKEN")
-        assert client.replies.try_send(Reply { id: 2, status: 401 }) is .Ok(_)
+        assert client.replies.try_send(Reply { id: 2, status: 401, denied: true }) is .Ok(_)
         assert poll(mut client, mut model) && client.token.is_empty()
         assert !std.sys.Fs.exists(path)?
+        adopt(mut client, TOKEN.clone())
         write_session(path, TOKEN)
-        client.token = read_session(path)
         submit(mut client, mut model, 3, "POST", "/api/logout", "")
         let .Ok(logout) = jobs.try_recv() else { assert false; return }
         assert logout.http.headers.get("Cookie") == .Some("redtide=$TOKEN")
         assert client.token.is_empty()
         assert !std.sys.Fs.exists(path)?
+    }
+}
+
+test "any set of saved profiles survives restart and loses only the active one on expiry" {
+    provide { Live } {
+        let temp = std.r#test.TempDir.new_in("/tmp", "redtide-profiles")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let origin = "https://library.test"
+        let path = session_path(temp.path(), origin)
+        for count in 1..=PROFILE_LIMIT {
+            let first = std.text.repeat("0", 64)
+            let jar = first.clone()
+            for i in 1..count { jar = "$jar.${std.text.repeat("$i", 64)}" }
+            write_session(path, jar)
+            let client = start(origin, temp.path())
+            defer close(move client)
+            assert client.jar == jar && client.token == first
+            forget(mut client)
+            let rest = if count == 1 { "" } else { jar[64..].clone() }
+            assert client.token.is_empty() && client.jar == rest && read_session(path) == rest
+            forget(mut client)
+            assert client.jar == rest && read_session(path) == rest
+            assert session_jar("redtide=$jar.; HttpOnly") == "" && session_jar("redtide=..$jar") == ""
+        }
     }
 }

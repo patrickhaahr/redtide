@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-Persistent sign-in, password changes, adding and disabling accounts, signing devices out, active playback, scan status and preferences.
+Persistent sign-in, saved profiles, password changes, adding and disabling accounts, signing devices out, active playback, scan status and preferences.
 
 ## How to get to it (user POV)
 
@@ -15,6 +15,10 @@ Fill both sign-in fields with valid fixture credentials. Select the whole passwo
 With ava, add a third synthetic viewer. Sign in as that viewer using a separate profile. Play a video for at least six seconds and refresh Devices as ava. Confirm the title is visible while playing and clears after pause. Revoke the viewer's session and check its next request returns to sign-in. Test password reset, change and disabling and enabling the synthetic viewer. Verify lou cannot see the Users and Server tabs or sections.
 
 Sign in to two clients as ava. Change quality in one and autoplay in the other, refresh and verify both. In two tabs sharing a cookie, save progress from one then mark watched in the other. Reload to verify completion. Try signing out while offline, then reconnect and reload. The signed-out browser must stay signed out.
+
+## Saved profiles
+
+As ava, open Settings and choose **Add profile**. The arrow returns to **Who's watching?** with ava still saved. Try a wrong password for lou, then the right one. Settings must list both with lou ringed. Switch to ava, reload and check that `/api/library` still answers as ava. Sign out: the chooser must offer only lou, before and after a reload. Block `/api/logout`, sign out of lou and reload. No profile may remain. Revoke a saved session from another device and pick it in an open chooser. It must ask for the password with the username filled in. On Linux and Android, restart the app after a switch.
 
 ## Gotchas
 

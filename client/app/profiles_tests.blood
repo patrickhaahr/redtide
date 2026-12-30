@@ -1,0 +1,73 @@
+namespace app
+
+priv fn viewers(count: u64) -> Vec<protocol.Profile> {
+    let list: Vec<protocol.Profile> = []
+    for i in 0..count { list.push(protocol.Profile { id: i.to_i64() + 1, username: "viewer-$i" }) }
+    move list
+}
+
+priv fn saved_settings(count: u64) -> str {
+    std.json.encode(protocol.Settings { username: "viewer-0", admin: false, users: [], devices: [], profiles: viewers(count) })
+}
+
+priv fn entrance(count: u64) -> str {
+    std.json.encode(protocol.Entrance { allow_signups: true, profiles: viewers(count) })
+}
+
+priv fn profile_reachable(mut s: SettingsScreen, area: ui.Id, tile: ui.Id) needs { std.r#test.Asserts } {
+    let .Some(box) = s.w.rect_of(tile) else { assert false; return }
+    let .Some(room) = s.w.rect_of(area) else { assert false; return }
+    let _ = s.w.eph.scroll_by(area, std.num.max(box.y + box.h - room.y - room.h, 0.0), 10000.0, 0)
+    settings_frame(mut s)
+    settings_tap(mut s, tile)
+}
+
+test "every saved profile can be opened from Settings and from the chooser at any size" {
+    for (width, height) in [(320.0f32, 568.0f32), (740.0, 360.0), (1440.0, 900.0)] {
+        for count in 2..=8u64 {
+            for chosen in 1..count {
+                let s = settings_start(width, height)
+                settings_reply(mut s, "/api/settings", 200, saved_settings(count))
+                let sections = ui.key("home").child("settings").child("sections")
+                let tiles = sections.child("Account").child("profiles").child("tiles")
+                let columns = std.num.max((s.w.rect_of(tiles) ?? return).w / PROFILE_TILE, 1.0).to_u64()
+                profile_reachable(mut s, sections, tiles.index(chosen / columns).child("profile").index(chosen + 1))
+                assert s.m.session is .SigningIn(_) && s.m.library.items.is_empty() && s.m.outbox.len() == 2
+                let .Request { id: checking, .. } = s.m.outbox[0] else { assert false; return }
+                let .Request { id: switching, path, body, .. } = s.m.outbox[1] else { assert false; return }
+                assert path == "/api/profiles" && body == std.json.encode(protocol.ProfileChoice { id: chosen.to_i64() + 1 })
+                s.m.outbox.clear()
+                response(mut s.m, checking, 200, entrance(count))
+                response(mut s.m, switching, 0, "")
+                settings_frame(mut s)
+                assert choosing_profile(s.m) && announcement(s.m).contains("Cannot reach")
+                let chooser = ui.key(s.m.viewer_root).child("welcome").child("profiles")
+                let across = std.num.max((std.num.min(width - 24.0, PROFILE_TILE * 5.0) / PROFILE_TILE).to_u64(), 1)
+                profile_reachable(mut s, chooser, chooser.child("tiles").index(chosen / across).child("profile").index(chosen + 1))
+                settings_reply(mut s, "/api/profiles", 204, "")
+                settings_reply(mut s, "/api/library", 200, "{\"username\":\"viewer-$chosen\",\"items\":[]}")
+                assert s.m.session is .Library && s.m.library.username == "viewer-$chosen"
+            }
+        }
+    }
+}
+
+test "adding a profile keeps the saved ones and an ended session asks for its password again" {
+    let s = settings_start(390.0, 844.0)
+    settings_reply(mut s, "/api/settings", 200, saved_settings(2))
+    settings_tap(mut s, ui.key("home").child("settings").child("sections").child("Account").child("profiles").child("tiles").index(0).child("add"))
+    assert s.m.session is .SignIn && s.m.library.username.is_empty()
+    settings_reply(mut s, "/api/signup", 200, entrance(2))
+    let welcome = ui.key(s.m.viewer_root).child("welcome")
+    assert s.w.rect_of(welcome.child("login")).is_some() && s.w.rect_of(welcome.child("profiles")).is_none()
+    settings_tap(mut s, welcome.child("identity").child("back"))
+    assert choosing_profile(s.m) && s.m.outbox.is_empty()
+    let row = welcome.child("profiles").child("tiles").index(0)
+    settings_tap(mut s, row.child("profile").index(2))
+    settings_reply(mut s, "/api/profiles", 404, "")
+    assert s.m.session is .SignIn && s.m.username == "viewer-1" && s.m.notice == "Sign in again to use this profile."
+    assert s.w.rect_of(welcome.child("login")).is_some()
+    settings_tap(mut s, welcome.child("identity").child("back"))
+    settings_tap(mut s, row.child("add"))
+    assert s.m.username.is_empty() && s.w.rect_of(welcome.child("login")).is_some()
+}

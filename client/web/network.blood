@@ -88,14 +88,13 @@ priv fn send_poster(mut s: State, mut js: browser.Scope, leaving: bool) needs { 
 
 priv fn fetch(mut s: State, mut js: browser.Scope, req: Request, detached: bool,
     file: browser.Value = browser.UNDEFINED) needs { browser.Host } {
-    let anonymous = req.path == "/api/login" || req.path == "/api/signup"
+    let anonymous = req.path == "/api/login" || req.path == "/api/signup" || req.path == "/api/profiles"
     let window = js.global(c"window")
     let options = js.object()
     js.set_text(options, c"method", req.method)
     js.set_text(options, c"redirect", "error")
     js.set_text(options, c"mode", "same-origin")
     let headers = js.object()
-    if anonymous && req.method == "GET" { js.set_text(options, c"credentials", "omit") }
     if !anonymous && !s.session.is_empty() { js.set_text(headers, c"X-Redtide-Session", s.session) }
     if req.method == "PUT" || req.path == "/api/logout" { js.set(options, c"keepalive", browser.TRUE) }
     if req.method == "PUT" {

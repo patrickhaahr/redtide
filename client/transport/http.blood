@@ -13,16 +13,25 @@ struct Reply {
     id: u32
     status: u16 = 0
     body: str = ""
-    token: str = ""
+    jar: str = ""
+    denied: bool = false
 }
 
-fn session_token(header: str) -> str {
+const PROFILE_LIMIT: u64 = 8
+const JAR_MAX: u64 = PROFILE_LIMIT * 65
+
+fn session_jar(header: str) -> str {
     let pair = header.split_once(";") ?? std.text.Pair { before: header.clone(), after: "" }
-    checked_token(pair.before.strip_prefix("redtide=") ?? "")
+    checked_jar(pair.before.strip_prefix("redtide=") ?? "")
 }
 
-fn checked_token(move token: str) -> str {
-    if token.len == 64 && std.enc.is_lower_hex(token) { token } else { "" }
+fn checked_jar(move jar: str) -> str {
+    if jar.is_empty() || jar.len > JAR_MAX { return "" }
+    let tokens = jar.strip_prefix(".") ?? jar.clone()
+    for token in tokens.split(".") {
+        if token.len != 64 || !std.enc.is_lower_hex(token) { return "" }
+    }
+    jar
 }
 
 pub fn media_url(client: Client, path: str) -> str {
@@ -32,7 +41,7 @@ pub fn media_url(client: Client, path: str) -> str {
     "${client.origin}/api/media/$id"
 }
 
-fn request(origin: str, token: str, id: u32, method: str, path: str, move body: str, device: Option<str> = .None)
+fn request(origin: str, jar: str, id: u32, method: str, path: str, move body: str, device: Option<str> = .None)
     -> Request fails { http.InvalidHeader, std.Malformed } {
     if origin.is_empty() || !path.starts_with("/api/") { fail std.Malformed { at: 0 } }
     let url = "$origin$path"
@@ -42,7 +51,7 @@ fn request(origin: str, token: str, id: u32, method: str, path: str, move body: 
         "POST" => .Post
         _ => fail std.Malformed { at: 0 }
     }
-    let anonymous = path == "/api/login" || path == "/api/signup"
+    let entry = path == "/api/login" || path == "/api/signup" || path == "/api/profiles"
     let library = path == "/api/library"
     let maintenance = path == "/api/rescan" || path == "/api/backup" || path == "/api/folder"
     let timeout: u64 = if maintenance || library { 30000 } else { 12000 }
@@ -58,8 +67,8 @@ fn request(origin: str, token: str, id: u32, method: str, path: str, move body: 
         if verb is .Put { req.headers.set("X-Redtide-Sequence", "$id")? }
         req.body = .Json { data: move body }
     }
-    if !anonymous && !token.is_empty() { req.headers.set("Cookie", "redtide=$token")? }
-    let operation: Operation = if anonymous && verb is .Post { .Login }
+    if !jar.is_empty() { req.headers.set("Cookie", "redtide=$jar")? }
+    let operation: Operation = if entry && verb is .Post { .Login }
         else if app.inspection_path(path) { .Inspection(id) }
         else if verb is .Get { .Read }
         else { .Write }
@@ -73,9 +82,9 @@ fn execute(move job: Request) -> Reply needs { http.Client } {
     defer http.internal.zeroize_client_response(mut reply)
     if operation is .Login && reply.status == 204 {
         let header = reply.header("Set-Cookie") ?? ""
-        let token = session_token(header)
-        if token.is_empty() { return Reply { id } }
-        return Reply { id, status: 204, token: move token }
+        let jar = session_jar(header)
+        if jar.is_empty() || jar.starts_with(".") { return Reply { id } }
+        return Reply { id, status: 204, jar: move jar }
     }
-    Reply { id, status: reply.status, body: reply.text() ?? "" }
+    Reply { id, status: reply.status, body: reply.text() ?? "", denied: reply.status == 401 && !(operation is .Login) }
 }

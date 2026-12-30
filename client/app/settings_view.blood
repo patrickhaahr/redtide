@@ -232,6 +232,12 @@ priv fn settings_section(m: Model, data: protocol.Settings, tab: SettingsTab, mu
         match tab {
             .Account => {
                 settings_hero(data, mut v, width)
+                v.col("profiles", settings_panel(p, mut v)) { mut v =>
+                    card_title(p, mut v, .Users, "Profiles")
+                    v.col("tiles", ui.Box { gap: 8.0 }) { mut v =>
+                        profile_tiles(mut v, data.profiles, data.username, 64.0, width - CARD_PAD * 2.0, .Start)
+                    }
+                }
                 account_settings(m, mut v, width)
             }
             .Devices => device_settings(p, data, mut v, width)

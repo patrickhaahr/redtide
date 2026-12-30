@@ -116,7 +116,7 @@ pub fn suspend_playback(mut m: Model) {
 pub fn signed_out(m: Model) -> bool { m.session is .SignIn }
 
 priv fn login(mut m: Model) {
-    if !(m.session is .SignIn) { return }
+    if !(m.session is .SignIn) || choosing_profile(m) { return }
     if m.username.trim().is_empty() || m.password.value.is_empty() {
         m.notice = "Enter your username and password."
         return
@@ -146,6 +146,8 @@ priv fn clear_session(mut m: Model, notice: str) {
     if !m.library.username.is_empty() { m.viewer_root = "home-${m.next_id}" }
     m.session = .SignIn
     m.signup = .Checking(request(mut m, "GET", "/api/signup", ""))
+    m.profiles.clear()
+    m.adding_profile = false
     m.saves.clear()
     m.reported_playing = false
     m.probe = .None
@@ -207,9 +209,11 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
     let offline = "Cannot reach the server. Try again."
     let expired = "Session expired. Sign in again."
     if m.signup is .Checking(pending) && id == pending {
-        m.signup = if status == 200 && (try std.json.decode<protocol.Signups>(body)) is .Ok(data) && data.allow_signups {
-            .Available
-        } else { .Closed }
+        let decoded: Option<protocol.Entrance> = if status == 200 { try std.json.decode<protocol.Entrance>(body) } else { .None }
+        let data = decoded ?? protocol.Entrance {}
+        m.signup = if data.allow_signups { .Available } else { .Closed }
+        m.adding_profile = m.adding_profile || (m.session is .SignIn && !m.username.is_empty())
+        m.profiles = move data.profiles
         return
     }
     if m.tracks is .Loading { .. } {
@@ -261,6 +265,10 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
                         "Signups are closed. Please sign in."
                     }
                     409 if m.signup is .Creating => "That username is already in use."
+                    404 => {
+                        m.adding_profile = true
+                        "Sign in again to use this profile."
+                    }
                     429 => "Server busy. Try again later."
                     0 => offline
                     _ if m.signup is .Creating => "Could not create an account. Try again."

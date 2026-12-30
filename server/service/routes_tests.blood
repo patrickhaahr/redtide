@@ -42,6 +42,34 @@ priv fn position(token: str) -> u64 needs { media.Routes, std.sys.Fs } {
     data.items[0].position_ms
 }
 
+priv fn saved_names(cookies: str) -> Vec<str> needs { media.Routes, std.sys.Fs } {
+    let .Text(text) = api("GET /api/signup", cookies).body else { assert false; return [] }
+    let data = std.json.decode<protocol.Entrance>(text) ?? { assert false; return [] }
+    let names: Vec<str> = []
+    for profile in data.profiles { names.push(profile.username.clone()) }
+    move names
+}
+
+priv fn saved_together(ria: str, max: str) needs { media.Routes, std.sys.Fs, sql.Db, credentials.Sodium } fails { sql.Error, credentials.Error } {
+    assert saved_names("").is_empty() && saved_names("$ria.$max") == ["max", "ria"]
+    let wanted = storage.credentials("max")? ?? fail sql.Error.NotFound
+    let choice = std.json.encode(protocol.ProfileChoice { id: wanted.id })
+    assert api("POST /api/profiles", ria, choice).status == 404
+    assert api("POST /api/profiles", "$ria.$max", choice, "Origin: http://other\r\n").status == 403
+    let switched = api("POST /api/profiles", "$ria.$max", choice)
+    assert switched.status == 204 && switched.header("X-Redtide-Session") == .Some(credentials.digest(max)?[0..32].clone())
+    let jar = http.Cookie.get(switched.header("Set-Cookie") ?? "", "redtide") ?? ""
+    assert jar == "$max.$ria"
+    let again = std.json.encode(protocol.Login { username: "ria", password: "pass" })
+    let renewed = http.Cookie.get(api("POST /api/login", jar, again).header("Set-Cookie") ?? "", "redtide") ?? ""
+    assert renewed.len == 129 && renewed.ends_with(".$max") && api("GET /api/session", ria).status == 401
+    let left = http.Cookie.get(api("POST /api/logout", renewed).header("Set-Cookie") ?? "", "redtide") ?? ""
+    assert left == ".$max" && api("GET /api/session", left).status == 401 && saved_names(left) == ["max"]
+    assert api("GET /api/session", renewed[0..64]).status == 401 && api("GET /api/session", max).status == 204
+    let departed = "$left; redtide_logout=${credentials.digest(max)?[0..32]}"
+    assert saved_names(departed).is_empty() && api("GET /api/session", max).status == 401
+}
+
 priv fn exercise(root: str, scanning: Maintenance)
     needs { std.sys.Fs, std.sys.Clock, sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Process, std.tasks.Tasks } fails { sql.Error, credentials.Error, std.sys.IoError } {
     let hash = credentials.hash("pass")?
@@ -91,6 +119,7 @@ priv fn exercise(root: str, scanning: Maintenance)
         assert api("GET /api/library", "$b; $marker").status == 200
         assert api("GET /api/library", "$old_browser; $marker").status == 401
         assert api("GET /api/session", old_browser).status == 401
+        saved_together(sign_in("ria"), sign_in("max"))?
         let progress = std.json.encode(protocol.Progress { position_ms: 90000 })
         assert api("PUT /api/progress/1", a, progress, "Origin: http://other\r\n").status == 403
         let tag = credentials.digest(a)?

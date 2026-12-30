@@ -80,6 +80,7 @@ priv fn stage(m: Model, mut v: ui.View<Msg>, width: f32, height: f32, fit: bool 
 pub fn announcement(m: Model) -> str {
     match m.session {
         .SignIn if m.signup is .Creating && m.notice.is_empty() => "Create a viewer account"
+        .SignIn if choosing_profile(m) && m.notice.is_empty() => "Who's watching?"
         .SignIn => m.notice.clone()
         .Setup(phase) => setup_announcement(m, phase)
         .Settings if local(m) && m.folders.screen is .Saving { .. } => "Saving lookup setting…"
