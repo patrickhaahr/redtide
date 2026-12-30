@@ -74,16 +74,6 @@ priv fn settings_text(p: Palette, mut v: ui.View<Msg>, key: str, text: str, brig
     v.text_box(key, text, .Fill, .Hug, style)
 }
 
-priv fn settings_panel(p: Palette, mut v: ui.View<Msg>) -> ui.Box {
-    let style = v.style(ui.Style { bg: .Some(p.field), radius: p.radius })
-    ui.Box { style, gap: 12.0, pad: ui.Insets.all(14.0) }
-}
-
-priv fn settings_heading(p: Palette, mut v: ui.View<Msg>, key: str, text: str) {
-    v.text_box(key, text, .Fill, .Hug, label(mut v, 20.0, ui.FACE_BOLD, p.ink))
-    v.describe_heading()
-}
-
 priv fn settings_name(tab: SettingsTab) -> str {
     match tab {
         .Account => "Account"
@@ -93,30 +83,19 @@ priv fn settings_name(tab: SettingsTab) -> str {
     }
 }
 
-priv fn settings_tabs(p: Palette, mut v: ui.View<Msg>, active: SettingsTab, admin: bool, width: f32) {
-    let count: f32 = if admin { 4.0 } else { 2.0 }
-    let item = (width + 4.0) / count - 4.0
-    v.row("tabs", ui.Box { gap: 4.0 }) { mut v =>
-        for tab in [SettingsTab.Account, .Devices, .Users, .Server] {
-            if !admin && tab is .Users | .Server { continue }
-            let name = settings_name(tab)
-            navigation_tab(p, mut v, active == tab, name, name, item, .Manage(.Tab(tab)))
-        }
-    }
-}
-
 priv fn autoplay_switch(p: Palette, mut v: ui.View<Msg>, on: bool) {
     settings_switch(p, mut v, "autoplay", "Autoplay next episode", on, .Autoplay)
 }
 
 priv fn lookup_panel(p: Palette, mut v: ui.View<Msg>, width: f32, enabled: bool, action: Msg, managed: bool = false) {
     v.col("online", settings_panel(p, mut v)) { mut v =>
+        card_title(p, mut v, .Search, "Online lookup")
         let title = lookup_label(enabled)
         if managed {
             settings_text(p, mut v, "state", title, true)
             settings_text(p, mut v, "managed", MANAGED)
         } else { settings_switch(p, mut v, "auto", title, enabled, action) }
-        wrapped_text(mut v, "help", LOOKUP_HELP, ((width - 28.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+        wrapped_text(mut v, "help", LOOKUP_HELP, ((width - CARD_PAD * 2.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
     }
 }
 
@@ -142,36 +121,57 @@ priv fn settings_switch(p: Palette, mut v: ui.View<Msg>, key: str, title: str, o
     }
 }
 
-priv fn account_settings(m: Model, data: protocol.Settings, mut v: ui.View<Msg>, width: f32) {
-    let p = palette()
-    v.row("identity", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-        v.col("profile", ui.Box { gap: 4.0 }) { mut v =>
-            wrapped_text(mut v, "name", data.username, ((width - 106.0) / 13.0).to_u64(), label(mut v, 20.0, ui.FACE_BOLD, p.ink))
-            settings_text(p, mut v, "role", if data.admin { "Administrator" } else { "Viewer" })
-        }
-        button(p, mut v, "logout", "Sign out", 94.0, .Logout, false)
-    }
-    v.col("playback", settings_panel(p, mut v)) { mut v =>
-        settings_text(p, mut v, "title", "Playback", true)
-        autoplay_switch(p, mut v, m.library.preferences.autoplay)
-    }
-    v.col("security", settings_panel(p, mut v)) { mut v =>
-        if v.height() >= 440.0 {
-            wrapped_text(mut v, "help", "Changing your password signs you out on other devices.",
-                ((width - 28.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
-        }
-        button(p, mut v, "password", "Change password", 166.0, .Manage(.Edit(.Password)), false)
-    }
-    tmdb_credit(m, mut v, width)
-}
-
 priv fn activity_time(seconds: i64) -> str {
     if seconds <= 0 { return "Never" }
     let value = std.time.format_rfc3339(std.time.Timestamp { ns: seconds.saturating_mul(1_000_000_000) })
     "${value[0..10]}  ${value[11..16]} UTC"
 }
 
-priv fn device_settings(p: Palette, data: protocol.Settings, mut v: ui.View<Msg>) {
+priv fn account_settings(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let p = palette()
+    settings_columns(mut v, width, |mut v: ui.View<Msg>, w: f32| {
+        v.col("playback", settings_panel(p, mut v)) { mut v =>
+            card_title(p, mut v, .Play, "Playback")
+            autoplay_switch(p, mut v, m.library.preferences.autoplay)
+            settings_text(p, mut v, "subtitles", "Subtitle rendering", true)
+            rendering_modes(m, mut v, w - CARD_PAD * 2.0)
+            wrapped_text(mut v, "help", rendering_help(m.library.preferences.rendering), ((w - CARD_PAD * 2.0) / 8.5).to_u64(),
+                label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+        }
+    }, |mut v: ui.View<Msg>, w: f32| {
+        v.col("security", settings_panel(p, mut v)) { mut v =>
+            card_title(p, mut v, .Lock, "Password")
+            wrapped_text(mut v, "help", "Changing your password signs you out on other devices.",
+                ((w - CARD_PAD * 2.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+            button(p, mut v, "password", "Change password", 166.0, .Manage(.Edit(.Password)), false)
+        }
+        tmdb_credit(m, mut v, w)
+    })
+}
+
+priv fn device_card(p: Palette, device: protocol.Device, i: u64, mut v: ui.View<Msg>, width: f32) {
+    v.col_at("device", device.id.to_u64(), settings_panel(p, mut v)) { mut v =>
+        v.row("identity", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            card_icon(p, mut v, .Device)
+            v.col("details", ui.Box { gap: 3.0 }) { mut v =>
+                let room = width - CARD_PAD * 2.0 - 48.0 - if device.current { 0.0 } else { 104.0 }
+                settings_text(p, mut v, "name", ui.tokens.fit(device.device, (room / 9.5).to_u64(), .Right), true)
+                settings_text(p, mut v, "user", device.username)
+            }
+            if !device.current {
+                button(p, mut v, "revoke", "Sign out", 92.0, .Manage(.Edit(.Revoke(i))), false,
+                    "Sign out ${device.username} on ${device.device}, last seen ${activity_time(device.seen)}")
+            }
+        }
+        if !device.playing.is_empty() {
+            let limit = ((width - CARD_PAD * 2.0) / 9.0).to_u64()
+            v.text_box("stream", ui.tokens.fit("Playing · ${device.playing}", limit, .Right), .Fill, .Hug, label(mut v, 15.0, ui.FACE_MEDIUM, p.accent))
+        }
+        settings_text(p, mut v, "seen", if device.current { "This device" } else { "Last seen · ${activity_time(device.seen)}" })
+    }
+}
+
+priv fn device_settings(p: Palette, data: protocol.Settings, mut v: ui.View<Msg>, width: f32) {
     let count: u64 = 0
     for device in data.devices {
         if !device.playing.is_empty() { count += 1 }
@@ -181,24 +181,28 @@ priv fn device_settings(p: Palette, data: protocol.Settings, mut v: ui.View<Msg>
         settings_text(p, mut v, "streams", if count == 1 { "1 active stream" } else { "$count active streams" })
     }
     if data.devices.is_empty() { settings_text(p, mut v, "empty", "No connected devices.") }
-    for i in 0..data.devices.len() {
-        let device = data.devices[i]
-        v.col_at("device", device.id.to_u64(), settings_panel(p, mut v)) { mut v =>
-            v.row("identity", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.col("details", ui.Box { gap: 4.0 }) { mut v =>
-                    let name = if device.current { "${device.device} · This device" } else { device.device.clone() }
-                    settings_text(p, mut v, "name", name, true)
-                    settings_text(p, mut v, "user", device.username)
-                }
-                if !device.current {
-                    button(p, mut v, "revoke", "Sign out", 92.0, .Manage(.Edit(.Revoke(i))), false,
-                        "Sign out ${device.username} on ${device.device}, last seen ${activity_time(device.seen)}")
-                }
+    settings_grid(mut v, width, data.devices.len()) { i, mut v, w => device_card(p, data.devices[i], i, mut v, w) }
+}
+
+priv fn user_card(p: Palette, data: protocol.Settings, i: u64, mut v: ui.View<Msg>, width: f32) {
+    let user = data.users[i]
+    v.col_at("user", user.id.to_u64(), settings_panel(p, mut v)) { mut v =>
+        let own = user.username == data.username
+        v.row("identity", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+            avatar(mut v, user.username, 44.0)
+            v.col("details", ui.Box { gap: 3.0 }) { mut v =>
+                let name = ui.tokens.fit(user.username, ((width - 120.0) / 10.0).to_u64(), .Right)
+                settings_text(p, mut v, "name", if own { "$name · You" } else { name }, true)
+                let role = if user.admin { "Administrator" } else { "Viewer" }
+                settings_text(p, mut v, "role", if user.disabled { "$role · Disabled" } else { role })
             }
-            if !device.playing.is_empty() {
-                v.text_box("stream", "Playing · ${device.playing}", .Fill, .Hug, label(mut v, 15.0, ui.FACE_MEDIUM, p.accent))
+        }
+        if !own {
+            v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                let verb = if user.disabled { "Enable" } else { "Disable" }
+                button(p, mut v, "reset", "Reset password", 144.0, .Manage(.Edit(.Reset(i))), false, "Reset password for ${user.username}")
+                button(p, mut v, "access", verb, 86.0, .Manage(.Edit(.Access(i))), false, "$verb ${user.username}")
             }
-            settings_text(p, mut v, "seen", "Last seen · ${activity_time(device.seen)}")
         }
     }
 }
@@ -210,8 +214,8 @@ priv fn user_settings(p: Palette, data: protocol.Settings, mut v: ui.View<Msg>, 
     }
     v.col("signups", settings_panel(p, mut v)) { mut v =>
         let (state, detail) = signup_info(data.allow_signups)
-        settings_text(p, mut v, "state", state, true)
-        wrapped_text(mut v, "help", detail, ((width - 28.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+        card_title(p, mut v, .Users, state)
+        wrapped_text(mut v, "help", detail, ((width - CARD_PAD * 2.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
         if data.signups_managed {
             settings_text(p, mut v, "managed", MANAGED)
         } else {
@@ -219,154 +223,57 @@ priv fn user_settings(p: Palette, data: protocol.Settings, mut v: ui.View<Msg>, 
             button(p, mut v, "toggle", signup_action(allow), 152.0, .Manage(.Edit(.Signups(allow))), false)
         }
     }
-    for i in 0..data.users.len() {
-        let user = data.users[i]
-        v.col_at("user", user.id.to_u64(), settings_panel(p, mut v)) { mut v =>
-            let own = user.username == data.username
-            v.col("identity", ui.Box { gap: 4.0 }) { mut v =>
-                settings_text(p, mut v, "name", if own { "${user.username} · You" } else { user.username.clone() }, true)
-                let role = if user.admin { "Administrator" } else { "Viewer" }
-                settings_text(p, mut v, "role", if user.disabled { "$role · Disabled" } else { role })
-            }
-            if !own {
-                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-                    let verb = if user.disabled { "Enable" } else { "Disable" }
-                    button(p, mut v, "reset", "Reset password", 152.0, .Manage(.Edit(.Reset(i))), false, "Reset password for ${user.username}")
-                    button(p, mut v, "access", verb, 94.0, .Manage(.Edit(.Access(i))), false, "$verb ${user.username}")
-                }
-            }
-        }
-    }
+    settings_grid(mut v, width, data.users.len()) { i, mut v, w => user_card(p, data, i, mut v, w) }
 }
 
-priv fn storage_size(bytes: u64) -> str {
-    if bytes < 1024 { return "$bytes B" }
-    let scale: u64 = 1024
-    for unit in ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
-        if bytes / scale < 1024 {
-            let tenth = (bytes % scale) * 10 / scale
-            return "${bytes / scale}.$tenth $unit"
-        }
-        scale *= 1024
-    }
-    ""
-}
-
-priv fn plugin_name(id: str) -> str {
-    if id == "release-details" { "Release details" } else { id.clone() }
-}
-
-priv fn plugin_settings(p: Palette, activity: protocol.Activity, mut v: ui.View<Msg>, width: f32) {
-    if activity.plugins.is_empty() { return }
-    settings_heading(p, mut v, "plugins", "Metadata plugins")
-    for i in 0..activity.plugins.len() {
-        let plugin = activity.plugins[i]
-        v.col_at("plugin", i, settings_panel(p, mut v)) { mut v =>
-            let title = plugin_name(plugin.id)
-            let limit = ((width - 28.0) / 9.0).to_u64()
-            wrapped_text(mut v, "title", title, limit, label(mut v, 16.0, ui.FACE_SEMIBOLD, p.ink))
-            let info = match plugin.status {
-                .Disabled if plugin.id == "release-details" => "Adds resolution, HDR and codec from filenames when a description is missing."
-                .Disabled => "Adds descriptions from video filenames."
-                .Active => if plugin.applied == 1 { "Enabled · 1 match" } else { "Enabled · ${plugin.applied} matches" }
-                .Failed => "Plugin failed. Check the file and use Scan now to retry."
-                .Missing => "Plugin file missing. Restore it and scan again or disable the plugin."
-            }
-            wrapped_text(mut v, "status", info, limit, label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
-            if !activity.scanning {
-                let action = if plugin.status is .Disabled { "Enable" } else { "Disable" }
-                button(p, mut v, "toggle", action, 100.0, .Manage(.Edit(.Plugin(i))), false, "$action $title")
-            }
-        }
-    }
-}
-
-priv fn server_settings(p: Palette, activity: protocol.Activity, mut v: ui.View<Msg>, width: f32) {
-    let bytes: u64 = 0
-    for folder in activity.folders { bytes = bytes.saturating_add(folder.bytes) }
-    v.col("storage", ui.Box { gap: 6.0 }) { mut v =>
-        settings_heading(p, mut v, "title", "Storage")
-        settings_text(p, mut v, "usage", "Media · ${storage_size(bytes)}     Database · ${storage_size(activity.database_bytes)}")
-    }
-    v.col("activity", settings_panel(p, mut v)) { mut v =>
-        v.row("scan", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.col("details", ui.Box { gap: 4.0 }) { mut v =>
-                let status = if activity.scanning { "Scanning…" } else if activity.scan_failed { "Scan failed" } else { "Last scan" }
-                settings_text(p, mut v, "label", status, true)
-                if !activity.scan_failed && !activity.scanning { settings_text(p, mut v, "time", activity_time(activity.last_scan)) }
-            }
-            if !activity.scanning { button(p, mut v, "scan", "Scan now", 114.0, .Manage(.Edit(.Scan)), false) }
-        }
-        v.row("backup", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.col("details", ui.Box { gap: 4.0 }) { mut v =>
-                settings_text(p, mut v, "label", if activity.backup_failed { "Backup failed" } else { "Last backup" }, true)
-                if !activity.backup_failed { settings_text(p, mut v, "time", activity_time(activity.last_backup)) }
-            }
-            button(p, mut v, "backup", "Back up now", 114.0, .Manage(.Edit(.Backup)), false)
-        }
-    }
-    lookup_panel(p, mut v, width, activity.auto_posters, .Manage(.Edit(.AutoPosters(!activity.auto_posters))), activity.posters_managed)
-    plugin_settings(p, activity, mut v, width)
-    settings_heading(p, mut v, "folders", "Media folders")
-    if activity.folders.is_empty() { settings_text(p, mut v, "empty", "No folders configured.") }
-    for i in 0..activity.folders.len() {
-        let folder = activity.folders[i]
-        v.col_at("folder", i, settings_panel(p, mut v)) { mut v =>
-            wrapped_text(mut v, "path", folder.root, ((width - 28.0) / 10.0).to_u64(), label(mut v, 16.0, ui.FACE_SEMIBOLD, p.ink))
-            v.row("details", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.col("stats", ui.Box { gap: 4.0 }) { mut v =>
-                    let state = if !folder.enabled { "Disabled" } else if folder.online { "Online" } else { "Offline" }
-                    settings_text(p, mut v, "status", state)
-                    let files = if folder.files == 1 { "1 file" } else { "${folder.files} files" }
-                    settings_text(p, mut v, "size", "$files · ${storage_size(folder.bytes)}")
-                }
-                if !activity.scanning {
-                    let verb = if folder.enabled { "Disable" } else { "Enable" }
-                    button(p, mut v, "toggle", verb, 92.0, .Manage(.Edit(.Folder(i))), false, "$verb folder ${folder.root}")
-                }
-            }
-        }
+priv fn settings_failure(m: Model, mut v: ui.View<Msg>) {
+    let p = palette()
+    v.col("failure", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+        notice(m, mut v)
+        button(p, mut v, "retry", "Retry", 132.0, .Manage(.Refresh), true)
+        button(p, mut v, "logout", "Sign out", 132.0, .Logout, false)
     }
 }
 
 priv fn settings_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
     let p = palette()
     let s = m.settings
-    let inset: f32 = if width < 540.0 { 12.0 } else { 24.0 }
-    let content = std.num.min(712.0, width - inset * 2.0)
-    let gap: f32 = if height < 400.0 { 8.0 } else { 16.0 }
+    let inset: f32 = if width < 540.0 { 12.0 } else { 28.0 }
+    let content = std.num.min(1040.0, width - inset * 2.0)
+    let short = height < 460.0
+    let gap: f32 = if short { 8.0 } else if width < 540.0 { 12.0 } else { 18.0 }
     v.key(.Escape, ui.Mods {}, .Back)
     if s.phase is .Editing(change) {
         settings_form(p, s, change, mut v, std.num.min(432.0, content), height)
         return
     }
-    v.col("settings", ui.Box { w: .Fixed(content), h: .Fill, pad: ui.Insets.xy(0.0, gap), gap }) { mut v =>
+    v.col("settings", ui.Box { h: .Fill, pad: ui.Insets.xy((width - content) * 0.5, gap), gap }) { mut v =>
         v.row("header", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             navigation_icon(p, mut v, "back", "Back to library", .Left, .Back)
-            library_heading(p, mut v, "Settings", 24.0)
+            library_heading(p, mut v, "Settings", if width < 540.0 { 21.0 } else { 26.0 })
             if m.desktop == .Some(.Server) { button(p, mut v, "local", "Local folders", 126.0, .SwitchSource, false) }
             if s.phase is .Ready {
                 navigation_icon(p, mut v, "refresh", "Refresh settings", .Refresh, .Manage(.Refresh))
             }
         }
-        if !(s.phase is .Ready) {
-            v.col("waiting", ui.Box { h: .Fill, justify: .Center }) { mut v => notice(m, mut v) }
+        let .Some(data) = s.data else {
+            if s.phase is .Ready { settings_failure(m, mut v) }
+            else { v.col("waiting", ui.Box { h: .Fill, justify: .Center }) { mut v => notice(m, mut v) } }
             return
         }
-        if s.data is .Some(data) { settings_tabs(p, mut v, s.tab, data.admin, content) }
-        if s.data.is_none() || (s.tab is .Server && s.activity.is_none()) {
-            v.col("failure", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
-                notice(m, mut v)
-                button(p, mut v, "retry", "Retry", 120.0, .Manage(.Refresh), true)
-            }
+        if !short { settings_hero(m, data, mut v, content) }
+        settings_tabs(p, mut v, s.tab, data.admin, content)
+        if s.tab is .Server && s.activity.is_none() {
+            if s.phase is .Ready { settings_failure(m, mut v) }
+            else { v.col("waiting", ui.Box { h: .Fill, justify: .Center }) { mut v => notice(m, mut v) } }
             return
         }
-        let .Some(data) = s.data else { return }
-        if !s.notice.is_empty() || (s.tab is .Account && !m.warning.is_empty()) { notice(m, mut v) }
+        if !s.notice.is_empty() || s.phase is .Saving { .. } || (s.tab is .Account && !m.warning.is_empty()) { notice(m, mut v) }
         v.scroll(settings_name(s.tab), ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+            if short { settings_hero(m, data, mut v, content) }
             match s.tab {
-                .Account => account_settings(m, data, mut v, content)
-                .Devices => device_settings(p, data, mut v)
+                .Account => account_settings(m, mut v, content)
+                .Devices => device_settings(p, data, mut v, content)
                 .Users => user_settings(p, data, mut v, content)
                 .Server => if s.activity is .Some(activity) { server_settings(p, activity, mut v, content) }
             }

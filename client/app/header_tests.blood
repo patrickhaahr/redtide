@@ -1,6 +1,6 @@
 namespace app
 
-test "a profile rescan preserves the search after the selected movie disappears" {
+test "a library refresh from settings preserves the search after the selected movie disappears" {
     let s = SettingsScreen { m: mixed_library(), w: ui.Scene.open<Msg>(512, 980.0, 680.0) }
     s.w.prefer(.Instant)
     let header = ui.key("home").child("library").child("header")
@@ -17,9 +17,11 @@ test "a profile rescan preserves the search after the selected movie disappears"
     s.w.input_with(mut s.m, .Up { x, y }, draw, on)
     settings_frame(mut s)
     assert s.m.browse.location is .Detail { index: 0, .. }
-    let menu = open_profile(mut s)
-    settings_tap(mut s, menu.child("refresh"))
-    settings_reply(mut s, "/api/rescan", 204, "")
+    open_profile(mut s)
+    settings_reply(mut s, "/api/settings", 200, "{\"username\":\"Ava\",\"admin\":true,\"users\":[],\"devices\":[]}")
+    settings_tap(mut s, ui.key("home").child("settings").child("header").child("refresh"))
+    settings_reply(mut s, "/api/settings", 200, "{\"username\":\"Ava\",\"admin\":true,\"users\":[],\"devices\":[]}")
+    settings_tap(mut s, ui.key("home").child("settings").child("header").child("back"))
     settings_reply(mut s, "/api/library", 200, library_json())
     assert s.m.browse.query == "2001" && s.w.rect_of(field).is_some()
     settings_tap(mut s, header.child("search").child("clear"))
@@ -27,13 +29,6 @@ test "a profile rescan preserves the search after the selected movie disappears"
     s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
     settings_frame(mut s)
     assert s.w.focused() == header.child("find") && s.w.rect_of(field).is_none()
-    let _ = open_profile(mut s)
-    s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
-    settings_frame(mut s)
-    assert s.w.focused() == header.child("profile")
-    let again = open_profile(mut s)
-    settings_tap(mut s, again.child("refresh"))
-    assert s.w.focused() == header.child("profile")
 }
 
 test "opening and closing search keeps the rest of the header in place at every width" {

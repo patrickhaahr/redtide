@@ -338,7 +338,6 @@ test "the current and new passwords stay masked and can be submitted above the t
         frame(mut s)
         let home = ui.key("android").child("home")
         tap(mut s, home.child("library").child("header").child("profile"))
-        tap(mut s, home.child("profile").child("position").child("panel").child("menu").child("settings"))
         assert s.model.outbox[1] is .Request { path: "/api/settings", .. }
         app.response(mut s.model, 2, 200, "{\"username\":\"a\",\"admin\":false,\"users\":[],\"devices\":[]}")
         s.w.invalidate()

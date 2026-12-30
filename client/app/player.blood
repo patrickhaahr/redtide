@@ -187,10 +187,6 @@ pub fn seek(mut m: Model, position_ms: u64) {
 }
 
 priv fn transition(mut m: Model, msg: Msg) {
-    if m.browse.header is .Profile && msg is .Back | .Escape | .Logout | .Settings | .Refresh | .SwitchSource {
-        m.browse.header = if m.browse.query.is_empty() { .Closed } else { .Search }
-        if msg is .Back | .Escape { return }
-    }
     if m.session is .Library && !m.notice.is_empty() { m.notice = "" }
     if !(m.posters.phase is .Closed) && msg is .Back | .Escape {
         replace_editor(mut m.posters, PosterEditor {})
@@ -228,7 +224,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.session = .SigningOut(request(mut m, "POST", "/api/logout", ""))
         }
         .Refresh => match m.session {
-            .Library | .Unavailable if local(m) => {
+            .Library | .Unavailable | .Settings if local(m) && m.folders.screen is .Overview => {
                 m.library_stale = true
                 m.session = .Scanning(enqueue(mut m, .Scan([])))
             }
@@ -240,19 +236,17 @@ priv fn transition(mut m: Model, msg: Msg) {
             .Unavailable => refresh(mut m)
             _ => {}
         }
-        .Header { action, .. } => if can_browse(m) || m.session is .Unavailable {
+        .Header { action, .. } => if can_browse(m) {
             match action {
                 .Search => m.browse.header = .Search
-                .Profile => m.browse.header = .Profile
                 .Clear => navigate(mut m.browse, m.library.items, .Search(""))
-                .Dismiss => if m.browse.header is .Profile { transition(mut m, .Back) } else { close_search(mut m.browse, m.library.items) }
-                .Refresh => transition(mut m, .Refresh)
+                .Dismiss => close_search(mut m.browse, m.library.items)
             }
         }
         .Home | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Genre(_) | .Genres(_) | .Views | .Detail(_) | .Shelf { .. } => if can_browse(m) {
             navigate(mut m.browse, m.library.items, msg)
         }
-        .Settings => if can_browse(m) {
+        .Settings => if can_browse(m) || m.session is .Unavailable {
             if local(m) { m.session = .Settings } else { open_settings(mut m) }
         }
         .Manage(change) => if !local(m) && m.session is .Settings { manage(mut m, change) }
@@ -268,7 +262,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.menu = menu
         }
         .Louder | .Quieter | .Volume(_) | .Mute | .Speed(_) | .Audio(_) | .Subtitle(_) | .Rendering(_) | .Delay(_) | .Quality(_) => {
-            if active(m.status) { configure(mut m, msg) }
+            if active(m.status) || (m.session is .Settings && msg is .Rendering(_)) { configure(mut m, msg) }
         }
         .Next => advance(mut m)
         .CancelNext => m.countdown = 0

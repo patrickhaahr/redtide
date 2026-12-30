@@ -37,7 +37,7 @@ test "Home cycles through films and grouped shows, holds under the pointer and o
     assert s.m.browse.location is .Detail { index: 0, .. } && s.m.outbox.is_empty()
 }
 
-test "the featured rail opens a neighbor, holds for the profile menu and warms each incoming cover" {
+test "the featured rail opens a neighbor, holds while settings are open and warms each incoming cover" {
     let s = SettingsScreen { m: signed_in(), w: ui.Scene.open<Msg>(512, 1360.0, 820.0) }
     s.m.library.items.clear()
     for i in 1..36u64 {
@@ -54,9 +54,10 @@ test "the featured rail opens a neighbor, holds for the profile menu and warms e
     settings_frame(mut s)
     assert s.m.browse.feature.index == 3 && home_screen(s.m.browse)
     let .Some(due) = rotate_feature(mut s.m, mut s.w, 0) else { assert false; return }
-    let _ = open_profile(mut s)
+    open_profile(mut s)
     assert rotate_feature(mut s.m, mut s.w, due).is_none() && s.m.browse.feature.index == 3
     s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
+    s.m.outbox.clear()
     settings_frame(mut s)
     let page: Vec<i64> = []
     let now = due

@@ -339,21 +339,6 @@ test "refresh scans the folder before displaying newly added videos" {
     assert m.session is .Library
 }
 
-test "profile sign out leaves room for browser glyph metrics and dismisses outside" {
-    let s = SettingsScreen { m: signed_in(), w: ui.Scene.open<Msg>(256, 320.0, 480.0) }
-    settings_frame(mut s)
-    let menu = open_profile(mut s)
-    let logout = menu.child("logout")
-    let .Some(box) = s.w.rect_of(logout) else { assert false; return }
-    let .Some(text) = s.w.rect_of(logout.child("label")) else { assert false; return }
-    assert text.w >= 74.0 && text.w <= box.w
-    s.w.input_with(mut s.m, .Down { x: 28.0, y: 170.0 }, draw, on)
-    s.w.input_with(mut s.m, .Up { x: 28.0, y: 170.0 }, draw, on)
-    settings_frame(mut s)
-    assert s.w.rect_of(logout).is_none() && s.m.browse.header is .Closed
-    assert home_screen(s.m.browse) && s.m.outbox.is_empty()
-}
-
 test "leaving an acknowledged pause cannot overwrite a different device's newer position" {
     let m = signed_in()
     send(mut m, .Select(0))

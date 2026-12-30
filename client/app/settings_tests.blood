@@ -31,19 +31,16 @@ priv fn settings_reply(mut s: SettingsScreen, path: str, status: u16, body: str)
     settings_frame(mut s)
 }
 
-priv fn open_profile(mut s: SettingsScreen) -> ui.Id needs { std.r#test.Asserts } {
-    let root = ui.key(s.m.viewer_root)
-    settings_tap(mut s, root.child("library").child("header").child("profile"))
-    assert s.m.browse.header is .Profile
-    root.child("profile").child("position").child("panel").child("menu")
+priv fn open_profile(mut s: SettingsScreen) needs { std.r#test.Asserts } {
+    settings_tap(mut s, ui.key(s.m.viewer_root).child("library").child("header").child("profile"))
+    assert s.m.session is .Settings
 }
 
 priv fn settings_start(width: f32, height: f32) -> SettingsScreen needs { std.r#test.Asserts } {
     let s = SettingsScreen { m: start(), w: ui.Scene.open<Msg>(256, width, height) }
     s.w.prefer(.Instant)
     settings_reply(mut s, "/api/library", 200, "{\"username\":\"Ava\",\"items\":[{\"id\":12,\"title\":\"Orbit\",\"position_ms\":0}]}")
-    let menu = open_profile(mut s)
-    settings_tap(mut s, menu.child("settings"))
+    open_profile(mut s)
     move s
 }
 
@@ -86,8 +83,9 @@ test "a new viewer can switch modes, retry a taken name, sign in and see fresh s
     settings_reply(mut s, "/api/signup", 204, "")
     settings_reply(mut s, "/api/library", 200, "{\"username\":\"Bo2\",\"items\":[]}")
     assert s.m.session is .Library && !s.m.library.admin
-    let menu = open_profile(mut s)
-    settings_tap(mut s, menu.child("logout"))
+    open_profile(mut s)
+    settings_reply(mut s, "/api/settings", 503, "")
+    settings_tap(mut s, ui.key(s.m.viewer_root).child("settings").child("failure").child("logout"))
     settings_reply(mut s, "/api/logout", 204, "")
     settings_reply(mut s, "/api/signup", 200, "{\"allow_signups\":false}")
     assert s.w.rect_of(switch).is_none() && s.m.username.is_empty() && s.m.password.value.is_empty()
@@ -188,7 +186,7 @@ test "a viewer can retry settings, toggle autoplay and sign out another device b
 }
 
 test "an administrator creates a viewer, resets their password and changes their access" {
-    let s = settings_start(320.0, 640.0)
+    let s = settings_start(320.0, 900.0)
     let root = ui.key("home").child("settings")
     let data = protocol.Settings {
         username: "Ava", admin: true, devices: []
@@ -232,7 +230,7 @@ test "an administrator creates a viewer, resets their password and changes their
     }
     settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
     settings_tap(mut s, root.child("tabs").child("Account"))
-    settings_tap(mut s, root.child("Account").child("identity").child("logout"))
+    settings_tap(mut s, root.child("identity").child("logout"))
     settings_reply(mut s, "/api/logout", 204, "")
     assert s.m.session is .SignIn && s.m.settings.data.is_none()
 }
@@ -250,7 +248,8 @@ test "server activity can be refreshed, backed up and rescanned and folder chang
     }
     settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
     let server = root.child("Server")
-    let tools = server.child("activity")
+    let left = server.child("columns").child("left")
+    let tools = left.child("activity")
     settings_tap(mut s, tools.child("backup").child("backup"))
     settings_reply(mut s, "/api/backup", 204, "")
     activity.backup_failed = false
@@ -268,7 +267,7 @@ test "server activity can be refreshed, backed up and rescanned and folder chang
     settings_reply(mut s, "/api/rescan", 204, "")
     settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
     assert announcement(s.m) == "Scan complete."
-    settings_tap(mut s, server.child("folder").index(0).child("details").child("toggle"))
+    settings_tap(mut s, left.child("folder").index(0).child("details").child("toggle"))
     settings_tap(mut s, ui.key("home").child("settings-form").child("form").child("actions").child("submit"))
     let .Request { body, .. } = s.m.outbox[0] else { assert false; return }
     assert body == std.json.encode(protocol.FolderToggle { root: "/films", enabled: false })

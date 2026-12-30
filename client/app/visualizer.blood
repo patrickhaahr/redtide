@@ -32,6 +32,7 @@ priv fn pulse(m: Model, mut v: ui.View<Msg>, w: f32, h: f32) {
             c.quad_bezier(midpoint(d, e), e, end, line)
         }
     }
+    if m.session is .Settings { return }
     v.col("ripple", ui.Box { h: .Fill, justify: .End }) { mut v =>
         v.row("water", ui.Box { h: .Fixed(std.num.clamp((h - 540.0) * 0.38, 44.0, rise)) }) { mut v =>
             tune_control(m, mut v)

@@ -1,9 +1,5 @@
 namespace app
 
-pub fn profile_open(m: Model) -> bool {
-    m.browse.header is .Profile && (can_browse(m) || m.session is .Unavailable)
-}
-
 priv fn chevron(p: Palette, mut v: ui.View<Msg>, open: bool) {
     v.canvas_static("chevron", ui.Size { w: 12.0, h: 12.0 }) { mut c =>
         let line = ui.canvas.StrokeStyle { ink: p.ink, width: 1.7, caps: ui.CAP_ROUND }
@@ -13,78 +9,27 @@ priv fn chevron(p: Palette, mut v: ui.View<Msg>, open: bool) {
     }
 }
 
-priv fn profile_button(m: Model, mut v: ui.View<Msg>, root: ui.Id) {
+priv fn avatar(mut v: ui.View<Msg>, name: str, size: f32) {
+    let shades = [0xd91c34u32, 0x9f1239, 0xbe123c, 0x86198f, 0xb91c5c, 0x7f1d1d]
+    let style = v.style(ui.Style { bg: .Some(rgb(shades[std.hash.xxh64(name, 0) % shades.len()])), radius: size * 0.3 })
+    v.row("avatar", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style }) { mut v =>
+        if name.is_empty() {
+            icon(mut v, .Profile, palette().on_action)
+            return
+        }
+        v.text_box("letter", initials(name).upper(), .Fill, .Hug, v.style(ui.Style {
+            font: ui.Font.aligned(size * 0.44, ui.FACE_BOLD, .Center), color: .Some(palette().on_action)
+        }))
+    }
+}
+
+priv fn profile_button(m: Model, mut v: ui.View<Msg>) {
     let p = palette()
-    let folders = local(m)
-    let target = root.child("profile").child("position").child("panel").child("menu")
-    let first = if can_browse(m) { "settings" } else { "refresh" }
     v.row("profile", ui.Box {
-        w: .Fixed(60.0), h: .Fixed(44.0), align: .Center, justify: .Center, gap: 7.0, style: navigation_style(p, mut v)
+        w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: navigation_style(p, mut v)
     }) { mut v =>
-        v.on_click(.Header { action: .Profile, focus: target.child(first) })
-        v.describe_click_label(if folders { "Library menu" } else { "Profile" })
-        let avatar = v.style(ui.Style { bg: .Some(if folders { p.panel } else { p.action }), radius: 11.0 })
-        v.row("avatar", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style: avatar, align: .Center, justify: .Center }) { mut v =>
-            icon(mut v, if folders { .Folder } else { .Profile }, p.on_action)
-        }
-        chevron(p, mut v, m.browse.header is .Profile)
-    }
-}
-
-priv fn profile_action(p: Palette, mut v: ui.View<Msg>, key: str, kind: Icon, text: str, msg: Msg) {
-    v.row(key, ui.Box {
-        h: .Fixed(44.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0), style: navigation_style(p, mut v)
-    }) { mut v =>
-        v.on_click(msg.clone())
-        v.describe_click_label(text)
-        icon(mut v, kind, p.muted)
-        v.text_box("label", text, .Fill, .Hug, label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
-    }
-}
-
-priv fn profile_menu(m: Model, mut v: ui.View<Msg>, content: f32, inset: f32) {
-    let p = palette()
-    let folders = local(m)
-    let profile = v.scope_id().child("library").child("header").child("profile")
-    let dismiss = Msg.Header { action: .Dismiss, focus: profile }
-    let shadow = v.style(ui.Style { overlay: true, bg: .Some(p.bg.with_alpha(0.35)) })
-    let right = (v.width() - content) * 0.5
-    let busy = m.session is .Scanning(_) | .Fetching { .. }
-    let height: f32 = 52.0 + if can_browse(m) { 44.0 } else { 0.0 }
-        + if busy { 0.0 } else { 44.0 } + if folders && busy { 0.0 } else { 44.0 }
-    v.stack("profile", ui.Box { h: .Fill, style: shadow }) { mut v =>
-        v.key(.Escape, ui.Mods {}, dismiss.clone())
-        v.rect("dismiss", ui.Box.fill())
-        v.on_click(dismiss.clone())
-        v.describe_click_label("Dismiss profile menu")
-        let pad = ui.Insets { top: inset + 50.0, right, bottom: 0.0, left: 0.0 }
-        v.col("position", ui.Box { h: .Fill, align: .End, pad }) { mut v =>
-            let panel = v.style(ui.Style {
-                overlay: true, bg: .Some(p.field), radius: 14.0
-                border: .Some(p.edge.with_alpha(0.62)), border_w: 1.0
-                shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4
-            })
-            v.stack("panel", ui.Box { w: .Fixed(std.num.min(248.0, content)), h: .Fixed(height), style: panel }) { mut v =>
-                v.describe_dialog()
-                v.col("menu", ui.Box { pad: ui.Insets.all(8.0) }) { mut v =>
-                    let name = if folders { "On this device" } else if m.library.username.is_empty() { "Profile" }
-                        else { ui.tokens.fit(m.library.username, 23, .Right) }
-                    v.row("identity", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(12.0, 0.0), align: .Center }) { mut v =>
-                        v.text_box("name", name, .Fill, .Hug, label(mut v, 14.0, ui.FACE_SEMIBOLD, p.muted))
-                        v.describe_heading()
-                    }
-                    if can_browse(m) {
-                        if folders { profile_action(p, mut v, "settings", .Folder, "Manage local folders", .Settings) }
-                        else { profile_action(p, mut v, "settings", .Settings, "Account settings", .Settings) }
-                    }
-                    if !busy {
-                        profile_action(p, mut v, "refresh", .Refresh, if m.session is .Unavailable { "Retry" } else { "Refresh library" },
-                            .Header { action: .Refresh, focus: profile })
-                    }
-                    if !folders { profile_action(p, mut v, "logout", .Logout, "Sign out", .Logout) }
-                    else if !busy { profile_action(p, mut v, "server", .Arrow, "Connect to server", .SwitchSource) }
-                }
-            }
-        }
+        v.on_click(.Settings)
+        v.describe_click_label(if local(m) { "Local folders" } else { "Profile" })
+        if local(m) { icon(mut v, .Folder, p.ink) } else { avatar(mut v, m.library.username, 34.0) }
     }
 }

@@ -212,13 +212,18 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             }
             return
         }
+        if m.session is .Settings {
+            v.stack(m.viewer_root, ui.Box { h: .Fill, style: base }) { mut v =>
+                if height >= 580.0 { pulse(m, mut v, width, height) }
+                if local(m) { folder_view(m, mut v, width, height) } else { settings_view(m, mut v, width, height) }
+            }
+            return
+        }
         v.col(m.viewer_root, ui.Box { h: .Fill, align: .Center, justify: .Center, style: base }) { mut v =>
             match m.session {
                 .SignIn => sign_in(m, mut v, width, pad)
                 .Setup(phase) => lookup_setup(m, mut v, phase)
                 .Library if first_local => welcome(m, mut v, width, height)
-                .Settings if local(m) => folder_view(m, mut v, width, height)
-                .Settings => settings_view(m, mut v, width, height)
                 _ => notice(m, mut v)
             }
         }

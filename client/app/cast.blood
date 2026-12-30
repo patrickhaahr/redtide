@@ -73,6 +73,6 @@ priv fn tmdb_credit(m: Model, mut v: ui.View<Msg>, width: f32) {
             if !image.is_none() { v.image("image", ui.Size { w, h }, image) }
             v.surface("art", CREDIT_SLOT, .Fixed(w), .Fixed(h))
         }
-        wrapped_text(mut v, "notice", TMDB_NOTICE, ((width - 28.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+        wrapped_text(mut v, "notice", TMDB_NOTICE, ((width - CARD_PAD * 2.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
     }
 }

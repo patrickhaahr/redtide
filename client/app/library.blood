@@ -119,14 +119,22 @@ priv fn search_escapes(b: Browse) -> bool {
     b.header is .Search && (b.location is .Library || b.query.is_empty())
 }
 
-priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32, available: bool) {
+priv fn library_status(p: Palette, mut v: ui.View<Msg>, key: str, text: str, ink: ui.Color, action: str) {
+    v.row(key, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.text_box("text", text, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, ink))
+        v.describe_live_polite()
+        button(p, mut v, "refresh", action, 90.0, .Refresh, false)
+    }
+}
+
+priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: bool) {
     let p = palette()
     let searching = available && (m.browse.header is .Search || !m.browse.query.is_empty())
     let inline = content >= 670.0
     let centered = content >= 760.0
     let side = (content - 758.0) * 0.5
     let beside = side >= 200.0
-    let room = content - 122.0 - brand_width(mut v)
+    let room = content - 106.0 - brand_width(mut v)
     let mark = searching && !inline && room < 200.0
     let header = v.scope_id().child("header")
     let cancel = Msg.Header { action: .Dismiss, focus: header.child("find") }
@@ -137,7 +145,7 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32,
             v.spacer("lead", .Fixed(side - field - 6.0), .Hug)
             search(p, m.browse.query, mut v, field)
         } else if searching && !inline {
-            search(p, m.browse.query, mut v, if mark { content - 166.0 } else { room })
+            search(p, m.browse.query, mut v, if mark { content - 150.0 } else { room })
         } else { v.space() }
         if available {
             let find = if searching { cancel.clone() } else { Msg.Header { action: .Search, focus: header.child("search").child("query") } }
@@ -146,10 +154,10 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32,
                 if searching && !beside { search(p, m.browse.query, mut v, 376.0) }
                 else { filters(p, m.browse, mut v, content, searching && m.browse.location is .Library) }
                 v.space()
-                if centered { v.spacer("balance", .Fixed(88.0), .Hug) }
+                if centered { v.spacer("balance", .Fixed(104.0), .Hug) }
             }
         }
-        profile_button(m, mut v, root)
+        profile_button(m, mut v)
     }
     if available && search_escapes(m.browse) { v.key(.Escape, ui.Mods {}, cancel.clone()) }
     if available && !inline {
@@ -161,11 +169,11 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32,
         v.text_box("notice", m.notice, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.ink))
         v.describe_live_polite()
     } else if available && m.session is .Unavailable {
-        v.text_box("offline", "Refresh failed · Showing your last library", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.accent))
-        v.describe_live_polite()
+        library_status(p, mut v, "offline", "Refresh failed · Showing your last library", p.accent, "Retry")
+    } else if available && m.library.indexing && m.session is .Library && !local(m) {
+        library_status(p, mut v, "indexing", "Scanning for new videos…", p.muted, "Refresh")
     } else if available && (m.library.indexing || m.session is .Scanning(_) | .Fetching { .. }) {
-        let progress = if m.session is .Library && !local(m) { "Scanning · Refresh from Profile" } else { "Updating library…" }
-        v.text_box("indexing", progress, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
+        v.text_box("indexing", "Updating library…", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
         v.describe_live_polite()
     }
     if unsaved(m).is_some() {
@@ -188,6 +196,7 @@ priv fn empty_library(m: Model, mut v: ui.View<Msg>) {
         notice(m, mut v)
         if m.session is .Unavailable || m.library.items.is_empty() {
             button(p, mut v, "retry", if m.session is .Unavailable { "Retry" } else { "Refresh" }, 132.0, .Refresh, true)
+            if m.session is .Unavailable && !local(m) { button(p, mut v, "logout", "Sign out", 132.0, .Logout, false) }
         } else if !(m.browse.filter is .All) {
             button(p, mut v, "all", "Show all", 124.0, .Filter(.All), false)
         } else {
@@ -207,9 +216,8 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
     let roomy = content >= 700.0
     let inset: f32 = if compact { 4.0 } else if roomy { 16.0 } else { 8.0 }
     let gap: f32 = if compact { 4.0 } else if roomy { 16.0 } else { 6.0 }
-    let root = v.scope_id()
     v.col("library", ui.Box { h: .Fill, pad: ui.Insets.xy((width - content) * 0.5, inset), gap }) { mut v =>
-        library_header(m, mut v, root, content, available)
+        library_header(m, mut v, content, available)
         if !search_escapes(m.browse) && !home_screen(m.browse) { v.key(.Escape, ui.Mods {}, .Back) }
         if !available || m.browse.tiles.is_empty() {
             empty_library(m, mut v)
@@ -241,5 +249,4 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
             }
         }
     }
-    if m.browse.header is .Profile { profile_menu(m, mut v, content, inset) }
 }

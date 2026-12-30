@@ -1,0 +1,113 @@
+namespace app
+
+priv fn storage_size(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    let scale: u64 = 1024
+    for unit in ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
+        if bytes / scale < 1024 {
+            let tenth = (bytes % scale) * 10 / scale
+            return "${bytes / scale}.$tenth $unit"
+        }
+        scale *= 1024
+    }
+    ""
+}
+
+priv fn plugin_name(id: str) -> str {
+    if id == "release-details" { "Release details" } else { id.clone() }
+}
+
+priv fn plugin_settings(p: Palette, activity: protocol.Activity, mut v: ui.View<Msg>, width: f32) {
+    for i in 0..activity.plugins.len() {
+        let plugin = activity.plugins[i]
+        v.col_at("plugin", i, settings_panel(p, mut v)) { mut v =>
+            let title = plugin_name(plugin.id)
+            let limit = ((width - CARD_PAD * 2.0) / 9.0).to_u64()
+            wrapped_text(mut v, "title", title, limit, label(mut v, 16.0, ui.FACE_SEMIBOLD, p.ink))
+            let info = match plugin.status {
+                .Disabled if plugin.id == "release-details" => "Adds resolution, HDR and codec from filenames when a description is missing."
+                .Disabled => "Adds descriptions from video filenames."
+                .Active => if plugin.applied == 1 { "Enabled · 1 match" } else { "Enabled · ${plugin.applied} matches" }
+                .Failed => "Plugin failed. Check the file and use Scan now to retry."
+                .Missing => "Plugin file missing. Restore it and scan again or disable the plugin."
+            }
+            wrapped_text(mut v, "status", info, limit, label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+            if !activity.scanning {
+                let action = if plugin.status is .Disabled { "Enable" } else { "Disable" }
+                button(p, mut v, "toggle", action, 100.0, .Manage(.Edit(.Plugin(i))), false, "$action $title")
+            }
+        }
+    }
+}
+
+priv fn stat(p: Palette, mut v: ui.View<Msg>, key: str, name: str, value: str) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        v.text_box("value", value, .Fill, .Hug, label(mut v, 22.0, ui.FACE_BOLD, p.ink))
+        settings_text(p, mut v, "name", name)
+    }
+}
+
+priv fn server_activity(p: Palette, activity: protocol.Activity, mut v: ui.View<Msg>) {
+    v.col("activity", settings_panel(p, mut v)) { mut v =>
+        card_title(p, mut v, .Refresh, "Upkeep")
+        v.row("scan", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("details", ui.Box { gap: 4.0 }) { mut v =>
+                let status = if activity.scanning { "Scanning…" } else if activity.scan_failed { "Scan failed" } else { "Last scan" }
+                settings_text(p, mut v, "label", status, true)
+                if !activity.scan_failed && !activity.scanning { settings_text(p, mut v, "time", activity_time(activity.last_scan)) }
+            }
+            if !activity.scanning { button(p, mut v, "scan", "Scan now", 114.0, .Manage(.Edit(.Scan)), false) }
+        }
+        v.row("backup", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("details", ui.Box { gap: 4.0 }) { mut v =>
+                settings_text(p, mut v, "label", if activity.backup_failed { "Backup failed" } else { "Last backup" }, true)
+                if !activity.backup_failed { settings_text(p, mut v, "time", activity_time(activity.last_backup)) }
+            }
+            button(p, mut v, "backup", "Back up now", 114.0, .Manage(.Edit(.Backup)), false)
+        }
+    }
+}
+
+priv fn folder_card(p: Palette, activity: protocol.Activity, i: u64, mut v: ui.View<Msg>, width: f32) {
+    let folder = activity.folders[i]
+    v.col_at("folder", i, settings_panel(p, mut v)) { mut v =>
+        wrapped_text(mut v, "path", folder.root, ((width - CARD_PAD * 2.0) / 10.0).to_u64(), label(mut v, 16.0, ui.FACE_SEMIBOLD, p.ink))
+        v.row("details", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("stats", ui.Box { gap: 4.0 }) { mut v =>
+                let state = if !folder.enabled { "Disabled" } else if folder.online { "Online" } else { "Offline" }
+                settings_text(p, mut v, "status", state)
+                let files = if folder.files == 1 { "1 file" } else { "${folder.files} files" }
+                settings_text(p, mut v, "size", "$files · ${storage_size(folder.bytes)}")
+            }
+            if !activity.scanning {
+                let verb = if folder.enabled { "Disable" } else { "Enable" }
+                button(p, mut v, "toggle", verb, 92.0, .Manage(.Edit(.Folder(i))), false, "$verb folder ${folder.root}")
+            }
+        }
+    }
+}
+
+priv fn server_settings(p: Palette, activity: protocol.Activity, mut v: ui.View<Msg>, width: f32) {
+    let bytes: u64 = 0
+    let files: u64 = 0
+    for folder in activity.folders {
+        bytes = bytes.saturating_add(folder.bytes)
+        files += folder.files
+    }
+    v.row("storage", settings_panel(p, mut v)) { mut v =>
+        stat(p, mut v, "media", "Media", storage_size(bytes))
+        stat(p, mut v, "files", "Files", "$files")
+        stat(p, mut v, "database", "Database", storage_size(activity.database_bytes))
+    }
+    settings_columns(mut v, width, |mut v: ui.View<Msg>, w: f32| {
+        server_activity(p, activity, mut v)
+        settings_heading(p, mut v, "folders", "Media folders")
+        if activity.folders.is_empty() { settings_text(p, mut v, "empty", "No folders configured.") }
+        for i in 0..activity.folders.len() { folder_card(p, activity, i, mut v, w) }
+    }, |mut v: ui.View<Msg>, w: f32| {
+        lookup_panel(p, mut v, w, activity.auto_posters, .Manage(.Edit(.AutoPosters(!activity.auto_posters))), activity.posters_managed)
+        if activity.plugins.is_empty() { return }
+        settings_heading(p, mut v, "plugins", "Metadata plugins")
+        plugin_settings(p, activity, mut v, w)
+    })
+}

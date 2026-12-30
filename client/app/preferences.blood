@@ -132,6 +132,7 @@ priv fn configure(mut m: Model, msg: Msg) {
             if m.library.preferences.rendering == mode { return }
             m.library.preferences.rendering = mode.clone()
             save_preferences(mut m, "rendering")
+            if !active(m.status) { return }
             if set_subtitle(mut m, before.subtitle).is_none() {
                 let _ = set_subtitle(mut m, 0)
                 m.warning = "Subtitles off. Choose Auto to use this track."

@@ -167,12 +167,19 @@ priv fn manage(mut m: Model, msg: Manage) {
     match msg {
         .Refresh => {
             m.settings.notice = ""
+            m.library_stale = true
             load_settings(mut m)
         }
         .Tab(tab) => {
             let .Some(data) = m.settings.data else { return }
             if !data.admin && tab is .Users | .Server { return }
             m.settings.tab = tab
+            m.tuning = match tab {
+                .Account => 0.42
+                .Devices => 0.9
+                .Users => 0.15
+                .Server => 0.66
+            }
             m.settings.notice = ""
             if tab is .Server { load_settings(mut m) }
         }

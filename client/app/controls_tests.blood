@@ -123,7 +123,7 @@ test "subtitle rendering follows playback, keeps timing and language, and exclud
     let open = ui.Input.Key { key: .Char('c') }
     w.input_with(mut m, open, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
-    assert w.rect_of(modes.child("Auto").child("selected")).is_some()
+    assert w.rect_of(modes.child("Auto")).is_some()
     press_player(mut w, mut m, modes.child("Server"))
     assert m.options.subtitle == 0 && !m.options.burn && m.menu is .Subtitles
     assert m.outbox.len() == 1

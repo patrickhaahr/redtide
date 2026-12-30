@@ -6,10 +6,10 @@ pub const PAGE_SIZE: u64 = 20
 pub enum Filter { All, Movies, Shows, Continue }
 
 @derive(Copy, Eq)
-enum Header { Closed, Search, Profile }
+enum Header { Closed, Search }
 
 @derive(Copy)
-pub enum HeaderAction { Search, Clear, Profile, Refresh, Dismiss }
+pub enum HeaderAction { Search, Clear, Dismiss }
 
 @derive(Copy)
 enum Location {

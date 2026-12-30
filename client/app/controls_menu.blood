@@ -146,13 +146,7 @@ priv fn subtitle_rendering(m: Model, mut v: ui.View<Msg>, width: f32) {
         else { "Subtitle rendering · Client" }
     v.text_box("rendering-label", title, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
     v.describe_live_polite()
-    v.row("rendering", ui.Box { gap: 4.0 }) { mut v =>
-        for name in ["Auto", "Client", "Server"] {
-            let mode = name.ascii_lower_str()
-            let selected = mode == m.library.preferences.rendering
-            navigation_tab(p, mut v, selected, name, "$name subtitle rendering", (width - 8.0) / 3.0, .Rendering(move mode))
-        }
-    }
+    rendering_modes(m, mut v, width)
 }
 
 priv fn subtitle_timing(p: Palette, mut v: ui.View<Msg>, delay: i32) {

@@ -6,7 +6,7 @@ Home and movie collections, search, movie details, shows by season, watch status
 
 ## How to get to it (user POV)
 
-Sign in, browse Home, select Movies or Shows, then open a title. The magnifying glass opens **Search library**. Select the Redtide logo to return home. Open **Profile** to refresh a server library. Continue watching shows unfinished videos.
+Sign in, browse Home, select Movies or Shows, then open a title. The magnifying glass opens **Search library**. Select the Redtide logo to return home. Select the profile icon, then **Refresh settings** and go back to refresh a server library. Continue watching shows unfinished videos.
 
 ## Driving it with Ardia
 
@@ -14,7 +14,7 @@ At desktop and phone widths, select **Search** and type Orbit one letter at a ti
 
 For genres and file facts use the [showcase](../../../../design/README.md) plus one disposable 10-bit clip with `-vf setparams=color_trc=smpte2084`, 5.1 audio, two audio languages and a `.da.srt` sidecar. Check the info page for running time, genres, `4K · HDR · 5.1` and both language lines. Under Movies and Shows, select the page title, then **Genres**. Expect one row per genre, with a title repeated in each of its genres and every poster drawn. Open a genre and a title, then press Escape three times and expect the genre, the rows and the full list. Restart and confirm `media.facts` is unchanged. A corrupt file stays listed without facts.
 
-At desktop width, press Right and check that the next wide image and title replace the previous pick. Click a neighboring poster and expect its details page without playback. Verify that a poster shown in both rows loads once. Refresh from the profile menu. Dismiss the menu with Escape and by tapping outside. Check that focus returns to the profile button and the page underneath stays put.
+At desktop width, press Right and check that the next wide image and title replace the previous pick. Click a neighboring poster and expect its details page without playback. Verify that a poster shown in both rows loads once. Select the profile icon, then press Escape. The page underneath should stay put.
 
 On Home, let the [showcase](../../../../design/README.md) rotate every seven seconds. Check that the eight picks wrap to Afterlight without another backdrop request. Hover over the wide picture for ten seconds and expect it to stay. Swipe, open the picture, then go back to the same pick. Scroll down for eight seconds and return. Check the same pick and a fresh interval. With reduced motion on, expect manual navigation only.
 

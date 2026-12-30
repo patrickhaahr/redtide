@@ -1,0 +1,134 @@
+namespace app
+
+priv const CARD_PAD: f32 = 18.0
+
+priv fn settings_panel(p: Palette, mut v: ui.View<Msg>) -> ui.Box {
+    let style = v.style(ui.Style {
+        bg: .Some(p.field.with_alpha(0.86)), radius: 18.0, border: .Some(p.edge.with_alpha(0.34)), border_w: 1.0
+    })
+    ui.Box { style, gap: 14.0, pad: ui.Insets.all(CARD_PAD) }
+}
+
+priv fn card_icon(p: Palette, mut v: ui.View<Msg>, kind: Icon) {
+    let style = v.style(ui.Style { bg: .Some(p.action.with_alpha(0.2)), radius: 11.0 })
+    v.row("mark", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style }) { mut v =>
+        icon(mut v, kind, p.accent)
+    }
+}
+
+priv fn card_title(p: Palette, mut v: ui.View<Msg>, kind: Icon, text: str) {
+    v.row("heading", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        card_icon(p, mut v, kind)
+        v.text_box("title", text, .Fill, .Hug, label(mut v, 17.0, ui.FACE_SEMIBOLD, p.ink))
+        v.describe_heading()
+    }
+}
+
+priv fn settings_heading(p: Palette, mut v: ui.View<Msg>, key: str, text: str) {
+    v.text_box(key, text, .Fill, .Hug, label(mut v, 20.0, ui.FACE_BOLD, p.ink))
+    v.describe_heading()
+}
+
+priv fn settings_columns(mut v: ui.View<Msg>, width: f32, left: (mut ui.View<Msg>, f32) -> (), right: (mut ui.View<Msg>, f32) -> ()) {
+    if width < 760.0 {
+        left(mut v, width)
+        right(mut v, width)
+        return
+    }
+    let half = (width - 16.0) * 0.5
+    v.row("columns", ui.Box { gap: 16.0 }) { mut v =>
+        v.col("left", ui.Box { w: .Fixed(half), gap: 16.0 }) { mut v => left(mut v, half) }
+        v.col("right", ui.Box { w: .Fixed(half), gap: 16.0 }) { mut v => right(mut v, half) }
+    }
+}
+
+priv fn settings_grid(mut v: ui.View<Msg>, width: f32, count: u64, card: (u64, mut ui.View<Msg>, f32) -> ()) {
+    if width < 760.0 {
+        for i in 0..count { card(i, mut v, width) }
+        return
+    }
+    let half = (width - 16.0) * 0.5
+    v.row("columns", ui.Box { gap: 16.0 }) { mut v =>
+        for side in 0..2u64 {
+            v.col_ix(side, ui.Box { w: .Fixed(half), gap: 16.0 }) { mut v =>
+                for i in 0..count { if i % 2 == side { card(i, mut v, half) } }
+            }
+        }
+    }
+}
+
+priv fn segment(p: Palette, mut v: ui.View<Msg>, selected: bool, name: str, action: str, width: f32, msg: Msg, kind: Option<Icon> = .None) {
+    let style = if selected { v.style(ui.Style { bg: .Some(p.action), radius: 12.0 }) } else {
+        v.style(ui.Style { hover_bg: .Some(p.panel), pressed_bg: .Some(p.panel), radius: 12.0 })
+    }
+    let ink = if selected { p.on_action } else { p.muted }
+    v.row(name, ui.Box { w: .Fixed(width), h: .Fixed(44.0), align: .Center, justify: .Center, gap: 8.0, style }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label(if selected { "$action, selected" } else { action.clone() })
+        let text = v.style(ui.Style {
+            font: ui.Font.aligned(if width < 74.0 { 13.0 } else { 15.0 }, ui.FACE_SEMIBOLD, if kind.is_some() { .Left } else { .Center }), color: .Some(ink)
+        })
+        if kind is .Some(shape) {
+            icon(mut v, shape, ink)
+            v.text_box("label", name, .Fixed(title_width(mut v, name, 15.0)), .Hug, text)
+        } else { v.text_box("label", name, .Fill, .Hug, text) }
+    }
+}
+
+priv fn segments(p: Palette, mut v: ui.View<Msg>) -> ui.Box {
+    let style = v.style(ui.Style { bg: .Some(p.field.with_alpha(0.86)), radius: 16.0, border: .Some(p.edge.with_alpha(0.34)), border_w: 1.0 })
+    ui.Box { gap: 4.0, pad: ui.Insets.all(4.0), style }
+}
+
+priv fn settings_tabs(p: Palette, mut v: ui.View<Msg>, active: SettingsTab, admin: bool, width: f32) {
+    let count: f32 = if admin { 4.0 } else { 2.0 }
+    let item = (width - 4.0) / count - 4.0
+    v.row("tabs", segments(p, mut v)) { mut v =>
+        for tab in [SettingsTab.Account, .Devices, .Users, .Server] {
+            if !admin && tab is .Users | .Server { continue }
+            let kind: Icon = match tab {
+                .Account => .Profile
+                .Devices => .Device
+                .Users => .Users
+                .Server => .Server
+            }
+            let name = settings_name(tab)
+            segment(p, mut v, active == tab, name, name, item, .Manage(.Tab(tab)), if item < 122.0 { .None } else { .Some(kind) })
+        }
+    }
+}
+
+priv fn rendering_modes(m: Model, mut v: ui.View<Msg>, width: f32) {
+    let p = palette()
+    v.row("rendering", segments(p, mut v)) { mut v =>
+        for name in ["Auto", "Client", "Server"] {
+            let mode = name.ascii_lower_str()
+            let selected = mode == m.library.preferences.rendering
+            segment(p, mut v, selected, name, "$name subtitle rendering", (width - 16.0) / 3.0, .Rendering(move mode))
+        }
+    }
+}
+
+priv fn rendering_help(mode: str) -> str {
+    match mode {
+        "client" => "This device draws every subtitle. Image subtitles may be missing in a browser."
+        "server" => "The server burns every subtitle into the video. This keeps styling exact and uses more server power."
+        _ => "The server burns in heavy styled or image subtitles. This device draws the rest."
+    }
+}
+
+priv fn settings_hero(m: Model, data: protocol.Settings, mut v: ui.View<Msg>, width: f32) {
+    let p = palette()
+    let narrow = width < 540.0
+    v.row("identity", ui.Box { align: .Center, gap: if narrow { 14.0 } else { 20.0 }, pad: ui.Insets.xy(2.0, if narrow { 0.0 } else { 6.0 }) }) { mut v =>
+        let size: f32 = if narrow { 56.0 } else { 84.0 }
+        avatar(mut v, data.username, size)
+        v.col("profile", ui.Box { gap: 4.0 }) { mut v =>
+            let point: f32 = if narrow { 22.0 } else { 34.0 }
+            let limit = ((width - size - 130.0) / (point * 0.62)).to_u64()
+            v.text_box("name", ui.tokens.fit(data.username, limit, .Right), .Fill, .Hug, label(mut v, point, ui.FACE_BOLD, p.ink))
+            v.text_box("role", if data.admin { "Administrator" } else { "Viewer" }, .Fill, .Hug, label(mut v, 14.0, ui.FACE_SEMIBOLD, p.accent))
+        }
+        button(p, mut v, "logout", "Sign out", 94.0, .Logout, false)
+    }
+}
