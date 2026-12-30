@@ -34,12 +34,13 @@ priv fn player_schema() -> Vec<sql.Migration> {
         sql.Migration { version: 4, name: "lookup_setup", up: lookup_setup_schema() }
         sql.Migration { version: 5, name: "media_facts", up: facts_schema() }
         sql.Migration { version: 6, name: "cast_portraits", up: people_schema() }
+        sql.Migration { version: 7, name: "tmdb_titles", up: tmdb_schema() }
     ]
 }
 
 pub fn migrate_player() needs { sql.Db } fails { sql.Error } {
     let _ = sql.migrate(player_schema())?
-    expire_people()?
+    expire_online()?
 }
 
 pub fn player_library() -> protocol.Library needs { sql.Db } fails { sql.Error } {

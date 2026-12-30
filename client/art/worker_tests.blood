@@ -11,7 +11,7 @@ test "native artwork decodes lossy WebP posters and JPEG over HTTP within the re
         defer close(move cache, mut model, 0)
         for (id, path, codec, width, height, allowed) in [
             (-1i64, "/api/poster/1", "libwebp", 480u32, 720u32, true)
-            (-1_000_011_234_567, "/api/posters/preview/tt1234567", "libwebp", 480, 720, true)
+            (-1_000_001_234_567, "/api/posters/preview/1234567", "libwebp", 480, 720, true)
             (-1, "/api/poster/1", "mjpeg", 480, 720, true)
             (1_000_000_000_001, "/api/backdrop/1", "mjpeg", 1280, 720, true)
             (42, "/api/art/42", "mjpeg", 512, 288, true)

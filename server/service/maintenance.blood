@@ -87,6 +87,7 @@ priv fn snapshots(db: str, state: Maintenance)
         std.tasks.sleep(std.time.millis(100)) ?? return
     }
     while !std.tasks.scope_cancelled() {
+        storage.expire_online() ?? ()
         let saved = backup(db, state, false)
         std.tasks.sleep(std.time.millis(if saved { 3600000 } else { 60000 })) ?? break
     }

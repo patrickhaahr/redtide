@@ -117,7 +117,7 @@ priv fn poster_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
         if job is .Inspect { search } {
             if search { poster_action(mut m, .Search) }
         } else {
-            let preview = if job is .Choose(i) && m.posters.info.imdb == m.posters.matches[i].imdb {
+            let preview = if job is .Choose(i) && m.posters.info.tmdb == m.posters.matches[i].tmdb {
                 art_id(m, art_slot(i, .Candidate)) ?? 0
             } else { 0 }
             update_poster(mut m, m.posters.index, preview)

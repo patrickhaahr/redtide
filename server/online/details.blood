@@ -32,14 +32,14 @@ priv fn date(raw: str) -> str {
 
 priv fn names(entry: std.json.DocNode, key: str) -> str {
     let list = entry.get(key) ?? return ""
-    let credits: Vec<str> = []
+    let found: Vec<str> = []
     let items = list.elems()
-    while items.next(list) is .Some(name) {
-        let person = clean(name.as_str() ?? continue, 96)
-        if !person.is_empty() && !credits.contains(person) { credits.push(move person) }
-        if credits.len() == 6 { break }
+    while items.next(list) is .Some(item) {
+        let name = clean(field(item, "name").replace(",", " "), 96)
+        if !name.is_empty() && !found.contains(name) { found.push(move name) }
+        if found.len() == 6 { break }
     }
-    std.text.join(credits, ", ")
+    std.text.join(found, ", ")
 }
 
 priv fn number(entry: std.json.DocNode, key: str) -> Option<u32> {
@@ -49,47 +49,88 @@ priv fn number(entry: std.json.DocNode, key: str) -> Option<u32> {
     .Some(value.to_u32())
 }
 
-priv fn episodes(entry: std.json.DocNode) -> Vec<storage.EpisodeInfo> {
-    let videos = entry.get("videos") ?? return []
-    let results: Vec<storage.EpisodeInfo> = []
-    let items = videos.elems()
-    while items.next(videos) is .Some(item) {
-        let season = number(item, "season") ?? continue
-        let episode = number(item, "episode") ?? continue
-        if episode == 0 { continue }
-        let plot = clean(field(item, "overview"), 4096)
-        if plot.is_empty() { plot = clean(field(item, "description"), 4096) }
-        results.push(storage.EpisodeInfo {
-            season, episode, title: clean(field(item, "name"), 512), description: move plot
-            released: date(field(item, "released")), rating: rating(item, "rating")
-        })
+priv fn image_path(path: str) -> bool {
+    if path.len < 6 || path.len > 96 || !path.starts_with("/") || !(path.ends_with(".jpg") || path.ends_with(".png")) { return false }
+    for i in 1..path.len - 4 {
+        if !std.text.is_ascii_alnum(path.byte(i)) { return false }
     }
-    move results
+    true
 }
 
-priv enum DetailsResult { Unavailable, Miss, Found(storage.OnlineInfo) }
+priv fn cast(credits: std.json.DocNode) -> Vec<storage.Person> {
+    let people: Vec<storage.Person> = []
+    let list = credits.get("cast") ?? return people
+    let items = list.elems()
+    while items.next(list) is .Some(entry) {
+        let id = number(entry, "id") ?? continue
+        let name = clean(field(entry, "name").replace(",", " "), 96)
+        if id == 0 || name.is_empty() || people.any({ other => other.id == id || other.name == name }) { continue }
+        let photo = field(entry, "profile_path")
+        people.push(storage.Person { id, name: move name, photo: if image_path(photo) { move photo } else { "" } })
+        if people.len() == 10 { break }
+    }
+    move people
+}
 
-priv fn read_metadata(bytes: [u8], imdb: str, kind: str) -> DetailsResult {
-    let document = std.json.Doc.parse_bytes(bytes) ?? return .Unavailable
-    let entry = document.root().get("meta") ?? return .Unavailable
-    if field(entry, "id") != imdb || field(entry, "type") != kind { return .Miss }
-    let released = date(field(entry, "released"))
-    let years = field(entry, "releaseInfo")
-    if years.is_empty() { years = released.clone() }
-    let year = std.num.parse_u32(years[0..years.floor_char_boundary(4)]) ?? 0
-    .Found(storage.OnlineInfo {
-        year: if year >= 1888 && year <= 2100 { year } else { 0 }
-        released: move released, description: clean(field(entry, "description"), 4096)
-        rating: rating(entry, "imdbRating"), cast: names(entry, "cast")
-        genres: names(entry, "genres"), director: names(entry, "director")
-        episodes: if kind == "series" { episodes(entry) } else { [] }
+priv fn directors(credits: std.json.DocNode) -> str {
+    let list = credits.get("crew") ?? return ""
+    let found: Vec<str> = []
+    let items = list.elems()
+    while items.next(list) is .Some(entry) {
+        if field(entry, "job") != "Director" { continue }
+        let name = clean(field(entry, "name").replace(",", " "), 96)
+        if !name.is_empty() && !found.contains(name) { found.push(move name) }
+        if found.len() == 6 { break }
+    }
+    std.text.join(found, ", ")
+}
+
+priv fn push_episodes(document: std.json.DocNode, seasons: [u32], mut results: Vec<storage.EpisodeInfo>) {
+    for season in seasons {
+        let entry = document.get("season/$season") ?? continue
+        let list = entry.get("episodes") ?? continue
+        let items = list.elems()
+        while items.next(list) is .Some(item) {
+            let episode = number(item, "episode_number") ?? continue
+            if episode == 0 { continue }
+            let title = clean(field(item, "name"), 512)
+            if title == "Episode $episode" { title = "" }
+            results.push(storage.EpisodeInfo {
+                season, episode, title: move title, description: clean(field(item, "overview"), 4096)
+                released: date(field(item, "air_date")), rating: rating(item, "vote_average")
+            })
+        }
+    }
+}
+
+priv struct Title {
+    id: str
+    label: str
+    poster: str
+    info: storage.OnlineInfo
+}
+
+priv fn read_title(document: std.json.DocNode, series: bool) -> Option<Title> {
+    let id = number(document, "id") ?? return .None
+    if id == 0 { return .None }
+    let released = date(field(document, if series { "first_air_date" } else { "release_date" }))
+    let year = if released.is_empty() { 0u32 } else { std.num.parse_u32(released[0..4]) ?? 0 }
+    let people: Vec<storage.Person> = []
+    let director = ""
+    if document.get("credits") is .Some(credits) {
+        people = cast(credits)
+        if !series { director = directors(credits) }
+    }
+    let poster = field(document, "poster_path")
+    let name = clean(field(document, if series { "name" } else { "title" }), 512)
+    .Some(Title {
+        id: "${if series { "tv" } else { "movie" }}/$id"
+        label: if year == 0 { move name } else { "$name ($year)" }
+        poster: if image_path(poster) { move poster } else { "" }
+        info: storage.OnlineInfo {
+            year, released: move released, description: clean(field(document, "overview"), 4096)
+            rating: rating(document, "vote_average"), genres: names(document, "genres"), director: move director
+            cast: std.text.join(people.map { person => person.name.clone() }, ", "), people: move people
+        }
     })
-}
-
-priv fn metadata(imdb: str, series: bool, deadline: u64) -> DetailsResult needs { std.sys.Process, std.sys.Clock } {
-    if !protocol.imdb_id(imdb) { return .Miss }
-    let kind = if series { "series" } else { "movie" }
-    let reply = remote_get("https://v3-cinemeta.strem.io/meta/$kind/$imdb.json", 4_194_304, deadline) ?? return .Unavailable
-    if reply.is_empty() { return .Miss }
-    read_metadata(reply.view_of(), imdb, kind)
 }

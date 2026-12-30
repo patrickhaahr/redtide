@@ -72,10 +72,8 @@ pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
     }
     if slot_id / ART_BAND == 3 {
         if index >= m.posters.matches.len() { return .None }
-        let imdb = m.posters.matches[index].imdb
-        if !protocol.imdb_id(imdb) { return .None }
-        let encoded = std.num.parse_i64("1${imdb[2..]}") ?? return .None
-        return .Some(-BACKDROP - encoded)
+        let tmdb = m.posters.matches[index].tmdb
+        return if tmdb == 0 { .None } else { .Some(-BACKDROP - tmdb.to_i64()) }
     }
     if index >= m.library.items.len() { return .None }
     let item = m.library.items[index]
@@ -100,10 +98,7 @@ pub fn art_key(id: i64) -> (ArtworkKind, i64) {
 pub fn art_path(id: i64) -> str {
     let (kind, key) = art_key(id)
     match kind {
-        .Candidate => {
-            let encoded = "$key"
-            "/api/posters/preview/tt${encoded[1..]}"
-        }
+        .Candidate => "/api/posters/preview/$key"
         .Portrait => if key == 0 { "/tmdb.webp" } else { "/api/portrait/$key" }
         .Poster => "/api/poster/$key"
         .Backdrop => "/api/backdrop/$key"

@@ -6,7 +6,9 @@ priv fn film_cast(photo: str) -> Vec<Person> {
 
 priv fn credited(photo: str, now: i64) -> OnlineInfo {
     let info = fetched_movie()
-    credit(mut info, film_cast(photo), now)
+    info.people = film_cast(photo)
+    info.cast = "Ada Reed, Ben Sol, Kit Moe"
+    info.fetched = now
     move info
 }
 
@@ -28,16 +30,14 @@ test "every selection of a local cast keeps its names and pairs only the people 
     }
 }
 
-test "credits refresh after five months, survive an outage and replace only a changed photo" {
+test "online titles refresh after five months, survive an outage and replace only a changed photo" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         rescan([film()])?
         let start = 1_800_000_000i64
         let job = pending_lookups(start)?[0]
-        job.imdb = "tt2345678"
         assert save_lookup(job, .Some(matched_poster()), .Some(credited("/ada.jpg", start)), start, .Some(true))?
-        assert list(0)?[0].cast == "Ada Reed, Ben Sol, Kit Moe" && list(0)?[0].portraits == "11,0,13"
-        assert portrait(12)?.is_none()
+        assert list(0)?[0].portraits == "11,0,13" && portrait(12)?.is_none()
         for id in [11i64, 13] {
             let saved = portrait(id)? ?? fail sql.Error.NotFound
             assert saved.bytes.is_empty()
@@ -45,33 +45,55 @@ test "credits refresh after five months, survive an outage and replace only a ch
         }
         save_portrait(11, "/stale.jpg", [9])?
         assert (portrait(11)? ?? fail sql.Error.NotFound).bytes.len() == 3
-        assert pending_lookups(start + CREDITS_REFRESH)?.is_empty()
-        let due = pending_lookups(start + CREDITS_REFRESH + 1)?
-        assert due.len() == 1 && due[0].metadata && !due[0].artwork
-        assert save_lookup(due[0], .None, .Some(fetched_movie()), start + CREDITS_REFRESH + 1, .Some(true))?
-        assert list(0)?[0].portraits == "11,0,13"
-        let later = start + CREDITS_REFRESH + 604802
-        let retry = pending_lookups(later)?
-        assert retry.len() == 1
-        assert save_lookup(retry[0], .None, .Some(credited("/new.jpg", later)), later, .Some(true))?
+        assert pending_lookups(start + REFRESH - 1)?.is_empty()
+        let later = start + REFRESH + 1
+        let due = pending_lookups(later)?
+        assert due.len() == 1 && due[0].metadata && due[0].artwork
+        due[0].artwork = false
+        assert !save_lookup(due[0], .None, .None, later, .Some(true))?
+        assert list(0)?[0].portraits == "11,0,13" && poster(job.subject)?.is_some()
+        let retry = pending_lookups(later + 604801)?
+        assert retry.len() == 1 && retry[0].metadata && retry[0].artwork
+        assert save_lookup(retry[0], .Some(matched_poster()), .Some(credited("/new.jpg", later)), later, .Some(true))?
         assert (portrait(11)? ?? fail sql.Error.NotFound).bytes.is_empty()
         assert (portrait(13)? ?? fail sql.Error.NotFound).bytes.len() == 3
         assert pending_lookups(later + 1)?.is_empty()
     }
 }
 
-test "TMDB people and photos older than six months are gone after a restart while other details stay" {
+test "a chosen TMDB poster renews in place while uploads never age" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let id = populate()?
+        create_session(1, "owner", 0, 100)?
+        let subject = poster_subject(id)? ?? fail sql.Error.NotFound
+        assert edit_poster("owner", subject, .Some(Poster { source: "upload", bytes: [1, 2] }))?
+        assert aging_choices(REFRESH * 3)?.is_empty()
+        assert edit_poster("owner", subject, .Some(picked_poster()))?
+        assert aging_choices(REFRESH - 1)?.is_empty()
+        let due = aging_choices(REFRESH * 2)?
+        assert due.len() == 1 && due[0].title_id == "movie/12" && !due[0].series
+        renew_choice(due[0], Poster { source: "chosen", title_id: "movie/12", bytes: [7] }, REFRESH * 2)?
+        let saved = poster(subject)? ?? fail sql.Error.NotFound
+        assert saved.bytes.len() == 1 && saved.label == "Orbit (2018)" && aging_choices(REFRESH * 2)?.is_empty()
+    }
+}
+
+test "TMDB details, posters and photos older than six months expire but uploads and history stay" {
     provide { std.sys.Clock.Live, sql.sqlite.Memory } {
         for (age, kept) in [(179i64, true), (181, false)] {
             migrate_player()?
             rescan([film()])?
             let saved = std.sys.Clock.wall().ns / 1_000_000_000 - age * 86400
-            let job = Lookup { subject: poster_subject(list(0)?[0].id)? ?? fail sql.Error.NotFound, artwork: false, metadata: true }
-            assert save_lookup(job, .None, .Some(credited("/ada.jpg", saved)), saved, .Some(true))?
-            migrate_player()?
+            let id = list(0)?[0].id
+            assert player_progress(id, 4321, false)?
+            let job = Lookup { subject: poster_subject(id)? ?? fail sql.Error.NotFound, artwork: true, metadata: true, title_id: "movie/23" }
+            assert save_lookup(job, .Some(matched_poster()), .Some(credited("/ada.jpg", saved)), saved, .Some(true))?
+            expire_online()?
             let video = list(0)?[0]
-            assert video.portraits.is_empty() != kept && video.cast.is_empty() != kept
-            assert portrait(11)?.is_some() == kept && video.description == "A distant light."
+            assert video.portraits.is_empty() != kept && video.cast.is_empty() != kept && video.description.is_empty() != kept
+            assert portrait(11)?.is_some() == kept && poster(job.subject)?.is_some() == kept
+            assert player_library()?.items[0].position_ms == 4321
         }
     }
 }

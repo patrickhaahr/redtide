@@ -4,7 +4,7 @@ priv fn poster_announcement(p: PosterEditor) -> str {
     if p.phase is .Pending { job, .. } {
         return match job {
             .Inspect { search: false } => "Loading poster…"
-            .Inspect { search: true } | .Search => "Searching Cinemeta…"
+            .Inspect { search: true } | .Search => "Searching TMDB…"
             .Upload => "Waiting for your image…"
             .Choose(_) => "Saving poster…"
             .Reset => "Restoring default poster…"
@@ -19,15 +19,14 @@ priv fn poster_announcement(p: PosterEditor) -> str {
 priv fn source_description(info: protocol.PosterInfo) -> str {
     let source = match info.source {
         "upload" => "Uploaded image"
-        "chosen" => "Selected on Cinemeta"
+        "chosen" => "Selected on TMDB"
         "auto" => "Automatic match"
         "local" => "Local artwork"
         "frame" if info.automatic => "Video frame · Automatic lookup on"
         "frame" => "Video frame"
         _ => ""
     }
-    let detail = if info.label.is_empty() { info.imdb.clone() } else { info.label.clone() }
-    if detail.is_empty() { source } else { "$source · $detail" }
+    if info.label.is_empty() { source } else { "$source · ${info.label}" }
 }
 
 priv fn current_poster(m: Model, mut v: ui.View<Msg>, width: f32) {
@@ -85,7 +84,7 @@ priv fn poster_grid(m: Model, mut v: ui.View<Msg>, width: f32) {
                 let index = row * cols + col
                 if index >= editor.matches.len() { break }
                 let item = editor.matches[index]
-                let date = if item.year == 0 { item.imdb.clone() } else { "${item.year}" }
+                let date = if item.year == 0 { "Year unknown" } else { "${item.year}" }
                 v.col_ix(index, ui.Box { w: .Fixed(w), gap: 6.0, style: navigation_style(p, mut v) }) { mut v =>
                     v.on_click(.Posters(.Choose(index)))
                     v.describe_click_label("Use poster for ${item.title}, $date")
@@ -116,7 +115,7 @@ priv fn poster_view(m: Model, mut v: ui.View<Msg>, width: f32) {
                 else { "Changes apply to everyone. Use Redtide on the web to upload an image." }
             wrapped_text(mut v, "help", help, (width / 8.2).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
             v.col("online", ui.Box { gap: 10.0 }) { mut v =>
-                settings_heading(p, mut v, "online", "Search Cinemeta")
+                settings_heading(p, mut v, "online", "Search TMDB")
                 settings_text(p, mut v, "hint", "Enter a title or IMDb ID.")
                 v.row("query", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                     search(p, editor.query, mut v, width - 94.0, true)

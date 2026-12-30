@@ -5,7 +5,7 @@ pub struct PosterInfo {
     pub source: str = ""
     pub automatic: bool = false
     pub label: str = ""
-    pub imdb: str = ""
+    pub tmdb: u32 = 0
 }
 
 @derive(std.Json)
@@ -15,7 +15,7 @@ pub struct PosterQuery {
 
 @derive(std.Json)
 pub struct PosterMatch {
-    pub imdb: str
+    pub tmdb: u32
     pub title: str
     pub year: u32 = 0
 }
@@ -28,6 +28,13 @@ pub struct PosterResults {
 pub fn poster_title(title: str) -> str {
     let end = title.find(" · ") ?? title.len
     title[0..end].trim().clone()
+}
+
+pub fn title_id(tmdb: u32, series: bool) -> str { "${if series { "tv" } else { "movie" }}/$tmdb" }
+
+pub fn tmdb_id(title_id: str) -> u32 {
+    let slash = title_id.find("/") ?? return 0
+    std.num.parse_u32(title_id[slash + 1..]) ?? 0
 }
 
 pub fn imdb_id(value: str) -> bool {

@@ -1,24 +1,17 @@
 namespace app
 
-test "candidate art preserves IMDb digits across result lengths and vanishes with the results" {
+test "candidate art names the same title across every TMDB id length and vanishes with the results" {
     let m = signed_in()
-    for width in 0..13u64 {
-        for i in 0..64u64 {
-            let digits = "000000000000${i * 1234567891}"
-            let imdb = "tt${digits[digits.len - width..]}"
-            m.posters.matches.push(protocol.PosterMatch { imdb: imdb.clone(), title: "Film $i" })
-            let slot = art_slot(i, .Candidate)
-            if width < 7 || width > 10 {
-                assert art_id(m, slot).is_none()
-            } else {
-                let .Some(id) = art_id(m, slot) else { assert false; return }
-                assert id < -BACKDROP && art_path(id) == "/api/posters/preview/$imdb"
-                m.posters.matches[i].imdb = "${imdb[0..imdb.len - 1]}x"
-                assert art_id(m, slot).is_none()
-                m.posters.matches[i].imdb = move imdb
-            }
-        }
+    let tmdb = 1u32
+    for length in 1u64..11 {
+        m.posters.matches = [protocol.PosterMatch { tmdb, title: "Film" }, protocol.PosterMatch { tmdb: 0, title: "Broken" }]
+        let .Some(id) = art_id(m, art_slot(0, .Candidate)) else { assert false; return }
+        let (kind, key) = art_key(id)
+        assert kind is .Candidate && key == tmdb.to_i64()
+        assert art_path(id) == "/api/posters/preview/$tmdb" && "$tmdb".len == length
+        assert art_id(m, art_slot(1, .Candidate)).is_none()
         m.posters.matches.clear()
-        for i in 0..64u64 { assert art_id(m, art_slot(i, .Candidate)).is_none() }
+        assert art_id(m, art_slot(0, .Candidate)).is_none()
+        if length < 10 { tmdb *= 10 }
     }
 }

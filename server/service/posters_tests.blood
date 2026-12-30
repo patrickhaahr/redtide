@@ -43,7 +43,7 @@ priv fn change_poster(owner: str, viewer: str) needs { media.Routes, std.sys.Fs,
         assert api(route, viewer).status == 403
         assert api(route, owner, "", "Origin: https://other\r\n").status == 403
     }
-    let invalid = std.json.encode(protocol.PosterMatch { imdb: "tt123x567", title: "Shore" })
+    let invalid = std.json.encode(protocol.PosterMatch { tmdb: 0, title: "Shore" })
     assert api("GET /api/posters/preview/tt123x567", owner).status == 400
     assert api("POST /api/posters/choose/1", owner, invalid).status == 400
     assert api("POST /api/posters/search/1", owner, std.json.encode(protocol.PosterQuery { query: "" })).status == 400

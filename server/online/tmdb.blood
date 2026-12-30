@@ -2,58 +2,140 @@ namespace online
 
 priv const TMDB_TOKEN: str = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiI2NDg3MGNkOThlMjE4NWViMjE0NjNlMTM3ZjEzYThlNSIsIm5iZiI6MTc5ODU5NTY3NS44NDQsInN1YiI6IjZiMzQ2NDViMTU3MDgwZDcxNDZhNWFhNSIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ._h66E23lrN59oA8LeoezMhA9FJosM9B9aZib_zM0vQo"
 priv const TMDB_API: str = "https://api.themoviedb.org/3"
+priv const TMDB_IMAGES: str = "https://image.tmdb.org/t/p"
+priv const SEASONS_PER_REQUEST: u64 = 19
 
-priv fn portrait_path(path: str) -> bool {
-    if path.len < 6 || path.len > 96 || !path.starts_with("/") || !(path.ends_with(".jpg") || path.ends_with(".png")) { return false }
-    for i in 1..path.len - 4 {
-        if !std.text.is_ascii_alnum(path.byte(i)) { return false }
-    }
-    true
+pub struct Candidate {
+    pub item: protocol.PosterMatch
+    original: str = ""
+    poster: str = ""
 }
 
-priv fn read_credits(bytes: [u8]) -> Option<Vec<storage.Person>> {
+pub enum Lookup { Miss, Unavailable, Found(storage.Poster) }
+priv enum Fetch { Miss, Unavailable, Found(Title) }
+
+priv fn read_candidates(bytes: [u8], key: str, series: bool) -> Option<Vec<Candidate>> {
     let document = std.json.Doc.parse_bytes(bytes) ?? return .None
-    let list = document.root().get("cast") ?? return .None
-    let people: Vec<storage.Person> = []
+    let list = document.root().get(key) ?? return .None
+    let found: Vec<Candidate> = []
     let items = list.elems()
     while items.next(list) is .Some(entry) {
-        let id = number(entry, "id") ?? continue
-        let name = clean(field(entry, "name").replace(",", " "), 96)
-        if id == 0 || name.is_empty() || people.any({ other => other.id == id || other.name == name }) { continue }
-        let photo = field(entry, "profile_path")
-        people.push(storage.Person { id, name: move name, photo: if portrait_path(photo) { move photo } else { "" } })
-        if people.len() == 10 { break }
+        let tmdb = number(entry, "id") ?? continue
+        let title = clean(field(entry, if series { "name" } else { "title" }), 512)
+        if tmdb == 0 || title.is_empty() || found.any({ other => other.item.tmdb == tmdb }) { continue }
+        let released = date(field(entry, if series { "first_air_date" } else { "release_date" }))
+        let year = if released.is_empty() { 0u32 } else { std.num.parse_u32(released[0..4]) ?? 0 }
+        let poster = field(entry, "poster_path")
+        found.push(Candidate {
+            item: protocol.PosterMatch { tmdb, title: move title, year }
+            original: clean(field(entry, if series { "original_name" } else { "original_title" }), 512)
+            poster: if image_path(poster) { move poster } else { "" }
+        })
     }
-    .Some(move people)
+    .Some(move found)
 }
 
-priv fn read_series(bytes: [u8]) -> Option<u32> {
-    let document = std.json.Doc.parse_bytes(bytes) ?? return .None
-    let list = document.root().get("tv_results") ?? return .None
-    let items = list.elems()
-    number(items.next(list) ?? return .None, "id")
-}
-
-priv fn credits(imdb: str, series: bool, deadline: u64) -> Option<Vec<storage.Person>> needs { std.sys.Process, std.sys.Clock } {
-    let path = "movie/$imdb"
-    if series {
-        let found = remote_get("$TMDB_API/find/$imdb?external_source=imdb_id", 1_048_576, deadline, "", TMDB_TOKEN) ?? return .None
-        if found.is_empty() { return .Some([]) }
-        let id = read_series(found.view_of()) ?? return .Some([])
-        path = "tv/$id"
+pub fn search(query: str, series: bool, deadline: u64, year: u32 = 0) -> Option<Vec<Candidate>>
+    needs { std.sys.Process, std.sys.Clock } {
+    if !valid_query(query) { return .None }
+    let kind = if series { "tv" } else { "movie" }
+    let direct = protocol.imdb_id(query)
+    let path = "find/$query?external_source=imdb_id"
+    if !direct {
+        let term = ""
+        std.enc.push_percent(mut term, query, .Component)
+        path = "search/$kind?query=$term"
+        if year != 0 { path.push(if series { "&first_air_date_year=$year" } else { "&year=$year" }) }
     }
-    let reply = remote_get("$TMDB_API/$path/credits", 4_194_304, deadline, "", TMDB_TOKEN) ?? return .None
+    let reply = remote_get("$TMDB_API/$path", 1_048_576, deadline, TMDB_TOKEN) ?? return .None
     if reply.is_empty() { return .Some([]) }
-    read_credits(reply.view_of())
+    read_candidates(reply.view_of(), if direct { "${kind}_results" } else { "results" }, series)
+}
+
+priv fn plain_name(title: str) -> str {
+    let name = ""
+    let lower = title.lower()
+    for cp: u32 in lower.chars() {
+        let c = std.text.Char(cp)
+        if std.text.is_alphanumeric(c) { name.push_char(c) }
+    }
+    name
+}
+
+priv fn best_match(title: str, year: u32, results: Vec<Candidate>) -> Option<u32> {
+    let wanted = plain_name(title)
+    if wanted.is_empty() { return .None }
+    let found: Option<u32> = .None
+    for result in results {
+        if year != 0 && result.item.year != year { continue }
+        if plain_name(result.item.title) != wanted && plain_name(result.original) != wanted { continue }
+        if found.is_some() { return .None }
+        found = .Some(result.item.tmdb)
+    }
+    found
+}
+
+priv fn title(title_id: str, series: bool, seasons: [u32], deadline: u64) -> Fetch needs { std.sys.Process, std.sys.Clock } {
+    let path = if series { title_id.clone() } else { "movie/${title_id.strip_prefix("movie/") ?? title_id}" }
+    if series && protocol.imdb_id(title_id) {
+        let matches = search(title_id, true, deadline) ?? return .Unavailable
+        if matches.is_empty() { return .Miss }
+        path = "tv/${matches[0].item.tmdb}"
+    }
+    let result: Option<Title> = .None
+    let episodes: Vec<storage.EpisodeInfo> = []
+    let first = 0u64
+    while first == 0 || first < seasons.len {
+        let end = std.num.min(seasons.len, first + SEASONS_PER_REQUEST)
+        let extra = if first == 0 { "credits" } else { "" }
+        for season in seasons[first..end] {
+            if !extra.is_empty() { extra.push(",") }
+            extra.push("season/$season")
+        }
+        let reply = remote_get("$TMDB_API/$path?append_to_response=$extra", 8_388_608, deadline, TMDB_TOKEN) ?? return .Unavailable
+        if reply.is_empty() { return .Miss }
+        let document = std.json.Doc.parse_bytes(reply.view_of()) ?? return .Unavailable
+        if result.is_none() { result = .Some(read_title(document.root(), series) ?? return .Unavailable) }
+        push_episodes(document.root(), seasons[first..end], mut episodes)
+        first += SEASONS_PER_REQUEST
+    }
+    let found = move result ?? return .Miss
+    found.info.episodes = move episodes
+    .Found(move found)
+}
+
+pub fn download_poster(path: str, move blank: storage.Poster, deadline: u64) -> Lookup
+    needs { std.sys.Process, std.sys.Clock } {
+    if !image_path(path) { return .Miss }
+    let bytes = remote_get("$TMDB_IMAGES/w500$path", 8_388_608, deadline) ?? return .Unavailable
+    if bytes.is_empty() { return .Miss }
+    let webp = previews.poster_image(bytes.view_of(), deadline.saturating_sub(std.sys.Clock.now())) ?? {
+        if std.sys.Clock.now() >= deadline { return .Unavailable }
+        return .Miss
+    }
+    blank.bytes = move webp
+    .Found(move blank)
+}
+
+pub fn choice(item: Candidate, series: bool, deadline: u64) -> Lookup needs { std.sys.Process, std.sys.Clock } {
+    let label = if item.item.year == 0 { item.item.title.clone() } else { "${item.item.title} (${item.item.year})" }
+    let title_id = protocol.title_id(item.item.tmdb, series)
+    download_poster(item.poster, storage.Poster { source: "chosen", label: move label, title_id: move title_id }, deadline)
+}
+
+pub fn valid_query(query: str) -> bool {
+    !query.is_empty() && query.len <= 240 && !query.starts_with("/") && !query.contains("\\")
+        && !query.contains("://") && !query.contains("../")
+        && !query.contains("\n") && !query.contains("\r") && !query.contains("\x00")
 }
 
 pub fn portrait(person: i64, forced: Option<bool>) -> Option<Vec<u8>> needs { sql.Db, std.sys.Process, std.sys.Clock } {
     let saved = storage.portrait(person) ?? .None
     let face = move saved ?? return .None
     if !face.bytes.is_empty() { return .Some(move face.bytes) }
-    if !active(forced) || !portrait_path(face.photo) { return .None }
+    if !active(forced) || !image_path(face.photo) { return .None }
     let deadline = std.sys.Clock.now().saturating_add(10_000_000_000)
-    let bytes = remote_get("https://image.tmdb.org/t/p/w185${face.photo}", 1_048_576, deadline) ?? return .None
+    let bytes = remote_get("$TMDB_IMAGES/w185${face.photo}", 1_048_576, deadline) ?? return .None
     let webp = previews.portrait_image(bytes.view_of(), deadline.saturating_sub(std.sys.Clock.now())) ?? return .None
     storage.save_portrait(person, face.photo, webp) ?? ()
     .Some(move webp)

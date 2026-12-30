@@ -1,5 +1,23 @@
 namespace online
 
+priv fn listed(tmdb: u32, title: str, year: u32, original: str = "") -> Candidate {
+    Candidate { item: protocol.PosterMatch { tmdb, title: title.clone(), year }, original: original.clone() }
+}
+
+test "matching requires exactly one compatible title and year across the catalog date range" {
+    for year in 1888u32..2101 {
+        let name = "Álpha $year"
+        let candidates: Vec<Candidate> = [
+            listed(2, "$name II", year), listed(1, "ÁLPHA-$year", year), listed(3, name, year + 1), listed(5, "Other", year + 3, name)
+        ]
+        assert best_match(name, 0, candidates).is_none() && best_match(name, year + 2, candidates).is_none()
+        assert best_match(name, year, candidates) == .Some(1) && best_match(name, year + 1, candidates) == .Some(3)
+        assert best_match(name, year + 3, candidates) == .Some(5)
+        candidates.push(listed(4, name, year))
+        assert best_match(name, year, candidates).is_none()
+    }
+}
+
 test "every cast size yields at most ten distinct people and drops unsafe photo paths" {
     let photos = ["\"/a1.jpg\"", "null", "\"/../x.jpg\"", "\"/b.svg\"", "\"//host/a.jpg\"", "\"/c2.png\"", "\"/a.jpg?x=1.jpg\""]
     for size in 0u64..32 {
@@ -10,12 +28,38 @@ test "every cast size yields at most ten distinct people and drops unsafe photo 
             entries.push(move entry)
         }
         let data = std.bytes.of_str("{\"cast\":[${std.text.join(entries, ",")}]}")
-        let people = read_credits(data.view_of()) ?? { assert false; return }
+        let document = std.json.Doc.parse_bytes(data.view_of()) ?? { assert false; return }
+        let people = cast(document.root())
         assert people.len() == std.num.min(size, 10)
         for i in 0..people.len() {
             assert people[i].id.to_u64() == i + 1 && people[i].name == "Actor Jr. $i"
             assert people[i].photo.is_empty() == (i % 7 != 0 && i % 7 != 5)
         }
     }
-    assert read_credits(b"<html>").is_none() && read_credits(b"{}").is_none()
+}
+
+test "titles keep valid fields for every rating and season despite malformed siblings" {
+    for tenth in 1u32..101 {
+        let points = "${tenth / 10}.${tenth % 10}"
+        let raw = """
+            {"id":$tenth,"name":"Orbit","title":"Orbit","first_air_date":"2018-02-01","release_date":"2018-03-01","overview":" A  light. ",
+            "poster_path":"/p1.jpg","vote_average":$points,"genres":[null,{"name":"Drama"},{"name":"Drama"},{"name":" Sci-Fi "}],
+            "credits":{"cast":[{"id":1,"name":"Ada"}],"crew":[null,{"job":"Writer","name":"No"},{"job":"Director","name":"Mara"}]},
+            "season/$tenth":{"episodes":[null,{"episode_number":0},{"episode_number":2,"name":"Episode 2"},
+            {"episode_number":1,"name":"Pilot","air_date":"2018-02-01","vote_average":$points}]}}
+        """
+        let data = std.bytes.of_str(raw)
+        let document = std.json.Doc.parse_bytes(data.view_of()) ?? { assert false; return }
+        for series in [false, true] {
+            let found = read_title(document.root(), series) ?? { assert false; return }
+            assert found.id == protocol.title_id(tenth, series) && protocol.tmdb_id(found.id) == tenth
+            assert found.label == "Orbit (2018)" && found.poster == "/p1.jpg" && found.info.rating == "$points/10"
+            assert found.info.genres == "Drama, Sci-Fi" && found.info.cast == "Ada" && found.info.description == "A light."
+            assert found.info.director == if series { "" } else { "Mara" }
+        }
+        let episodes: Vec<storage.EpisodeInfo> = []
+        push_episodes(document.root(), [tenth, tenth + 1], mut episodes)
+        assert episodes.len() == 2 && episodes[0].title.is_empty() && episodes[1].title == "Pilot"
+        assert episodes[1].season == tenth && episodes[1].rating == "$points/10" && episodes[1].released == "2018-02-01"
+    }
 }

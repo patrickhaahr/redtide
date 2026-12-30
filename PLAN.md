@@ -14,7 +14,7 @@ Use Blood for the application, including the browser bridge. Share the UI and pl
 | Subtitles | Auto burns styled and supported bitmap tracks on the server. Client and Server overrides persist per viewer. A failed burn retries once without captions. |
 | Episodes | Season browsing, watched state, manual completion, next episode and optional autoplay |
 | Library | Film and series details, shelves, local NFO fields and artwork, frame extraction, search and optional [metadata plugins](plugins/README.md) |
-| Posters | Optional automatic Cinemeta matching, IMDb ID and title search, browser image uploads and shared corrections with restore |
+| Posters | Optional automatic TMDB matching, IMDb ID and title search, browser image uploads and shared corrections with restore |
 | Delivery | Direct byte ranges, compatible track copying, video size limits, VA-API with software fallback and accurate converted seeks |
 | Operations | Multiple roots, periodic scans, offline folders, device and stream activity, storage totals, verified daily snapshots and restore |
 | Packaging | Native Nix package, NixOS user service and [Docker Compose](deploy/compose.md) for a private x86-64 Linux host |

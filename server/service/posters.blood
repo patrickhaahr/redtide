@@ -43,30 +43,33 @@ priv fn poster_info(subject: storage.PosterSubject, automatic: bool) -> media.Tr
     let data = protocol.PosterInfo { automatic, source: if subject.local { "local" } else { "frame" } }
     if storage.poster(subject)? is .Some(image) {
         data.source = move image.source
-        data.imdb = move image.imdb
+        data.tmdb = protocol.tmdb_id(image.title_id)
         data.label = move image.label
     }
     response(http.Response.json(200, data))
 }
 
-priv fn cached_choice(state: Maintenance, imdb: str) -> Option<storage.Poster> {
+priv fn cached_choice(state: Maintenance, tmdb: u32, kind: str = "") -> Option<storage.Poster> {
     state.choices.with { mut choices =>
         for choice in choices {
-            if choice.imdb == imdb { return .Some(choice.clone()) }
+            if protocol.tmdb_id(choice.title_id) == tmdb && choice.title_id.starts_with(kind) { return .Some(choice.clone()) }
         }
         .None
     }
 }
 
-priv fn load_choice(state: Maintenance, item: protocol.PosterMatch, deadline: u64) -> online.Lookup needs { std.sys.Process, std.sys.Clock } {
-    if cached_choice(state, item.imdb) is .Some(image) { return .Found(move image) }
-    online.download_poster(item.imdb, online.poster_label(item), "chosen", deadline)
+priv fn kind(series: bool) -> str { if series { "tv/" } else { "movie/" } }
+
+priv fn load_choice(state: Maintenance, found: online.Candidate, series: bool, deadline: u64) -> online.Lookup
+    needs { std.sys.Process, std.sys.Clock } {
+    if cached_choice(state, found.item.tmdb, kind(series)) is .Some(image) { return .Found(move image) }
+    online.choice(found, series, deadline)
 }
 
 priv fn search_choices(state: Maintenance, query: str, series: bool) -> media.Transfer
     needs { std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let deadline = std.sys.Clock.now().saturating_add(10_000_000_000)
-    let items = online.poster_search(query, series, deadline) ?? return status(502)
+    let items = online.search(query, series, deadline) ?? return status(502)
     if items.len() > 8 { items.truncate(8) }
     let results: Vec<protocol.PosterMatch> = []
     let failed = false
@@ -76,7 +79,7 @@ priv fn search_choices(state: Maintenance, query: str, series: bool) -> media.Tr
             let batch: Vec<std.tasks.Task<online.Lookup, std.tasks.NoError>> = []
             let end = std.num.min(items.len(), next + 4)
             for i in next..end {
-                let job = fork { load_choice(state, items[i], deadline) }
+                let job = fork { load_choice(state, items[i], series, deadline) }
                 batch.push(move job)
             }
             for task in move batch {
@@ -85,11 +88,11 @@ priv fn search_choices(state: Maintenance, query: str, series: bool) -> media.Tr
                 match move std.tasks.Task.join_ok(move task) {
                     .Found(image) => {
                         state.choices.with { mut choices =>
-                            choices.retain { other => other.imdb != image.imdb }
+                            choices.retain { other => protocol.tmdb_id(other.title_id) != protocol.tmdb_id(image.title_id) }
                             if choices.len() >= 24 { let _ = choices.remove(0) ?? return }
                             choices.push(image.clone())
                         }
-                        results.push(items[index].clone())
+                        results.push(items[index].item.clone())
                     }
                     .Miss => {}
                     .Unavailable => failed = true
@@ -109,9 +112,8 @@ priv fn poster_api(req: http.Request, path: str, digest: str, state: Maintenance
     if req.method() is .Get | .Head {
         let prefix = "/api/posters/preview/"
         if path.starts_with(prefix) {
-            let imdb = path[prefix.len..]
-            if !protocol.imdb_id(imdb) { return status(400) }
-            let image = cached_choice(state, imdb) ?? return status(404)
+            let tmdb = std.num.parse_u32(path[prefix.len..]) ?? return status(400)
+            let image = cached_choice(state, tmdb) ?? return status(404)
             return poster_reply(move image.bytes)
         }
         let id = item_id(path, "/api/posters/") ?? return status(404)
@@ -135,8 +137,8 @@ priv fn poster_api(req: http.Request, path: str, digest: str, state: Maintenance
         }
         .Choose => {
             let item = req.json<protocol.PosterMatch>() ?? return status(400)
-            if !protocol.imdb_id(item.imdb) { return status(400) }
-            .Some(cached_choice(state, item.imdb) ?? return status(410))
+            if item.tmdb == 0 { return status(400) }
+            .Some(cached_choice(state, item.tmdb, kind(subject.series)) ?? return status(410))
         }
         .Upload => {
             let mime = req.header("Content-Type") ?? return status(415)

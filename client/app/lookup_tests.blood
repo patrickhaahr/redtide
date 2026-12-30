@@ -41,7 +41,7 @@ test "an administrator changes automatic lookup, sees a managed setting on refre
     assert s.w.rect_of(toggle).is_none() && s.w.rect_of(online.child("managed")).is_some()
     settings_tap(mut s, root.child("header").child("refresh"))
     settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
-    assert announcement(s.m).contains("Managed by server configuration.") && announcement(s.m).contains("Cinemeta")
+    assert announcement(s.m).contains("Managed by server configuration.") && announcement(s.m).contains("TMDB")
     settings_tap(mut s, root.child("header").child("back"))
     settings_reply(mut s, "/api/library", 200, "{\"username\":\"Ava\",\"items\":[]}")
     assert s.m.session is .Library && s.m.library.items.is_empty()
@@ -56,7 +56,7 @@ test "an administrator can decline once by keyboard and a second session respect
     let admin = "{\"username\":\"Ava\",\"admin\":true,\"lookup_setup\":true,\"items\":[]}"
     let done = "{\"username\":\"Ava\",\"admin\":true,\"items\":[]}"
     settings_reply(mut s, "/api/library", 200, admin)
-    assert announcement(s.m).contains("Cinemeta") && announcement(s.m).contains("MetaHub")
+    assert announcement(s.m).contains("TMDB")
     assert s.w.rect_of(decline).is_some() && s.m.outbox.is_empty()
     s.w.input_with(mut s.m, .Focus { id: decline }, draw, on)
     s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)

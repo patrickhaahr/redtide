@@ -1,0 +1,35 @@
+namespace online
+
+priv fn response(cmd: std.sys.Command, limit: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true
+    }) ?? return .None
+    defer child.abort()
+    let bytes = std.bytes.Bytes.with_capacity(32768)
+    while (child.read_stdout_within(mut bytes, cmd.timeout_ns) ?? return .None) > 0 {
+        if bytes.len() > limit { return .None }
+    }
+    if (child.wait_within(cmd.timeout_ns) ?? return .None) != .Some(.Code { code: 0 }) { return .None }
+    .Some(std.bytes.Bytes.into_vec(move bytes))
+}
+
+priv fn remote_get(url: str, limit: u64, deadline: u64, token: str = "") -> Option<Vec<u8>> needs { std.sys.Process, std.sys.Clock } {
+    let left = deadline.saturating_sub(std.sys.Clock.now())
+    if left < 100_000_000 || std.tasks.scope_cancelled() { return .None }
+    let cmd = std.sys.command("curl")
+    cmd.args = [
+        "--disable", "--silent", "--globoff", "--proto", "=https", "--noproxy", "*",
+        "--connect-timeout", "3", "--max-time", "5", "--max-filesize", "$limit",
+        "--user-agent", "Redtide/1.0", "--write-out", "%{response_code}", "--url", url.clone()
+    ]
+    if !token.is_empty() { cmd.args.append_move(["--header", "Authorization: Bearer $token"]) }
+    cmd.timeout_ns = std.num.min(left, 6_000_000_000)
+    let bytes = response(cmd, limit + 3) ?? return .None
+    if bytes.len() < 3 { return .None }
+    let end = bytes.len() - 3
+    let status = bytes.view_of()[end..]
+    if std.bytes.eq(status, b"404") { return .Some([]) }
+    if !std.bytes.eq(status, b"200") || end == 0 { return .None }
+    bytes.truncate(end)
+    .Some(move bytes)
+}

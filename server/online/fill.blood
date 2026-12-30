@@ -15,50 +15,54 @@ priv fn lookup(move job: storage.Lookup, forced: Option<bool>, notify: (i64, boo
     needs { sql.Db, std.sys.Process, std.sys.Clock } {
     if !active(forced) { return .Stopped }
     let deadline = std.sys.Clock.now().saturating_add(20_000_000_000)
-    let label = ""
-    if !protocol.imdb_id(job.imdb) {
-        let title = job.subject.title.trim()
-        if valid_query(title) && !poster_name(title).is_empty() {
-            let results = poster_search(title, job.subject.series, deadline) ?? return .Unavailable
-            if move best_match(title, job.subject.year, results) is .Some(item) {
-                label = poster_label(item)
-                job.imdb = move item.imdb
-            }
+    let series = job.subject.series
+    if job.title_id.is_empty() {
+        let name = job.subject.title.trim()
+        if valid_query(name) && !plain_name(name).is_empty() {
+            let results = search(name, series, deadline, job.subject.year) ?? return .Unavailable
+            if best_match(name, job.subject.year, results) is .Some(tmdb) { job.title_id = protocol.title_id(tmdb, series) }
         }
-        if !protocol.imdb_id(job.imdb) {
+        if job.title_id.is_empty() {
             let _ = storage.save_lookup(job, .None, .None, now(), forced) ?? return .Stopped
             return .Done
         }
     }
+    if !active(forced) { return .Stopped }
     let info: Option<storage.OnlineInfo> = .None
     let image: Option<storage.Poster> = .None
     let failed = false
-    if job.metadata {
-        if !active(forced) { return .Stopped }
-        match move metadata(job.imdb, job.subject.series, deadline) {
-            .Found(data) => {
-                if active(forced) && move credits(job.imdb, job.subject.series, deadline) is .Some(people) {
-                    storage.credit(mut data, move people, now())
+    match move title(job.title_id, series, job.seasons.view_of(), deadline) {
+        .Found(found) => {
+            job.title_id = move found.id
+            if job.artwork {
+                if !active(forced) { return .Stopped }
+                let blank = storage.Poster { source: "auto", label: move found.label, title_id: job.title_id.clone() }
+                match move download_poster(found.poster, move blank, deadline) {
+                    .Found(data) => image = .Some(move data)
+                    .Miss => {}
+                    .Unavailable => { failed = true; job.artwork = false }
                 }
-                info = .Some(move data)
             }
-            .Miss => {}
-            .Unavailable => { failed = true; job.metadata = false }
+            if job.metadata { info = .Some(move found.info) }
         }
-    }
-    if job.artwork {
-        if !active(forced) { return .Stopped }
-        match move download_poster(job.imdb, label, "auto", deadline) {
-            .Found(data) => image = .Some(move data)
-            .Miss => {}
-            .Unavailable => { failed = true; job.artwork = false }
-        }
+        .Miss => {}
+        .Unavailable => return .Unavailable
     }
     if std.tasks.scope_cancelled() { return .Stopped }
     if (job.artwork || job.metadata) && (storage.save_lookup(job, image, move info, now(), forced) ?? return .Stopped) {
         notify(job.subject.id, image.is_some())
     }
     if failed { .Unavailable } else { .Done }
+}
+
+priv fn refresh_choice(item: storage.Choice, forced: Option<bool>) -> Outcome needs { sql.Db, std.sys.Process, std.sys.Clock } {
+    if !active(forced) { return .Stopped }
+    let deadline = std.sys.Clock.now().saturating_add(20_000_000_000)
+    let .Found(found) = title(item.title_id, item.series, [], deadline) else { return .Unavailable }
+    let blank = storage.Poster { source: "chosen", label: item.label.clone(), title_id: move found.id }
+    let .Found(image) = download_poster(found.poster, move blank, deadline) else { return .Unavailable }
+    storage.renew_choice(item, image, now()) ?? return .Stopped
+    .Done
 }
 
 pub fn fill(requested: std.sync.Atomic<bool>, forced: Option<bool>, notify: (i64, bool) -> ())
@@ -83,6 +87,10 @@ pub fn fill(requested: std.sync.Atomic<bool>, forced: Option<bool>, notify: (i64
                     }
                 }
                 std.tasks.sleep(std.time.millis(if failures == 0 { 700 } else { 5000 })) ?? return
+            }
+            for item in storage.aging_choices(now()) ?? [] {
+                if failures >= 3 || refresh_choice(item, forced) is .Stopped { break }
+                std.tasks.sleep(std.time.millis(700)) ?? return
             }
         }
         std.tasks.sleep(std.time.millis(500)) ?? return

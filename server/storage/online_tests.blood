@@ -29,26 +29,30 @@ test "server accounts and existing desktop folders retain their lookup policy wh
     }
 }
 
-test "upgrading refreshes a complete older match once to add genres without losing what it had" {
+test "upgrading keeps earlier details and posters visible until TMDB replaces both" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         let changes = schema()
-        let _ = sql.migrate(changes.view_of()[0..14])?
+        let _ = sql.migrate(changes.view_of()[0..16])?
         let _ = sql"""
             INSERT INTO media(id, identity, folder_id, path, title) VALUES (7, 'orbit', 1, '/1/Orbit (2018).mp4', 'Orbit (2018)')
         """.exec()?
         assert sql"UPDATE folders SET root = '/media', online = 1, ordinal = 0".exec()? == 1
-        let old = "{\"description\":\"A distant light.\",\"cast\":\"Ada Reed\",\"rating\":\"7.4/10\",\"released\":\"2018-03-01\",\"year\":2018}"
+        let old = "{\"description\":\"A distant light.\",\"cast\":\"Ada Reed\",\"credited\":999000,\"year\":2018}"
+        let _ = sql"INSERT INTO online_metadata VALUES ('movie:7', 'Orbit', 2018, '', 'tt2345678', 999000, 7, $old)".exec()?
         let _ = sql"""
-            INSERT INTO online_metadata VALUES ('movie:7', 'Orbit', 2018, '', 'tt2345678', 999000, 7, $old)
+            INSERT INTO posters VALUES ('movie:7', 0, 'Orbit', 2018, '', 'auto', 'Orbit', 'tt2345678', 999000, X'FFD8FF00D9')
         """.exec()?
         let _ = sql.migrate(changes.view_of())?
-        assert list(0)?[0].cast == "Ada Reed" && list(0)?[0].genres.is_empty()
-        let job = pending_lookups(1_000_001)?[0]
-        assert job.metadata && job.imdb == "tt2345678"
-        assert save_lookup(job, .None, .Some(OnlineInfo { genres: "Drama", director: "Mara Quill" }), 1_000_001, .Some(true))?
-        let video = list(0)?[0]
-        assert video.genres == "Drama" && video.director == "Mara Quill" && video.cast == "Ada Reed" && video.rating == "7.4/10"
-        assert !pending_lookups(1_000_002)?.any({ next => next.metadata })
+        let job = pending_lookups(20_000_000)?[0]
+        assert list(0)?[0].cast == "Ada Reed" && poster(job.subject)?.is_some()
+        assert !save_lookup(job, .None, .None, 20_000_000, .Some(true))?
+        assert list(0)?[0].cast == "Ada Reed" && poster(job.subject)?.is_some()
+        assert job.metadata && job.artwork && job.title_id == "tt2345678"
+        job.title_id = "movie/27"
+        assert save_lookup(job, .Some(matched_poster()), .Some(OnlineInfo { genres: "Drama" }), 20_000_000, .Some(true))?
+        assert list(0)?[0].genres == "Drama" && list(0)?[0].cast.is_empty()
+        let next = pending_lookups(20_604_801)?[0]
+        assert next.metadata && !next.artwork && next.title_id == "movie/27"
     }
 }
 
@@ -72,7 +76,7 @@ test "a version two desktop upgrades offline and retains poster metadata and pla
             migrate_player()?
             assert lookup_choice()? == .Some(false) && !player_library()?.lookup_setup
             let job = pending_lookups(100)?[0]
-            job.imdb = "tt2345678"
+            job.title_id = "tt2345678"
             assert job.artwork && job.metadata
             assert !save_lookup(job, .Some(matched_poster()), .Some(fetched_movie()), 100, .None)?
             assert player_lookup(protocol.LookupToggle { enabled: true })?
@@ -107,7 +111,11 @@ test "version twelve preserves admin selections and viewer histories when fillin
             let id = populate()?
             create_session(1, "owner", 0, 100)?
             let subject = poster_subject(id)? ?? fail sql.Error.NotFound
-            assert edit_poster("owner", subject, .Some(picked_poster()))?
+            let image = picked_poster()
+            let _ = sql"""
+                INSERT INTO posters(subject, manual, title, year, requested_imdb, source, label, imdb, checked, bytes)
+                VALUES (${subject.key}, 1, ${subject.title}, ${subject.year}, '', 'chosen', ${image.label}, 'tt1234567', 1, ${image.bytes})
+            """.exec()?
             id
         }
         provide { sql.sqlite.Open(db, .{}) } {
@@ -141,7 +149,7 @@ test "lookup writes recheck the switch and file identity and never replace sidec
         rescan([File { details: std.json.encode(local), ..film() }])?
         assert !save_lookup(initial, .Some(matched_poster()), .Some(fetched_movie()), 2, .None)?
         let job = pending_lookups(2)?[0]
-        assert job.imdb == "tt2345678" && job.subject.id == id
+        assert job.title_id == "tt2345678" && job.subject.id == id
         assert edit_poster("owner", job.subject, .Some(picked_poster()))?
         assert save_lookup(job, .Some(matched_poster()), .Some(fetched_movie()), 3, .None)?
         let merged = list(1)?[0]
@@ -154,7 +162,7 @@ test "lookup writes recheck the switch and file identity and never replace sidec
         local.imdb = "tt1234567"
         rescan([File { details: std.json.encode(local), ..film() }])?
         let changed = pending_lookups(5)?[0]
-        assert !changed.artwork && changed.metadata && changed.imdb == "tt1234567"
+        assert !changed.artwork && changed.metadata && changed.title_id == "tt1234567"
         assert list(1)?[0].cast.is_empty() && !save_lookup(job, .None, .Some(fetched_movie()), 5, .None)?
         local.cast = "My actor"
         local.genres = "Romance"
@@ -174,7 +182,7 @@ test "a series uses one cached match, preserves episode names and retries only m
         }
         rescan([a.clone(), b.clone()])?
         let pending = pending_lookups(2)?
-        assert pending.len() == 1 && pending[0].imdb == "tt2345678"
+        assert pending.len() == 1 && pending[0].title_id == "tt2345678"
         let job = pending[0].clone()
         let series = OnlineInfo {
             description: "Series overview.", cast: "Ada Reed", genres: "Mystery", rating: "7.3/10", year: 2018
@@ -190,7 +198,7 @@ test "a series uses one cached match, preserves episode names and retries only m
         assert videos[0].rating == "7.3/10" && videos[1].title == "Local title" && videos[1].rating == "8.0/10"
         assert videos[1].description == "Local synopsis." && videos[1].cast == "Ada Reed"
         let cover = pending_lookups(3)?[0]
-        assert !cover.metadata && cover.artwork && cover.imdb == "tt2345678"
+        assert !cover.metadata && cover.artwork && cover.title_id == "tt2345678"
         assert !save_lookup(cover, .None, .None, 3, .Some(true))?
         assert pending_lookups(604802)?.is_empty()
         let retry = pending_lookups(604803)?[0]
@@ -202,49 +210,49 @@ test "a series uses one cached match, preserves episode names and retries only m
     }
 }
 
-test "new episodes trigger a gap check immediately and an incomplete refresh keeps the good details offline" {
+test "new episodes trigger a gap check immediately and a miss keeps the good details offline" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let one = File { path: "shows/Orbit/S01E01.mp4", identity: "one", title: "S01E01" }
         let two = File { path: "shows/Orbit/S01E02.mp4", identity: "two", title: "S01E02" }
         rescan([one.clone()])?
         let first = pending_lookups(10)?[0]
-        first.imdb = "tt2345678"
+        first.title_id = "tt2345678"
         let pilot = EpisodeInfo { season: 1, episode: 1, title: "Pilot", description: "First contact." }
         let series = OnlineInfo {
-            description: "A series.", year: 2018, cast: "Ada Reed", genres: "Mystery", rating: "7.4/10", episodes: [pilot]
+            description: "A series.", year: 2018, cast: "Ada Reed", genres: "Mystery", rating: "7.4/10", episodes: [pilot.clone()]
         }
         assert save_lookup(first, .Some(matched_poster()), .Some(series), 10, .Some(true))?
         assert pending_lookups(11)?.is_empty()
         rescan([one, two])?
         let added = pending_lookups(12)?
-        assert added.len() == 1 && added[0].metadata && !added[0].artwork && added[0].imdb == "tt2345678"
+        assert added.len() == 1 && added[0].metadata && !added[0].artwork && added[0].title_id == "tt2345678"
         let _ = save_lookup(added[0], .None, .None, 12, .Some(true))?
         assert pending_lookups(604811)?.is_empty()
         assert list(0)?[0].title == "Pilot" && list(0)?[0].cast == "Ada Reed"
         let expired = pending_lookups(604812)?
         assert expired.len() == 1 && expired[0].metadata && !expired[0].artwork
         let next = EpisodeInfo { season: 1, episode: 2, title: "Arrival", description: "The visitors." }
-        assert save_lookup(expired[0], .None, .Some(OnlineInfo { episodes: [next] }), 604813, .Some(true))?
+        assert save_lookup(expired[0], .None, .Some(OnlineInfo { cast: "Ada Reed", genres: "Mystery", rating: "7.5/10", description: "A series.", year: 2018, episodes: [pilot, next] }), 604813, .Some(true))?
         let videos = list(0)?
         assert videos[0].title == "Pilot" && videos[1].title == "Arrival" && videos[1].cast == "Ada Reed"
         assert pending_lookups(2000000)?.is_empty()
     }
 }
 
-test "partial movie matches retry after a week without re-downloading a poster or discarding a plot" {
+test "partial movie matches retry after a week without re-downloading a poster" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         rescan([film()])?
         let job = pending_lookups(1)?[0]
-        job.imdb = "tt2345678"
+        job.title_id = "tt2345678"
         let movie = fetched_movie()
         movie.rating = ""
         assert save_lookup(job, .Some(matched_poster()), .Some(movie), 1, .Some(true))?
         assert pending_lookups(604800)?.is_empty()
         let retry = pending_lookups(604801)?
         assert retry.len() == 1 && retry[0].metadata && !retry[0].artwork
-        assert save_lookup(retry[0], .None, .Some(OnlineInfo { rating: "8.0/10" }), 604802, .Some(true))?
+        assert save_lookup(retry[0], .None, .Some(OnlineInfo { rating: "8.0/10", ..fetched_movie() }), 604802, .Some(true))?
         let video = list(0)?[0]
         assert video.rating == "8.0/10" && video.description == "A distant light." && video.year == 2018
         assert pending_lookups(2000000)?.is_empty()

@@ -14,11 +14,11 @@ priv fn auto_poster(subject: PosterSubject, value: Option<Poster>, now: i64) nee
 }
 
 priv fn picked_poster() -> Poster {
-    Poster { source: "chosen", label: "Orbit (2018)", imdb: "tt1234567", bytes: [255, 216, 255, 0, 217] }
+    Poster { source: "chosen", label: "Orbit (2018)", title_id: "movie/12", bytes: [255, 216, 255, 0, 217] }
 }
 
 priv fn matched_poster() -> Poster {
-    Poster { source: "auto", label: "Orbit", imdb: "tt2345678", bytes: [255, 216, 255, 1, 217] }
+    Poster { source: "auto", label: "Orbit", title_id: "movie/23", bytes: [255, 216, 255, 1, 217] }
 }
 
 test "poster overrides follow the exact series when the active episode changes and recheck the session on writes" {
@@ -53,7 +53,7 @@ test "poster overrides follow the exact series when the active episode changes a
         let next = poster_subject(active)? ?? fail sql.Error.NotFound
         assert next.id != first.id && next.key == first.key && next.year == 2018
         let selected = poster(next)? ?? fail sql.Error.NotFound
-        assert selected.source == "chosen" && selected.label == "Orbit (2018)" && selected.imdb == "tt1234567"
+        assert selected.source == "chosen" && selected.label == "Orbit (2018)" && selected.title_id == "movie/12"
         assert selected.bytes == picked_poster().bytes
         let missing = missing_posters(1)?
         assert missing.len() == 1 && missing[0].title == "orbit"
@@ -225,9 +225,9 @@ test "version eleven keeps both poster layers and a late conversion cannot overw
             assert (poster(subject)? ?? fail sql.Error.NotFound).bytes == upload.bytes
             assert edit_poster("owner", subject, .None)?
             let original = poster(subject)? ?? fail sql.Error.NotFound
-            assert original.label == "Original" && original.imdb == "tt2345678" && original.bytes == replacement
-            assert sql"SELECT checked FROM posters WHERE manual = 0 AND length(bytes) > 0".scalar<i64>()? == 42
-            assert sql"SELECT checked FROM posters WHERE length(bytes) = 0".scalar<i64>()? == 44
+            assert original.label == "Original" && original.title_id == "tt2345678" && original.bytes == replacement
+            assert sql"SELECT checked FROM posters WHERE manual = 0 AND length(bytes) > 0".scalar<i64>()? == 0
+            assert sql"SELECT checked FROM posters WHERE length(bytes) = 0".scalar<i64>()? == 0
             assert next_jpeg(0)?.is_none()
         }
         provide { sql.sqlite.Open("${db}.v11.bak", .{}) } {

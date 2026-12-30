@@ -1,7 +1,7 @@
 namespace app
 
 priv const MANAGED: str = "Managed by server configuration."
-priv const LOOKUP_HELP: str = "Redtide sends the title or IMDb ID to Cinemeta for missing details. MetaHub gets the ID for posters and TMDB for cast."
+priv const LOOKUP_HELP: str = "Redtide sends the title and year or IMDb ID to TMDB for missing details, posters and cast."
 
 priv fn lookup_label(enabled: bool) -> str {
     if enabled { "Posters and metadata · On" } else { "Posters and metadata · Off" }

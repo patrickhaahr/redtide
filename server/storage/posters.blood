@@ -41,7 +41,7 @@ pub struct PosterSubject {
 pub struct Poster {
     pub source: str
     pub label: str = ""
-    pub imdb: str = ""
+    pub title_id: str = ""
     pub bytes: Vec<u8> = []
 }
 
@@ -131,7 +131,7 @@ pub fn poster_subject(id: i64) -> Option<PosterSubject> needs { sql.Db } fails {
 
 pub fn poster(subject: PosterSubject) -> Option<Poster> needs { sql.Db } fails { sql.Error } {
     sql"""
-        SELECT source, label, imdb, bytes FROM posters WHERE subject = ${subject.key} AND length(bytes) > 0
+        SELECT source, label, title_id, bytes FROM posters WHERE subject = ${subject.key} AND length(bytes) > 0
         AND (manual OR (NOT ${subject.local} AND title = ${subject.title}
             AND (year = ${subject.year} OR ${subject.series && subject.year == 0})
             AND (requested_imdb = ${subject.imdb} OR ${subject.series && subject.imdb.is_empty()})))
@@ -142,9 +142,9 @@ pub fn poster(subject: PosterSubject) -> Option<Poster> needs { sql.Db } fails {
 priv fn store_poster(tx: sql.Tx, subject: PosterSubject, value: Poster, manual: bool, now: i64)
     needs { sql.Db } fails { sql.Error } {
     let _ = tx.exec(sql"""
-        INSERT OR REPLACE INTO posters(subject, manual, title, year, requested_imdb, source, label, imdb, checked, bytes)
+        INSERT OR REPLACE INTO posters(subject, manual, title, year, requested_imdb, source, label, title_id, checked, bytes)
         VALUES (${subject.key}, $manual, ${subject.title}, ${subject.year}, ${subject.imdb},
-                ${value.source}, ${value.label}, ${value.imdb}, $now, ${value.bytes})
+                ${value.source}, ${value.label}, ${value.title_id}, $now, ${value.bytes})
     """)?
 }
 

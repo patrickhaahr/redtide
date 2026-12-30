@@ -1,7 +1,5 @@
 namespace storage
 
-priv const CREDITS_REFRESH: i64 = 150 * 86400
-
 priv fn people_schema() -> str {
     """
         CREATE TABLE portraits (
@@ -26,14 +24,6 @@ pub struct Portrait {
     pub photo: str
     pub bytes: Vec<u8>
 }
-
-pub fn credit(mut info: OnlineInfo, move people: Vec<Person>, now: i64) {
-    if !people.is_empty() { info.cast = std.text.join(people.map { person => person.name.clone() }, ", ") }
-    info.people = move people
-    info.credited = now
-}
-
-priv fn credits_due(info: OnlineInfo, now: i64) -> bool { info.credited < now - CREDITS_REFRESH }
 
 priv fn portraits(cast: str, people: Vec<Person>) -> str {
     let ids: Vec<str> = []
@@ -62,13 +52,4 @@ pub fn portrait(person: i64) -> Option<Portrait> needs { sql.Db } fails { sql.Er
 
 pub fn save_portrait(person: i64, photo: str, bytes: Vec<u8>) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE portraits SET bytes = $bytes WHERE person = $person AND photo = $photo".exec()?
-}
-
-priv fn expire_people() needs { sql.Db } fails { sql.Error } {
-    let _ = sql"DELETE FROM portraits WHERE checked < unixepoch() - 180 * 86400".exec()?
-    let _ = sql"""
-        UPDATE online_metadata SET details = json_remove(details, '$.people', '$.cast', '$.credited')
-        WHERE details != '' AND json_extract(details, '$.credited') > 0
-            AND json_extract(details, '$.credited') < unixepoch() - 180 * 86400
-    """.exec()?
 }

@@ -1,0 +1,54 @@
+namespace storage
+
+priv const REFRESH: i64 = 150 * 86400
+priv const EXPIRY: i64 = 180 * 86400
+
+priv fn tmdb_schema() -> str {
+    """
+        ALTER TABLE posters RENAME COLUMN imdb TO title_id;
+        ALTER TABLE online_metadata RENAME COLUMN imdb TO title_id;
+        UPDATE posters SET checked = 0 WHERE NOT manual;
+        UPDATE online_metadata SET checked = 0;
+    """
+}
+
+priv fn keep_earlier_poster(tx: sql.Tx, subject: PosterSubject, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    tx.exec(sql"""
+        UPDATE posters SET checked = $now
+        WHERE subject = ${subject.key} AND NOT manual AND title = ${subject.title} AND year = ${subject.year}
+            AND requested_imdb = ${subject.imdb} AND length(bytes) > 0 AND instr(title_id, '/') = 0
+    """)? > 0
+}
+
+@derive(sql.Row)
+pub struct Choice {
+    subject: str
+    pub series: bool
+    pub title_id: str
+    pub label: str
+}
+
+pub fn aging_choices(now: i64) -> Vec<Choice> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT subject, substr(subject, 1, 7) = 'series:' AS series, title_id, label FROM posters
+        WHERE source = 'chosen' AND title_id != '' AND checked < $now - $REFRESH ORDER BY checked
+    """.query_as<Choice>()?
+}
+
+pub fn renew_choice(item: Choice, image: Poster, now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        UPDATE posters SET bytes = ${image.bytes}, title_id = ${image.title_id}, checked = $now
+        WHERE subject = ${item.subject} AND source = 'chosen' AND title_id = ${item.title_id}
+    """.exec()?
+}
+
+pub fn expire_online() needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM portraits WHERE checked < unixepoch() - $EXPIRY".exec()?
+    let _ = sql"""
+        DELETE FROM posters WHERE instr(title_id, '/') > 0 AND length(bytes) > 0 AND checked < unixepoch() - $EXPIRY
+    """.exec()?
+    let _ = sql"""
+        DELETE FROM online_metadata WHERE details != '' AND json_extract(details, '$.fetched') > 0
+            AND json_extract(details, '$.fetched') < unixepoch() - $EXPIRY
+    """.exec()?
+}
