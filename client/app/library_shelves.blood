@@ -9,6 +9,8 @@ priv fn collection_name(filter: Filter) -> str {
     }
 }
 
+priv const CAPTION_H: f32 = 48.0
+
 priv fn card_subtitle(item: protocol.Video, tile: Tile) -> str {
     if !item.available { return "Offline" }
     if tile.episodes != 0 {
@@ -53,6 +55,10 @@ priv fn card(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32, landscape: b
         }
         if tile.watched > 0 && tile.episodes != 0 {
             position_line(p, mut v, width, tile.watched, tile.episodes)
+        }
+        if m.remote {
+            v.spacer("details", .Fixed(width), .Fixed(CAPTION_H))
+            return
         }
         v.col("details", ui.Box {
             gap: 3.0, pad: ui.Insets { left: 2.0, right: 2.0, top: 0.0, bottom: 6.0 }
@@ -117,7 +123,7 @@ priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, name: str, open: 
     let page = std.num.min(row_items.page, total - 1)
     v.col_ix(row.to_u64(), ui.Box { gap: 8.0 }) { mut v =>
         v.row("section", ui.Box { align: .Center, gap: if content < 540.0 { 4.0 } else { 14.0 } }) { mut v =>
-            v.row("all", ui.Box { h: .Fixed(44.0), align: .Center, gap: 4.0, style: navigation_style(p, mut v) }) { mut v =>
+            v.row("all", ui.Box { w: if m.remote { .Hug } else { .Fill }, h: .Fixed(44.0), align: .Center, gap: 4.0, style: navigation_style(p, mut v) }) { mut v =>
                 v.on_click(open.clone())
                 v.describe_click_label("$name, view all")
                 let size: f32 = if content < 335.0 { 16.0 } else if content < 400.0 { 17.0 } else { 22.0 }
@@ -126,6 +132,7 @@ priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, name: str, open: 
                 v.describe_heading()
                 icon(mut v, .Right, p.accent)
             }
+            if m.remote { v.space() }
             if total > 1 {
                 if page > 0 {
                     navigation_icon(p, mut v, "prev", "Previous in $name", .Left, .Shelf { row, page: page - 1 })

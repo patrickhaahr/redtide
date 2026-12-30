@@ -32,6 +32,7 @@ struct State {
     repeated_art: Vec<(i64, u32)> = []
     recent_art: Vec<i64> = []
     page_art: Vec<i64> = []
+    shown: Vec<Shown> = []
     loading_art: Vec<i64> = []
     art_epoch: u32 = 0
     width: f64 = 0.0
@@ -159,6 +160,7 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     js.set(controls, c"onsubmit", s.listener)
     let navigator = js.global(c"navigator")
     s.remote_control = js.read_text(navigator, c"userAgent").contains("Web0S")
+    s.model.remote = s.remote_control
     if s.remote_control {
         let root = js.get(doc, c"documentElement")
         js.set_text(root, c"className", "remote")
@@ -253,7 +255,9 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
                 if event == "load" || event == "error" {
                     let target = js.get(data, c"target")
                     if js.read_text(target, c"tagName") == "IMG" {
-                        return image_result(mut s, mut js, target, event == "load")
+                        image_result(mut s, mut js, target, event == "load")
+                        if s.remote_control { lift(mut s, mut js) }
+                        return
                     }
                 }
                 leaving = input(mut s, mut js, event, data)
@@ -280,11 +284,17 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
     if leaving { return }
     record_history(mut s, mut js)
     if std.mem.replace(mut s.stale, false) {
+        let delta = if s.remote_control { glide(mut s) } else { 0.0 }
+        if delta != 0.0 { leave_trail(s, mut js, delta) }
         paint(mut js, s.surface, s.renderer, s.width, s.height, s.scale)
+        if s.remote_control { pin_header(mut s, mut js, delta) }
         presentation(mut s, mut js)
-        controls(mut s, mut js, focus)
+        controls(mut s, mut js, focus, delta)
+        slide(s, mut js, delta)
+        turn_page(mut s, mut js)
     }
     walk(mut s, mut js)
+    if s.remote_control { lift(mut s, mut js) }
     sync_scroll(mut s, mut js, kind == SCROLLED)
     schedule(mut s, mut js, handle, rotation)
 }

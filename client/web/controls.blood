@@ -93,11 +93,11 @@ fn operable(node: ui.engine.A11yNode, dialog: bool) -> bool {
     toggles(node) || node.role == ui.engine.Role.TextField.raw() || node.role == ui.engine.Role.Button.raw()
 }
 
-fn controls(mut s: State, mut js: browser.Scope, last_focus: ui.Id) needs { browser.Host } {
+fn controls(mut s: State, mut js: browser.Scope, last_focus: ui.Id, delta: f32) needs { browser.Host } {
     let notice = js.element("notice")
     let text = app.announcement(s.model)
     if js.read_text(notice, c"textContent") != text { js.set_text(notice, c"textContent", text) }
-    artwork(mut s, mut js)
+    artwork(mut s, mut js, delta)
     if s.playback.current() is .Some((video, _)) {
         if s.surface.win.surface(1) is .Some(slot) && slot.visible {
             let frame = slot.rect
@@ -215,15 +215,19 @@ priv fn scroll(mut s: State, x: f32, y: f32, dy: f32) {
     s.surface.win.input_with(mut s.model, .Wheel { x, y, dy }, app.draw, app.on)
 }
 
-priv fn scroll_center(win: ui.Scene<app.Msg>) -> Option<(f32, f32)> {
+fn scroll_area(win: ui.Scene<app.Msg>) -> Option<ui.Rect> {
     let view = win.slab
-    let center: Option<(f32, f32)> = .None
+    let area: Option<ui.Rect> = .None
     for i in 0..view.v.decl.len() {
         if !(view.v.decl.kind[i] is .Scroll) { continue }
-        let r = view.shown.presented[i]
-        center = .Some((r.x + r.w * 0.5, r.y + r.h * 0.5))
+        area = .Some(view.shown.presented[i])
     }
-    center
+    area
+}
+
+priv fn scroll_center(win: ui.Scene<app.Msg>) -> Option<(f32, f32)> {
+    let r = scroll_area(win) ?? return .None
+    .Some((r.x + r.w * 0.5, r.y + r.h * 0.5))
 }
 
 fn scroll_grid(mut s: State, delta: f32) {
@@ -233,14 +237,15 @@ fn scroll_grid(mut s: State, delta: f32) {
 
 @derive(Copy)
 struct Scroll {
+    list: u64 = 0
     top: f32 = 0.0
     limit: f32 = 0.0
 }
 
-priv fn scroll_position(win: ui.Scene<app.Msg>) -> Scroll {
+fn scroll_position(win: ui.Scene<app.Msg>) -> Scroll {
     let .Some((x, y)) = scroll_center(win) else { return Scroll {} }
     let .Some(range) = win.scroll_range(x, y) else { return Scroll {} }
-    Scroll { top: win.eph.scroll_of(ui.Id { bits: range.key }), limit: range.most }
+    Scroll { list: range.key, top: win.eph.scroll_of(ui.Id { bits: range.key }), limit: range.most }
 }
 
 fn touch_scroll(mut s: State, top: f32) -> bool {

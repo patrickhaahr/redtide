@@ -1,0 +1,187 @@
+namespace web
+
+@derive(Copy)
+struct Shown {
+    id: i64
+    turn: u32
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+@derive(Copy)
+struct Turn {
+    y: f32
+    from: f32
+}
+
+priv const TURN_PX: f32 = 160.0
+
+fn image_name(shown: Shown) -> str {
+    if shown.turn == 0 { "art-${shown.id}" } else { "copy-${shown.id}-${shown.turn - 1}" }
+}
+
+fn glide(mut s: State) -> f32 {
+    let before = s.remote.reel
+    s.remote.reel = if app.dialog_open(s.model) || !(s.playback is .Idle) { Scroll {} } else { scroll_position(s.surface.win) }
+    if before.list == 0 || before.list != s.remote.reel.list { return 0.0 }
+    let area = scroll_area(s.surface.win) ?? return 0.0
+    std.num.clamp(s.remote.reel.top - before.top, -area.h, area.h)
+}
+
+priv fn strip(s: State, mut js: browser.Scope, id: str, from: f32, height: f32, top: f32) needs { browser.Host } {
+    let canvas = js.element(id)
+    let width = s.width * s.scale
+    let pixels = height.to_f64() * s.scale
+    js.set_number(canvas, c"width", width)
+    js.set_number(canvas, c"height", pixels)
+    js.place(canvas, 0.0, top, s.width.to_f32(), height)
+    let kind = js.text("2d")
+    let ink = js.call(canvas, c"getContext", [kind])
+    let zero = js.number(0.0)
+    let lift = js.number(from.to_f64() * -s.scale)
+    for layer in ["back", "labels"] {
+        let source = js.element(layer)
+        let _ = js.call(ink, c"drawImage", [source, zero, lift])
+    }
+    js.set(canvas, c"hidden", browser.FALSE)
+}
+
+fn leave_trail(s: State, mut js: browser.Scope, delta: f32) needs { browser.Host } {
+    let area = scroll_area(s.surface.win) ?? return
+    let height = delta.abs() + 1.0
+    let from = if delta > 0.0 { area.y } else { area.y + area.h - height }
+    strip(s, mut js, "trail", from, height, if delta > 0.0 { area.y - delta } else { area.y + area.h - 1.0 })
+}
+
+fn carry(mut s: State, mut js: browser.Scope, before: Vec<Shown>, delta: f32) needs { browser.Host } {
+    for shown in before {
+        if shown.turn != 0 || s.art.contains(shown.id) { continue }
+        let img = js.element(image_name(shown))
+        if img == browser.NULL { continue }
+        js.place(img, shown.x, shown.y - delta, shown.w, shown.h)
+        s.remote.leaving.push(shown.id)
+    }
+}
+
+fn pin_header(mut s: State, mut js: browser.Scope, delta: f32) needs { browser.Host } {
+    let list = s.remote.reel.list
+    let top = if scroll_area(s.surface.win) is .Some(area) { area.y } else { 0.0 }
+    let pinned = std.mem.replace(mut s.remote.pinned, if top >= 1.0 { list } else { 0u64 })
+    if s.remote.pinned != 0 {
+        if delta == 0.0 || pinned != list { strip(s, mut js, "crown", 0.0, top, 0.0) }
+        return
+    }
+    if pinned == 0 { return }
+    let crown = js.element("crown")
+    js.set(crown, c"hidden", browser.TRUE)
+}
+
+priv fn animate(mut js: browser.Scope, el: browser.Value, name: std.ffi.CStr, from: str, to: str, ms: f64) needs { browser.Host } {
+    let first = js.object()
+    js.set_text(first, name, from)
+    let last = js.object()
+    js.set_text(last, name, to)
+    let array = js.global(c"Array")
+    let frames = js.call(array, c"of", [first, last])
+    let options = js.object()
+    js.set_number(options, c"duration", ms)
+    js.set_text(options, c"easing", "cubic-bezier(0.22, 0.8, 0.28, 1)")
+    let _ = js.call(el, c"animate", [frames, options])
+}
+
+priv fn offset(mut js: browser.Scope, el: browser.Value) -> f32 needs { browser.Host } {
+    let window = js.global(c"window")
+    let style = js.call(window, c"getComputedStyle", [el])
+    let parts = js.read_text(style, c"transform").split(",")
+    if parts.len() != 6 { return 0.0 }
+    let last = js.text(parts[5].trim())
+    let value = js.call(window, c"parseFloat", [last])
+    js.as_number(value).to_f32()
+}
+
+fn slide(s: State, mut js: browser.Scope, delta: f32) needs { browser.Host } {
+    if delta == 0.0 || s.reduced { return }
+    let reel = js.element("reel")
+    let limit = s.height.to_f32()
+    let start = std.num.clamp(offset(mut js, reel) + delta, -limit, limit)
+    animate(mut js, reel, c"transform", "translateY(${start}px)", "translateY(0px)", 320.0)
+    let trail = js.element("trail")
+    animate(mut js, trail, c"opacity", "1", "1", 320.0)
+    let area = scroll_area(s.surface.win) ?? return
+    if s.remote.last.y < area.y { return }
+    let doc = js.global(c"document")
+    let active = js.get(doc, c"activeElement")
+    animate(mut js, active, c"transform", "translateY(${start}px)", "translateY(0px)", 320.0)
+}
+
+fn turn_page(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    let .Some(turn) = std.mem.replace(mut s.remote.turn, .None) else { return }
+    if s.reduced { return }
+    for shown in s.shown {
+        if (shown.y - turn.y).abs() > 2.0 { continue }
+        let img = js.element(image_name(shown))
+        animate(mut js, img, c"transform", "translateX(${turn.from}px)", "translateX(0px)", 280.0)
+        animate(mut js, img, c"opacity", "0", "1", 200.0)
+    }
+}
+
+priv fn drop(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    if s.remote.lifted.is_empty() { return }
+    let img = js.element(s.remote.lifted)
+    s.remote.lifted = ""
+    let caption = js.element("caption")
+    js.set(caption, c"hidden", browser.TRUE)
+    if img == browser.NULL { return }
+    js.set_text(img, c"className", "")
+    let style = js.get(img, c"style")
+    js.set_text(style, c"transform", "")
+}
+
+fn caption(label: str) -> Option<(str, str)> {
+    let rest = label.strip_prefix("Open ") ?? label.strip_prefix("Resume ") ?? return .None
+    let parts = rest.rsplit_once(", ") ?? return .None
+    .Some((parts.before.clone(), parts.after.clone()))
+}
+
+priv fn describe(mut js: browser.Scope, shown: Shown, growth: f32, label: str) needs { browser.Host } {
+    let (title, detail) = caption(label) ?? return
+    let box = js.element("caption")
+    let name = js.element("caption-title")
+    let info = js.element("caption-detail")
+    let fresh = js.get(box, c"hidden") == browser.TRUE || js.read_text(name, c"textContent") != title
+    js.set_text(name, c"textContent", title)
+    js.set_text(info, c"textContent", detail)
+    let room = shown.w * 0.12
+    js.place(box, shown.x - room, shown.y + shown.h * (1.0 + growth) * 0.5 + shown.h * 0.5 + 6.0, shown.w + room * 2.0, 44.0)
+    js.set(box, c"hidden", browser.FALSE)
+    if fresh { animate(mut js, box, c"opacity", "0", "1", 180.0) }
+}
+
+fn lift(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    let doc = js.global(c"document")
+    let active = js.get(doc, c"activeElement")
+    let id = target_id(mut js, active)
+    for node in s.surface.controls {
+        if id == 0 || node.id != id { continue }
+        for shown in s.shown {
+            let x = shown.x + shown.w * 0.5
+            let y = shown.y + shown.h * 0.5
+            if x < node.x || x > node.x + node.w || y < node.y || y > node.y + node.h { continue }
+            let key = image_name(shown)
+            let img = js.element(key)
+            if img == browser.NULL || js.get(img, c"hidden") == browser.TRUE { break }
+            if s.remote.lifted != key { drop(mut s, mut js) }
+            let growth = std.num.min(0.09, 24.0 / shown.w)
+            let style = js.get(img, c"style")
+            js.set_text(img, c"className", "lifted")
+            js.set_text(style, c"transform", "scale(${1.0 + growth})")
+            js.set_text(active, c"className", "lifted")
+            s.remote.lifted = move key
+            if (node.w - shown.w).abs() < 1.0 { describe(mut js, shown, growth, name(s.surface, node)) }
+            return
+        }
+    }
+    drop(mut s, mut js)
+}

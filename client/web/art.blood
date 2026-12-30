@@ -137,9 +137,13 @@ priv fn refresh_images(mut ids: Vec<i64>, model: app.Model, epoch: u32, mut js: 
     }
 }
 
-fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+fn artwork(mut s: State, mut js: browser.Scope, delta: f32) needs { browser.Host } {
+    for id in std.mem.take(mut s.remote.leaving) {
+        let img = js.element("art-$id")
+        if img != browser.NULL { js.set(img, c"hidden", browser.TRUE) }
+    }
     let parent = js.element("art")
-    let style_name = if app.showing_feature(s.model) { "featured" } else { "" }
+    let style_name = if s.model.status is .Loading { "featured loading" } else if app.plain_backdrop(s.model) { "featured" } else { "" }
     if js.read_text(parent, c"className") != style_name { js.set_text(parent, c"className", style_name) }
     if s.art_epoch != s.model.art_epoch {
         for (id, turn) in s.repeated_art { remove_copy(mut js, id, turn) }
@@ -149,34 +153,38 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
         refresh_images(mut s.art, s.model, s.art_epoch, mut js)
         s.art_epoch = s.model.art_epoch
     }
+    let before = std.mem.take(mut s.shown)
     let previous = std.mem.take(mut s.art)
     let previous_copies = std.mem.take(mut s.repeated_art)
     app.thumbnail_page(s.model, s.surface.win.surfaces(), mut s.page_art)
     for slot in s.surface.win.surfaces() {
         if !slot.visible { continue }
         let .Some(id) = app.art_id(s.model, slot.slot_id) else { continue }
+        let order = 0u32
         let element = if s.art.contains(id) {
             let (kind, _) = app.art_key(id)
             if !(kind is .Poster) { continue }
             let turn = 0u32
             for (copied, _) in s.repeated_art { if copied == id { turn += 1 } }
             s.repeated_art.push((id, turn))
+            order = turn + 1
             copy_image(mut js, id, turn)
         } else {
             s.art.push(id)
             show_image(mut s, mut js, id, previous.contains(id))
         }
         let r = slot.rect
+        s.shown.push(Shown { id, turn: order, x: r.x, y: r.y, w: r.w, h: r.h })
         js.place(element, r.x, r.y, r.w, r.h)
         let style = js.get(element, c"style")
         js.set_text(style, c"borderRadius", "${slot.radii.tl}px")
         let clip = slot.clip
         if clip.w > 0.0 && clip.h > 0.0 {
-            let top = std.num.max(0.0, clip.y - r.y)
+            let top = if s.remote.pinned == 0 { std.num.max(0.0, clip.y - r.y) } else { 0.0 }
             let right = std.num.max(0.0, r.x + r.w - clip.x - clip.w)
-            let bottom = std.num.max(0.0, r.y + r.h - clip.y - clip.h)
+            let bottom = if s.remote.pinned == 0 { std.num.max(0.0, r.y + r.h - clip.y - clip.h) } else { 0.0 }
             let left = std.num.max(0.0, clip.x - r.x)
-            js.set_text(style, c"clipPath", "inset(${top}px ${right}px ${bottom}px ${left}px)")
+            js.set_text(style, c"clipPath", if top + right + bottom + left < 0.5 { "" } else { "inset(${top}px ${right}px ${bottom}px ${left}px)" })
         } else {
             js.set_text(style, c"clipPath", "")
         }
@@ -186,9 +194,12 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     }
     for id in previous {
         if s.art.contains(id) { continue }
-        let img = js.element("art-$id")
-        js.set(img, c"hidden", browser.TRUE)
+        if delta == 0.0 {
+            let img = js.element("art-$id")
+            js.set(img, c"hidden", browser.TRUE)
+        }
         remember_image(mut s, mut js, id)
     }
+    if delta != 0.0 { carry(mut s, mut js, before, delta) }
     prefetch(mut s, mut js)
 }

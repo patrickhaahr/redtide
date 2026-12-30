@@ -21,10 +21,15 @@ struct Spot {
 }
 
 struct Remote {
-    walk: Walk = .Rest
-    last: Spot = Spot {}
+    walk: Walk = .Nearest
+    last: Spot = Spot { x: 320.0, y: 240.0 }
     trail: Vec<Spot> = []
     rest_at: Option<f64> = .None
+    reel: Scroll = Scroll {}
+    pinned: u64 = 0
+    leaving: Vec<i64> = []
+    turn: Option<Turn> = .None
+    lifted: str = ""
 }
 
 priv const REST_MS: f64 = 4000.0
@@ -37,6 +42,8 @@ priv const STOP: i32 = 413
 priv const LEFT: i32 = 63234
 priv const RIGHT: i32 = 63235
 priv const FEATURED: str = "Open featured "
+priv const NEXT: str = "Next in "
+priv const PREVIOUS: str = "Previous in "
 
 priv fn gap(from: f32, size: f32, other: f32, other_size: f32) -> f32 {
     std.num.max(0.0, std.num.max(other - from - size, from - other - other_size))
@@ -94,7 +101,7 @@ priv fn spots(s: State) -> Vec<Spot> {
     for node in s.surface.controls {
         if !operable(node, dialog) { continue }
         let label = name(s.surface, node)
-        if backdrop(label) { continue }
+        if backdrop(label) || label.starts_with(NEXT) || label.starts_with(PREVIOUS) { continue }
         if label.starts_with(FEATURED) {
             if featured { continue }
             featured = true
@@ -133,8 +140,9 @@ priv fn arrive(mut s: State, mut js: browser.Scope) needs { browser.Host } {
 fn walk(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     if !s.remote_control { return }
     arrive(mut s, mut js)
-    let step = std.mem.replace(mut s.remote.walk, .Rest)
     let all = spots(s)
+    if all.is_empty() { return }
+    let step = std.mem.replace(mut s.remote.walk, .Rest)
     let target = match step {
         .Rest => return
         .Toward(direction) => neighbor(s.remote.last, all, direction)
@@ -148,7 +156,11 @@ fn walk(mut s: State, mut js: browser.Scope) needs { browser.Host } {
 
 fn rest(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     if !s.remote_control { return }
-    s.model.fullscreen = s.model.session is .Watching(_)
+    let watching = s.model.session is .Watching(_)
+    if s.model.fullscreen != watching {
+        s.model.fullscreen = watching
+        s.surface.win.invalidate()
+    }
     s.model.fullscreen_available = false
     let playing = s.model.status is .Playing && !(s.playback is .Idle)
     if !playing { s.remote.rest_at = .None; return }
@@ -182,6 +194,20 @@ priv fn back(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     if system != browser.UNDEFINED { let _ = js.call(system, c"platformBack", []) }
 }
 
+priv fn turn_shelf(mut s: State, from: Spot, toward: Direction) -> bool needs { browser.Host } {
+    let forward = toward is .Right
+    for node in s.surface.controls {
+        let above = from.y - node.y
+        if above <= 0.0 || above > 80.0 || !name(s.surface, node).starts_with(if forward { NEXT } else { PREVIOUS }) { continue }
+        let _ = step(mut s, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_PRESS, node.id.to_i32(), (node.id >> 32).to_i32())
+        s.remote.last = Spot { x: if forward { 0.0 } else { s.width.to_f32() }, y: from.y, h: from.h }
+        s.remote.walk = .Nearest
+        s.remote.turn = .Some(Turn { y: from.y, from: if forward { TURN_PX } else { -TURN_PX } })
+        return true
+    }
+    false
+}
+
 fn remote_key(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool needs { browser.Host } {
     let code = js.read(event, c"keyCode").to_i32()
     let playing = !(s.playback is .Idle)
@@ -207,6 +233,11 @@ fn remote_key(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool
     }
     if shortcut == 0 && direction.is_none() && code != 13 { return false }
     s.remote.rest_at = .None
+    if playing && code == 38 && s.model.status is .Playing && !app.dialog_open(s.model) {
+        let _ = js.call(event, c"preventDefault", [])
+        if app.hide_controls(mut s.model) { s.surface.win.invalidate() }
+        return true
+    }
     let hidden = playing && app.show_controls(mut s.model)
     if hidden { s.surface.win.invalidate() }
     if shortcut != 0 {
@@ -263,7 +294,10 @@ fn remote_key(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool
     if seeking && next is .None { next = neighbor(s.remote.last, all, aside) }
     if next is .Some(spot) {
         focus_spot(mut s, mut js, spot)
-    } else if !sideways {
+    } else if sideways {
+        let from = s.remote.last
+        let _ = turn_shelf(mut s, from, toward)
+    } else {
         scroll_grid(mut s, if toward is .Down { s.height.to_f32() * 0.5 } else { s.height.to_f32() * -0.5 })
         s.remote.walk = .Toward(toward)
     }
