@@ -1,6 +1,8 @@
-# Install Redtide
+# Install Redtide: agent guide
 
-For a single Linux desktop, follow [Desktop only](deploy/nix.md#desktop-only) and stop there. The player can read folders directly. The rest of this checklist covers shared libraries.
+You are setting up Redtide for someone. Work from top to bottom. Ask the owner for anything you cannot find on the machine: media paths, administrator name, signup policy and whether online lookup is allowed.
+
+For a single Linux desktop, follow [Desktop only](deploy/nix.md#desktop-only) and stop there. The player can read folders directly. The rest of this guide covers shared libraries.
 
 Use one server per library on x86-64 Linux. The server includes the browser player, media tools and the optional **Release details** plugin. All commands below and in the two guides use Nushell. Start in a Redtide Git checkout unless you already have the Docker archive and Compose file.
 
@@ -55,7 +57,7 @@ Redtide sends the movie or series title to [Cinemeta](https://v3-cinemeta.strem.
 
 SQLite stores matched details and WebP posters separately from local edits. Missing episode names and plots can come from the matching season and episode. Local metadata and artwork keep priority. New episodes can trigger an immediate check. Redtide retries incomplete results and misses on a scan after seven days, or sooner if a title, year or ID changes. Turning lookup off stops new automatic requests and keeps cached results. Manual poster searches still contact the providers.
 
-Check **Edit poster** on a movie and a series as an administrator. [Poster controls and file formats](README.md#posters)
+Check the pencil, labelled **Edit poster**, on a movie and a series as an administrator. [Poster controls and file formats](README.md#posters)
 
 ## Verify the installation
 

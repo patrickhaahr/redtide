@@ -1,6 +1,6 @@
 # Install Redtide with Docker Compose
 
-Read the [installation checklist](../INSTALL.md) first. Use Docker Engine and the Compose plugin on an x86-64 Linux host. The [Compose file](../compose.yaml) uses host networking. Redtide binds to `127.0.0.1` on the selected port. There is no port mapping to add. For other devices use a private HTTPS proxy.
+Read the [installation guide](../INSTALL.md) first. Use Docker Engine and the Compose plugin on an x86-64 Linux host. The [Compose file](../compose.yaml) uses host networking. Redtide binds to `127.0.0.1` on the selected port. There is no port mapping to add. For other devices use a private HTTPS proxy.
 
 ## Obtain the image
 

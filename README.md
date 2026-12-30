@@ -15,13 +15,9 @@ On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-
 
 ## Install Redtide
 
-For a shared library, start with the [installation checklist](INSTALL.md). It covers new and existing libraries, the first administrator and server checks.
+**If you're an agent, read [INSTALL.md](INSTALL.md).** It walks through a new install or an upgrade from first check to handoff.
 
-| Deployment | Guide |
-| --- | --- |
-| NixOS machine with a persistent user service | [NixOS module](deploy/nix.md#nixos-user-service) |
-| x86-64 Linux with Nix and a foreground server | [Native Nix package](deploy/nix.md) |
-| x86-64 Linux with Docker Engine and Compose | [Docker Compose](deploy/compose.md) |
+To install it yourself, pick [NixOS](deploy/nix.md#nixos-user-service), [Nix on other Linux](deploy/nix.md) or [Docker Compose](deploy/compose.md).
 
 Keep the server private. It listens on [127.0.0.1:8787](http://127.0.0.1:8787/) by default. **Viewer signup starts open** and gives access to the full shared library. [Choose a signup policy](INSTALL.md#signup-policy) before connecting other devices.
 

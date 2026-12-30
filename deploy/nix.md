@@ -20,7 +20,7 @@ For a development build, run `devenv shell -- just desktop` followed by `devenv 
 
 ## Shared library
 
-For server setup, follow the [installation checklist](../INSTALL.md) first. Run the package commands as the Linux account that owns the library. Replace `alex`, `/mnt/media` and `8787` with your values. The Redtide username and Linux account may differ.
+For server setup, follow the [installation guide](../INSTALL.md) first. Run the package commands as the Linux account that owns the library. Replace `alex`, `/mnt/media` and `8787` with your values. The Redtide username and Linux account may differ.
 
 ## Build the package
 
