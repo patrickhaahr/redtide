@@ -342,8 +342,8 @@ test "the current and new passwords stay masked and can be submitted above the t
         app.response(mut s.model, 2, 200, "{\"username\":\"a\",\"admin\":false,\"users\":[],\"devices\":[]}")
         s.w.invalidate()
         frame(mut s)
-        assert app.announcement(s.model) == "Settings, Account"
-        tap(mut s, home.child("settings").child("Account").child("security").child("password"))
+        assert app.announcement(s.model) == "Settings"
+        tap(mut s, home.child("settings").child("sections").child("Account").child("security").child("password"))
         assert app.announcement(s.model) == "Change password"
         let form = home.child("settings-form").child("form")
         tap(mut s, form.child("current"))

@@ -101,13 +101,13 @@ priv fn server_settings(p: Palette, activity: protocol.Activity, mut v: ui.View<
     }
     settings_columns(mut v, width, |mut v: ui.View<Msg>, w: f32| {
         server_activity(p, activity, mut v)
-        settings_heading(p, mut v, "folders", "Media folders")
+        library_heading(p, mut v, "Media folders", 18.0)
         if activity.folders.is_empty() { settings_text(p, mut v, "empty", "No folders configured.") }
         for i in 0..activity.folders.len() { folder_card(p, activity, i, mut v, w) }
     }, |mut v: ui.View<Msg>, w: f32| {
         lookup_panel(p, mut v, w, activity.auto_posters, .Manage(.Edit(.AutoPosters(!activity.auto_posters))), activity.posters_managed)
         if activity.plugins.is_empty() { return }
-        settings_heading(p, mut v, "plugins", "Metadata plugins")
+        library_heading(p, mut v, "Metadata plugins", 18.0)
         plugin_settings(p, activity, mut v, w)
     })
 }

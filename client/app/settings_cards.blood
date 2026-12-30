@@ -25,7 +25,7 @@ priv fn card_title(p: Palette, mut v: ui.View<Msg>, kind: Icon, text: str) {
 }
 
 priv fn settings_heading(p: Palette, mut v: ui.View<Msg>, key: str, text: str) {
-    v.text_box(key, text, .Fill, .Hug, label(mut v, 20.0, ui.FACE_BOLD, p.ink))
+    v.text_box(key, text, .Fill, .Hug, label(mut v, 23.0, ui.FACE_BOLD, p.ink))
     v.describe_heading()
 }
 
@@ -117,7 +117,7 @@ priv fn rendering_help(mode: str) -> str {
     }
 }
 
-priv fn settings_hero(m: Model, data: protocol.Settings, mut v: ui.View<Msg>, width: f32) {
+priv fn settings_hero(data: protocol.Settings, mut v: ui.View<Msg>, width: f32) {
     let p = palette()
     let narrow = width < 540.0
     v.row("identity", ui.Box { align: .Center, gap: if narrow { 14.0 } else { 20.0 }, pad: ui.Insets.xy(2.0, if narrow { 0.0 } else { 6.0 }) }) { mut v =>

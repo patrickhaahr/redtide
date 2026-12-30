@@ -44,7 +44,7 @@ priv fn change_title(s: SettingsState, change: Change) -> str {
 priv fn settings_announcement(m: Model) -> str {
     let s = m.settings
     match s.phase {
-        .Loading(_) => if s.tab is .Server { "Loading server activity…" } else { "Loading settings…" }
+        .Loading { .. } => "Loading settings…"
         .Saving { change: .Backup, .. } => "Backing up the database…"
         .Saving { change: .Plugin(_), .. } => "Updating metadata plugins…"
         .Saving { change: .Scan | .Folder(_), .. } => "Scanning library…"
@@ -53,18 +53,9 @@ priv fn settings_announcement(m: Model) -> str {
         .Editing(change) => if s.notice.is_empty() { change_title(s, change) } else { s.notice.clone() }
         .Ready => {
             if s.data.is_none() { return "Could not load settings." }
-            if s.tab is .Server && s.activity.is_none() { return "Could not load server activity." }
-            if s.tab is .Account && !m.warning.is_empty() { return m.warning.clone() }
+            if !m.warning.is_empty() { return m.warning.clone() }
             if !s.notice.is_empty() { return s.notice.clone() }
-            if s.tab is .Users && s.data is .Some(data) {
-                let (state, detail) = signup_info(data.allow_signups)
-                return if data.signups_managed { "$state. $detail $MANAGED" } else { "$state. $detail" }
-            }
-            if s.tab is .Server && s.activity is .Some(activity) {
-                let state = lookup_label(activity.auto_posters)
-                return if activity.posters_managed { "$state. $MANAGED $LOOKUP_HELP" } else { "$state. $LOOKUP_HELP" }
-            }
-            "Settings, ${settings_name(s.tab)}"
+            "Settings"
         }
     }
 }
@@ -145,7 +136,6 @@ priv fn account_settings(m: Model, mut v: ui.View<Msg>, width: f32) {
                 ((w - CARD_PAD * 2.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
             button(p, mut v, "password", "Change password", 166.0, .Manage(.Edit(.Password)), false)
         }
-        tmdb_credit(m, mut v, w)
     })
 }
 
@@ -176,9 +166,9 @@ priv fn device_settings(p: Palette, data: protocol.Settings, mut v: ui.View<Msg>
     for device in data.devices {
         if !device.playing.is_empty() { count += 1 }
     }
-    v.col("summary", ui.Box { gap: 4.0 }) { mut v =>
-        settings_heading(p, mut v, "title", "Connected devices")
-        settings_text(p, mut v, "streams", if count == 1 { "1 active stream" } else { "$count active streams" })
+    v.row("summary", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        settings_heading(p, mut v, "title", "Devices")
+        v.text("streams", if count == 1 { "1 active stream" } else { "$count active streams" }, label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
     }
     if data.devices.is_empty() { settings_text(p, mut v, "empty", "No connected devices.") }
     settings_grid(mut v, width, data.devices.len()) { i, mut v, w => device_card(p, data.devices[i], i, mut v, w) }
@@ -235,13 +225,35 @@ priv fn settings_failure(m: Model, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn settings_section(m: Model, data: protocol.Settings, tab: SettingsTab, mut v: ui.View<Msg>, width: f32) {
+    let p = palette()
+    let s = m.settings
+    v.col(settings_name(tab), ui.Box { gap: 16.0, pad: ui.Insets { top: if tab is .Account { 0.0 } else { 20.0 }, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        match tab {
+            .Account => {
+                settings_hero(data, mut v, width)
+                account_settings(m, mut v, width)
+            }
+            .Devices => device_settings(p, data, mut v, width)
+            .Users => user_settings(p, data, mut v, width)
+            .Server => {
+                settings_heading(p, mut v, "title", "Server")
+                if s.activity is .Some(activity) { server_settings(p, activity, mut v, width) }
+                else if s.phase is .Ready {
+                    settings_text(p, mut v, "failed", "Could not load server activity.")
+                    button(p, mut v, "retry", "Retry", 120.0, .Manage(.Refresh), false)
+                } else { settings_text(p, mut v, "loading", "Loading…") }
+            }
+        }
+    }
+}
+
 priv fn settings_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
     let p = palette()
     let s = m.settings
     let inset: f32 = if width < 540.0 { 12.0 } else { 28.0 }
     let content = std.num.min(1040.0, width - inset * 2.0)
-    let short = height < 460.0
-    let gap: f32 = if short { 8.0 } else if width < 540.0 { 12.0 } else { 18.0 }
+    let gap: f32 = if height < 460.0 { 8.0 } else if width < 540.0 { 12.0 } else { 18.0 }
     v.key(.Escape, ui.Mods {}, .Back)
     if s.phase is .Editing(change) {
         settings_form(p, s, change, mut v, std.num.min(432.0, content), height)
@@ -261,22 +273,13 @@ priv fn settings_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
             else { v.col("waiting", ui.Box { h: .Fill, justify: .Center }) { mut v => notice(m, mut v) } }
             return
         }
-        if !short { settings_hero(m, data, mut v, content) }
         settings_tabs(p, mut v, s.tab, data.admin, content)
-        if s.tab is .Server && s.activity.is_none() {
-            if s.phase is .Ready { settings_failure(m, mut v) }
-            else { v.col("waiting", ui.Box { h: .Fill, justify: .Center }) { mut v => notice(m, mut v) } }
-            return
-        }
-        if !s.notice.is_empty() || s.phase is .Saving { .. } || (s.tab is .Account && !m.warning.is_empty()) { notice(m, mut v) }
-        v.scroll(settings_name(s.tab), ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
-            if short { settings_hero(m, data, mut v, content) }
-            match s.tab {
-                .Account => account_settings(m, mut v, content)
-                .Devices => device_settings(p, data, mut v, content)
-                .Users => user_settings(p, data, mut v, content)
-                .Server => if s.activity is .Some(activity) { server_settings(p, activity, mut v, content) }
+        if !s.notice.is_empty() || s.phase is .Saving { .. } || !m.warning.is_empty() { notice(m, mut v) }
+        v.scroll("sections", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+            for tab in [SettingsTab.Account, .Devices, .Users, .Server] {
+                if data.admin || tab is .Account | .Devices { settings_section(m, data, tab, mut v, content) }
             }
+            tmdb_credit(m, mut v, content)
         }
     }
 }

@@ -18,9 +18,9 @@ test "a library refresh from settings preserves the search after the selected mo
     settings_frame(mut s)
     assert s.m.browse.location is .Detail { index: 0, .. }
     open_profile(mut s)
-    settings_reply(mut s, "/api/settings", 200, "{\"username\":\"Ava\",\"admin\":true,\"users\":[],\"devices\":[]}")
+    settings_reply(mut s, "/api/settings", 200, "{\"username\":\"Ava\",\"admin\":false,\"users\":[],\"devices\":[]}")
     settings_tap(mut s, ui.key("home").child("settings").child("header").child("refresh"))
-    settings_reply(mut s, "/api/settings", 200, "{\"username\":\"Ava\",\"admin\":true,\"users\":[],\"devices\":[]}")
+    settings_reply(mut s, "/api/settings", 200, "{\"username\":\"Ava\",\"admin\":false,\"users\":[],\"devices\":[]}")
     settings_tap(mut s, ui.key("home").child("settings").child("header").child("back"))
     settings_reply(mut s, "/api/library", 200, library_json())
     assert s.m.browse.query == "2001" && s.w.rect_of(field).is_some()

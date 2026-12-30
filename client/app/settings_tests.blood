@@ -36,6 +36,25 @@ priv fn open_profile(mut s: SettingsScreen) needs { std.r#test.Asserts } {
     assert s.m.session is .Settings
 }
 
+priv fn settings_show(mut s: SettingsScreen, tab: str) needs { std.r#test.Asserts } {
+    settings_tap(mut s, ui.key(s.m.viewer_root).child("settings").child("tabs").child(tab))
+    let now = 0u64
+    while rotate_feature(mut s.m, mut s.w, now) is .Some(next) {
+        now = next
+        settings_frame(mut s)
+    }
+    settings_frame(mut s)
+}
+
+priv fn idle_activity() -> protocol.Activity {
+    protocol.Activity { folders: [], scanning: false, last_scan: 0, last_backup: 0, database_bytes: 0, backup_failed: false, scan_failed: false }
+}
+
+priv fn settings_loaded(mut s: SettingsScreen, data: protocol.Settings, activity: protocol.Activity) needs { std.r#test.Asserts } {
+    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
+    if data.admin { settings_reply(mut s, "/api/activity", 200, std.json.encode(activity)) }
+}
+
 priv fn settings_start(width: f32, height: f32) -> SettingsScreen needs { std.r#test.Asserts } {
     let s = SettingsScreen { m: start(), w: ui.Scene.open<Msg>(256, width, height) }
     s.w.prefer(.Instant)
@@ -119,12 +138,12 @@ test "an administrator controls viewer signups until the server manages them" {
     let s = settings_start(320.0, 640.0)
     let root = ui.key("home").child("settings")
     let data = protocol.Settings { username: "Ava", admin: true, devices: [], users: [], signups_managed: false }
-    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
-    settings_tap(mut s, root.child("tabs").child("Users"))
-    let signups = root.child("Users").child("signups")
+    settings_loaded(mut s, data, idle_activity())
+    settings_show(mut s, "Users")
+    let signups = root.child("sections").child("Users").child("signups")
     let toggle = signups.child("toggle")
     let actions = ui.key("home").child("settings-form").child("form").child("actions")
-    assert announcement(s.m).contains("Viewer signups are closed")
+    assert s.w.rect_of(toggle).is_some() && s.m.settings.tab is .Users
     settings_tap(mut s, toggle)
     assert announcement(s.m).contains("watch the entire library")
     settings_tap(mut s, actions.child("cancel"))
@@ -143,8 +162,8 @@ test "an administrator controls viewer signups until the server manages them" {
     settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
     assert s.w.rect_of(toggle).is_none() && s.w.rect_of(signups.child("managed")).is_some()
     settings_tap(mut s, root.child("header").child("refresh"))
-    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
-    assert announcement(s.m).contains("Viewer signups are open") && announcement(s.m).contains("Managed by server configuration.")
+    settings_loaded(mut s, data, idle_activity())
+    assert s.w.rect_of(signups.child("managed")).is_some()
 }
 
 test "a viewer can retry settings, toggle autoplay and sign out another device before expiry" {
@@ -163,11 +182,11 @@ test "a viewer can retry settings, toggle autoplay and sign out another device b
     settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
     assert s.w.rect_of(root.child("tabs").child("Server")).is_none()
     assert s.w.rect_of(root.child("tabs").child("Users")).is_none()
-    settings_tap(mut s, root.child("Account").child("playback").child("autoplay"))
+    settings_tap(mut s, root.child("sections").child("Account").child("playback").child("autoplay"))
     assert !s.m.library.preferences.autoplay
     settings_reply(mut s, "/api/preferences/autoplay", 204, "")
-    settings_tap(mut s, root.child("tabs").child("Devices"))
-    let devices = root.child("Devices").child("device")
+    settings_show(mut s, "Devices")
+    let devices = root.child("sections").child("Devices").child("device")
     assert s.w.rect_of(devices.index(8).child("identity").child("revoke")).is_none()
     assert s.w.rect_of(devices.index(9).child("stream")).is_some()
     settings_tap(mut s, devices.index(9).child("identity").child("revoke"))
@@ -192,9 +211,9 @@ test "an administrator creates a viewer, resets their password and changes their
         username: "Ava", admin: true, devices: []
         users: [protocol.Account { id: 3, username: "Ava", admin: true, disabled: false }]
     }
-    settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
-    settings_tap(mut s, root.child("tabs").child("Users"))
-    let users = root.child("Users")
+    settings_loaded(mut s, data, idle_activity())
+    settings_show(mut s, "Users")
+    let users = root.child("sections").child("Users")
     assert s.w.rect_of(users.child("user").index(3).child("actions")).is_none()
     settings_tap(mut s, users.child("summary").child("add"))
     let form = ui.key("home").child("settings-form").child("form")
@@ -229,8 +248,8 @@ test "an administrator creates a viewer, resets their password and changes their
         data.users[1].disabled = disabled
     }
     settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
-    settings_tap(mut s, root.child("tabs").child("Account"))
-    settings_tap(mut s, root.child("identity").child("logout"))
+    settings_show(mut s, "Account")
+    settings_tap(mut s, root.child("sections").child("Account").child("identity").child("logout"))
     settings_reply(mut s, "/api/logout", 204, "")
     assert s.m.session is .SignIn && s.m.settings.data.is_none()
 }
@@ -238,16 +257,17 @@ test "an administrator creates a viewer, resets their password and changes their
 test "server activity can be refreshed, backed up and rescanned and folder changes refresh the library" {
     let s = settings_start(1280.0, 800.0)
     let root = ui.key("home").child("settings")
+    let server = root.child("sections").child("Server")
     settings_reply(mut s, "/api/settings", 200, "{\"username\":\"Ava\",\"admin\":true,\"users\":[],\"devices\":[]}")
-    settings_tap(mut s, root.child("tabs").child("Server"))
     settings_reply(mut s, "/api/activity", 0, "")
-    settings_tap(mut s, root.child("failure").child("retry"))
+    settings_show(mut s, "Server")
+    settings_tap(mut s, server.child("retry"))
     let activity = protocol.Activity {
         folders: [protocol.Folder { root: "/films", enabled: true, online: true, files: 1, bytes: 2147483648 }]
         scanning: false, last_scan: 1777777777, last_backup: 0, database_bytes: 42000, scan_failed: false, backup_failed: true
     }
-    settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
-    let server = root.child("Server")
+    settings_loaded(mut s, protocol.Settings { username: "Ava", admin: true, users: [], devices: [] }, activity)
+    settings_show(mut s, "Server")
     let left = server.child("columns").child("left")
     let tools = left.child("activity")
     settings_tap(mut s, tools.child("backup").child("backup"))
@@ -262,11 +282,12 @@ test "server activity can be refreshed, backed up and rescanned and folder chang
     assert s.w.rect_of(tools.child("scan").child("scan")).is_none()
     settings_tap(mut s, root.child("header").child("refresh"))
     activity.scanning = false
-    settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
+    settings_loaded(mut s, protocol.Settings { username: "Ava", admin: true, users: [], devices: [] }, activity)
     settings_tap(mut s, tools.child("scan").child("scan"))
     settings_reply(mut s, "/api/rescan", 204, "")
     settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
     assert announcement(s.m) == "Scan complete."
+    settings_show(mut s, "Server")
     settings_tap(mut s, left.child("folder").index(0).child("details").child("toggle"))
     settings_tap(mut s, ui.key("home").child("settings-form").child("form").child("actions").child("submit"))
     let .Request { body, .. } = s.m.outbox[0] else { assert false; return }

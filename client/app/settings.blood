@@ -32,14 +32,19 @@ pub enum Manage {
 @derive(Copy)
 enum SettingsPhase {
     Ready
-    Loading(u32)
+    Loading { id: u32, part: SettingsPart }
     Editing(Change)
     Saving { id: u32, change: Change }
 }
 
+@derive(Copy)
+enum SettingsPart { Everything, Account, Activity }
+
 struct SettingsState {
     phase: SettingsPhase = .Ready
     tab: SettingsTab = .Account
+    jump: Option<SettingsTab> = .None
+    scroll: Option<f32> = .None
     data: Option<protocol.Settings> = .None
     activity: Option<protocol.Activity> = .None
     username: str = ""
@@ -48,9 +53,53 @@ struct SettingsState {
     notice: str = ""
 }
 
-priv fn load_settings(mut m: Model) {
-    let path = if m.settings.tab is .Server { "/api/activity" } else { "/api/settings" }
-    m.settings.phase = .Loading(request(mut m, "GET", path, ""))
+priv fn load_settings(mut m: Model, part: SettingsPart = .Everything) {
+    let path = if part is .Activity { "/api/activity" } else { "/api/settings" }
+    m.settings.phase = .Loading { id: request(mut m, "GET", path, ""), part }
+}
+
+priv fn show_section(mut m: Model, tab: SettingsTab) {
+    if m.settings.tab == tab { return }
+    m.settings.tab = tab
+    m.tuning = match tab {
+        .Account => 0.42
+        .Devices => 0.9
+        .Users => 0.15
+        .Server => 0.66
+    }
+}
+
+priv fn follow_settings(mut m: Model, mut scene: ui.Scene<Msg>, root: ui.Id, now_ns: u64) -> Option<u64> {
+    let list = root.child("sections")
+    let area = scene.rect_of(list) ?? return .None
+    let range = scene.scroll_range(area.x + area.w * 0.5, area.y + area.h * 0.5) ?? return .None
+    let top = scene.scroll_of(list)
+    let moved = (top - (m.settings.scroll ?? top)).abs() > 0.5
+    m.settings.scroll = .Some(top)
+    if m.settings.jump is .Some(tab) && !moved {
+        let section = scene.rect_of(list.child(settings_name(tab))) ?? return .None
+        let rest = std.num.clamp(top + section.y - area.y, 0.0, range.most) - top
+        let step = if rest.abs() < 2.0 || !(scene.motion.pref is .Full) { rest } else { rest * 0.24 }
+        if scene.eph.scroll_by(list, step, range.most, now_ns) { scene.invalidate() }
+        m.settings.scroll = .Some(scene.scroll_of(list))
+        if step == rest {
+            m.settings.jump = .None
+            return .None
+        }
+        return .Some(now_ns + 16_000_000)
+    }
+    m.settings.jump = .None
+    if !moved { return .None }
+    let current = SettingsTab.Account
+    for tab in [SettingsTab.Devices, .Users, .Server] {
+        let section = scene.rect_of(list.child(settings_name(tab))) ?? continue
+        if section.y <= area.y + area.h * 0.4 || top >= range.most - 1.0 { current = tab }
+    }
+    if m.settings.tab != current {
+        show_section(mut m, current)
+        scene.invalidate()
+    }
+    .None
 }
 
 priv fn open_settings(mut m: Model) {
@@ -63,14 +112,14 @@ priv fn open_settings(mut m: Model) {
 priv fn can_manage(s: SettingsState, change: Change) -> bool {
     let .Some(data) = s.data else { return false }
     match change {
-        .Password => s.tab is .Account
-        .Revoke(i) => s.tab is .Devices && i < data.devices.len() && !data.devices[i].current
-        .Add => data.admin && s.tab is .Users
-        .Signups(allow) => data.admin && s.tab is .Users && !data.signups_managed && data.allow_signups != allow
-        .Reset(i) | .Access(i) => data.admin && s.tab is .Users && i < data.users.len() && data.users[i].username != data.username
+        .Password => true
+        .Revoke(i) => i < data.devices.len() && !data.devices[i].current
+        .Add => data.admin
+        .Signups(allow) => data.admin && !data.signups_managed && data.allow_signups != allow
+        .Reset(i) | .Access(i) => data.admin && i < data.users.len() && data.users[i].username != data.username
         .Scan | .Backup | .Folder(_) | .Plugin(_) | .AutoPosters(_) => {
             let .Some(activity) = s.activity else { return false }
-            if !data.admin || !(s.tab is .Server) { return false }
+            if !data.admin { return false }
             match change {
                 .Folder(i) => !activity.scanning && i < activity.folders.len()
                 .Plugin(i) => !activity.scanning && i < activity.plugins.len()
@@ -133,6 +182,10 @@ priv fn submit_settings(mut m: Model, change: Change) {
     m.settings.phase = .Saving { id, change }
 }
 
+priv fn changed_part(change: Change) -> SettingsPart {
+    if change is .Folder(_) | .Plugin(_) | .Scan | .Backup | .AutoPosters(_) { .Activity } else { .Account }
+}
+
 priv fn changes_library(change: Change) -> bool {
     change is .Folder(_) | .Plugin(_) | .Scan | .AutoPosters(_)
 }
@@ -163,25 +216,20 @@ priv fn manage(mut m: Model, msg: Manage) {
         }
         return
     }
+    if msg is .Tab(tab) {
+        let .Some(data) = m.settings.data else { return }
+        if !data.admin && tab is .Users | .Server { return }
+        show_section(mut m, tab)
+        m.settings.jump = .Some(tab)
+        m.settings.scroll = .None
+        return
+    }
     if !(m.settings.phase is .Ready) { return }
     match msg {
         .Refresh => {
             m.settings.notice = ""
             m.library_stale = true
             load_settings(mut m)
-        }
-        .Tab(tab) => {
-            let .Some(data) = m.settings.data else { return }
-            if !data.admin && tab is .Users | .Server { return }
-            m.settings.tab = tab
-            m.tuning = match tab {
-                .Account => 0.42
-                .Devices => 0.9
-                .Users => 0.15
-                .Server => 0.66
-            }
-            m.settings.notice = ""
-            if tab is .Server { load_settings(mut m) }
         }
         .Edit(change) if can_manage(m.settings, change) => {
             m.settings.notice = ""
@@ -231,7 +279,7 @@ priv fn rejected_notice(change: Change, status: u16) -> str {
 priv fn settings_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
     if !(m.session is .Settings) { return false }
     match m.settings.phase {
-        .Loading(pending) | .Saving { id: pending, .. } if pending == id => {}
+        .Loading { id: pending, .. } | .Saving { id: pending, .. } if pending == id => {}
         _ => return false
     }
     if status == 401 {
@@ -243,26 +291,27 @@ priv fn settings_response(mut m: Model, id: u32, status: u16, body: str) -> bool
             m.settings.notice = changed_notice(change)
             m.settings.username = ""
             if changes_library(change) { m.library_stale = true }
-            load_settings(mut m)
+            load_settings(mut m, changed_part(change))
         } else {
             m.settings.phase = if change is .Password | .Add | .Reset(_) && (status == 400 || status == 403 || status == 409) {
                 .Editing(change)
             } else { .Ready }
             m.settings.notice = rejected_notice(change, status)
             if changes_library(change) && (status == 0 || status >= 500) { m.library_stale = true }
-            if change is .Signups(_) | .AutoPosters(_) && status == 403 { load_settings(mut m) }
-            if m.settings.tab is .Server && (status == 409 || status >= 500) { load_settings(mut m) }
+            let part = changed_part(change)
+            if (change is .Signups(_) | .AutoPosters(_) && status == 403) || (part is .Activity && (status == 409 || status >= 500)) {
+                load_settings(mut m, part)
+            }
         }
         return true
     }
+    let .Loading { part, .. } = m.settings.phase else { return true }
     m.settings.phase = .Ready
-    if m.settings.tab is .Server {
+    if part is .Activity {
         m.settings.activity = if status == 200 { try std.json.decode<protocol.Activity>(body) } else { .None }
     } else {
         m.settings.data = if status == 200 { try std.json.decode<protocol.Settings>(body) } else { .None }
-        if m.settings.data is .Some(data) && !data.admin && m.settings.tab is .Users {
-            m.settings.tab = .Account
-        }
+        if part is .Everything && m.settings.data is .Some(data) && data.admin { load_settings(mut m, .Activity) }
     }
     true
 }
