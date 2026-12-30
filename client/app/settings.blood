@@ -102,10 +102,14 @@ priv fn follow_settings(mut m: Model, mut scene: ui.Scene<Msg>, root: ui.Id, now
     .None
 }
 
+priv fn reset_settings(mut m: Model) {
+    m.settings = SettingsState { data: std.mem.take(mut m.settings.data), activity: std.mem.take(mut m.settings.activity) }
+}
+
 priv fn open_settings(mut m: Model) {
     m.session = .Settings
     m.warning = ""
-    m.settings = SettingsState {}
+    reset_settings(mut m)
     load_settings(mut m)
 }
 
@@ -202,7 +206,7 @@ priv fn manage(mut m: Model, msg: Manage) {
             return
         }
         if m.settings.phase is .Saving { change, .. } && changes_library(change) { m.library_stale = true }
-        m.settings = SettingsState {}
+        reset_settings(mut m)
         return_to_library(mut m)
         return
     }

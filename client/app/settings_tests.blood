@@ -298,5 +298,5 @@ test "server activity can be refreshed, backed up and rescanned and folder chang
     assert s.m.library.items.len() == 1
     s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
     settings_reply(mut s, "/api/library", 200, "{\"username\":\"Ava\",\"items\":[]}")
-    assert s.m.session is .Library && s.m.settings.activity.is_none() && s.m.library.items.is_empty()
+    assert s.m.session is .Library && (s.m.settings.activity is .Some(seen) && !seen.folders[0].enabled) && s.m.library.items.is_empty()
 }

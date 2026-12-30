@@ -125,13 +125,40 @@ priv fn featured_art(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32, heig
     }
 }
 
+priv const FEATURE_GAP: f32 = 12.0
+
+priv fn feature_split(width: f32, others: u64) -> (u64, f32) {
+    let limit: u64 = if width >= 980.0 { 3 } else if width >= 720.0 { 2 } else if width >= 520.0 { 1 } else { 0 }
+    let n = std.num.min(limit, others)
+    (n, (width - FEATURE_GAP * n.to_f32()) / (16.0 / 9.0 + n.to_f32() * 2.0 / 3.0))
+}
+
+priv fn library_skeleton(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
+    let content = std.num.min(1620.0, width - 2.0 * std.num.max(pad, width * 0.038))
+    v.col("waiting", ui.Box { h: .Fill, pad: ui.Insets.xy((width - content) * 0.5, 16.0), gap: 24.0 }) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(44.0), align: .Center }) { mut v => brand(m, mut v, false, false) }
+        let (n, h) = feature_split(content, 3)
+        v.row("feature", ui.Box { gap: FEATURE_GAP }) { mut v =>
+            skeleton(mut v, "backdrop", h * 16.0 / 9.0, h)
+            for i in 0..n { skeleton(mut v, "pick-$i", h * 2.0 / 3.0, h) }
+        }
+        v.col("copy", ui.Box { gap: 12.0 }) { mut v =>
+            skeleton(mut v, "title", content * 0.4, 32.0)
+            skeleton(mut v, "synopsis", content * 0.55, 18.0)
+        }
+        let columns = columns_for(content, true)
+        let card = (content + 18.0) / columns.to_f32() - 18.0
+        v.row("shelf", ui.Box { gap: 18.0 }) { mut v =>
+            for i in 0..columns { skeleton(mut v, "card-$i", card, card * 9.0 / 16.0) }
+        }
+    }
+}
+
 priv fn featured_row(m: Model, mut v: ui.View<Msg>, width: f32) {
     let count = m.browse.tiles.len()
-    let limit: u64 = if width >= 980.0 { 3 } else if width >= 720.0 { 2 } else if width >= 520.0 { 1 } else { 0 }
-    let n = std.num.min(limit, count - 1)
-    let gap: f32 = 12.0
+    let (n, h) = feature_split(width, count - 1)
+    let gap = FEATURE_GAP
     let available = width - gap * n.to_f32()
-    let h = available / (16.0 / 9.0 + n.to_f32() * 2.0 / 3.0)
     let portrait = h * 2.0 / 3.0
     let at = spotlight(m.browse)
     v.row("backdrop", ui.Box { w: .Fixed(width), gap }) { mut v =>

@@ -224,6 +224,7 @@ priv fn settings_failure(m: Model, mut v: ui.View<Msg>) {
 priv fn settings_section(m: Model, data: protocol.Settings, tab: SettingsTab, mut v: ui.View<Msg>, width: f32) {
     let p = palette()
     let s = m.settings
+    let waiting = s.data.is_none()
     v.col(settings_name(tab), ui.Box { gap: 16.0, pad: ui.Insets { top: if tab is .Account { 0.0 } else { 20.0 }, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         match tab {
             .Account => {
@@ -231,11 +232,16 @@ priv fn settings_section(m: Model, data: protocol.Settings, tab: SettingsTab, mu
                 v.col("profiles", settings_panel(p, mut v)) { mut v =>
                     card_title(p, mut v, .Users, "Profiles")
                     v.col("tiles", ui.Box { gap: 8.0 }) { mut v =>
-                        profile_tiles(mut v, data.profiles, data.username, 64.0, width - CARD_PAD * 2.0, .Start)
+                        if waiting { skeleton(mut v, "waiting", width - CARD_PAD * 2.0, 111.0) }
+                        else { profile_tiles(mut v, data.profiles, data.username, 64.0, width - CARD_PAD * 2.0, .Start) }
                     }
                 }
                 subtitle_settings(m, mut v, width)
                 account_settings(m, mut v, width)
+            }
+            .Devices | .Users if waiting => {
+                settings_heading(p, mut v, "title", settings_name(tab))
+                skeleton_cards(mut v, width)
             }
             .Devices => device_settings(p, data, mut v, width)
             .Users => user_settings(p, data, mut v, width)
@@ -245,7 +251,7 @@ priv fn settings_section(m: Model, data: protocol.Settings, tab: SettingsTab, mu
                 else if s.phase is .Ready {
                     settings_text(p, mut v, "failed", "Could not load server activity.")
                     button(p, mut v, "retry", "Retry", 120.0, .Manage(.Refresh), false)
-                } else { settings_text(p, mut v, "loading", "Loading…") }
+                } else { skeleton_cards(mut v, width) }
             }
         }
     }
@@ -267,11 +273,12 @@ priv fn settings_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
                 navigation_icon(p, mut v, "refresh", "Refresh settings", .Refresh, .Manage(.Refresh))
             }
         }
-        let .Some(data) = s.data else {
-            if s.phase is .Ready { settings_failure(m, mut v) }
-            else { v.col("waiting", ui.Box { h: .Fill, justify: .Center }) { mut v => notice(m, mut v) } }
+        if s.data.is_none() && s.phase is .Ready {
+            settings_failure(m, mut v)
             return
         }
+        let expected = protocol.Settings { username: m.library.username.clone(), admin: m.library.admin, users: [], devices: [] }
+        let data = s.data ?? expected
         settings_tabs(p, mut v, s.tab, data.admin, content)
         if !s.notice.is_empty() || s.phase is .Saving { .. } || !m.warning.is_empty() { notice(m, mut v) }
         v.scroll("sections", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>

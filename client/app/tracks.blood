@@ -133,7 +133,8 @@ priv fn track_dialog(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
         v.scroll("list", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
             if m.tracks is .Open { .. } {
                 track_menu(m, mut v, content, if captions { m.info.subtitles } else { m.info.audio }, captions)
-            } else { notice(m, mut v) }
+            } else if m.tracks is .Loading { .. } { skeleton_rows(mut v, content) }
+            else { notice(m, mut v) }
         }
     }
 }

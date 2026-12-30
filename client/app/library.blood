@@ -172,7 +172,7 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
         library_status(p, mut v, "offline", "Refresh failed · Showing your last library", p.accent, "Retry")
     } else if available && m.library.indexing && m.session is .Library && !local(m) {
         library_status(p, mut v, "indexing", "Scanning for new videos…", p.muted, "Refresh")
-    } else if available && (m.library.indexing || m.session is .Scanning(_) | .Fetching { .. }) {
+    } else if available && (m.library.indexing || (local(m) && m.session is .Scanning(_) | .Fetching { .. })) {
         v.text_box("indexing", "Updating library…", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
         v.describe_live_polite()
     }

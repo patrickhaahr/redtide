@@ -122,7 +122,7 @@ priv fn poster_view(m: Model, mut v: ui.View<Msg>, width: f32) {
                     button(p, mut v, "submit", "Search", 84.0, .Posters(.Search), true)
                 }
             }
-            if !editor.notice.is_empty() || editor.phase is .Pending { .. } || !editor.matches.is_empty() {
+            if !editor.notice.is_empty() || (editor.phase is .Pending { job, .. } && !(job is .Inspect { search: false })) || !editor.matches.is_empty() {
                 wrapped_text(mut v, "notice", poster_announcement(editor), (width / 8.8).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, p.accent))
                 v.describe_live_polite()
             }

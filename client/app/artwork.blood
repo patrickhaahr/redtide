@@ -55,6 +55,10 @@ pub fn keep_artwork(m: Model) -> bool {
     can_browse(m) || m.session is .Settings
 }
 
+pub fn plain_backdrop(m: Model) -> bool {
+    showing_feature(m) || m.session is .Watching(_)
+}
+
 pub fn showing_feature(m: Model) -> bool {
     home_screen(m.browse) && can_browse(m) && m.posters.phase is .Closed
 }
@@ -62,7 +66,7 @@ pub fn showing_feature(m: Model) -> bool {
 pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
     if slot_id == CREDIT_SLOT { return .Some(-PORTRAIT) }
     let offset = slot_id % ART_BAND
-    if offset < 2 || !can_browse(m) { return .None }
+    if offset < 2 || !(can_browse(m) || m.session is .Watching(_)) { return .None }
     let index = offset.to_u64() - 2
     if slot_id / ART_BAND == 3 && index >= FIRST_PORTRAIT {
         let current = shown_title(m.browse) ?? return .None
