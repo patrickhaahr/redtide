@@ -29,9 +29,10 @@ priv fn navigation_style(p: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
     })
 }
 
-priv fn navigation_icon(p: Palette, mut v: ui.View<Msg>, key: str, text: str, kind: Icon, msg: Msg) {
+priv fn navigation_icon(p: Palette, mut v: ui.View<Msg>, key: str, text: str, kind: Icon, msg: Msg, active: bool = false) {
+    let style = if active { v.style(ui.Style { bg: .Some(p.panel), radius: p.radius }) } else { navigation_style(p, mut v) }
     v.row(key, ui.Box {
-        w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: navigation_style(p, mut v)
+        w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style
     }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
@@ -76,17 +77,17 @@ priv fn search(p: Palette, query: str, mut v: ui.View<Msg>, width: f32, posters:
         })
     }
     v.row("search", ui.Box {
-        align: .Center, style, w: .Fixed(width), pad: ui.Insets { left: 14.0, right: 0.0, top: 0.0, bottom: 0.0 }
+        align: .Center, style, w: .Fixed(width), pad: ui.Insets { left: if posters { 14.0 } else { 2.0 }, right: 0.0, top: 0.0, bottom: 0.0 }
     }) { mut v =>
-        icon(mut v, .Search, p.muted)
         if posters {
+            icon(mut v, .Search, p.muted)
             v.field("query", "Poster search", query, spec) { move value => .Posters(.Query(move value)) }
             v.on_key(.Enter, ui.Mods {}, .Posters(.Search))
             if !query.is_empty() { icon_button(p, mut v, "clear", "Clear search", .Clear, .Posters(.Query("")), false) }
             return
         }
         v.field("query", "Search library", query, spec) { move value => .Search(move value) }
-        if !query.is_empty() {
+        if !query.is_empty() && width >= 160.0 {
             let clear = Msg.Header { action: .Clear, focus: v.scope_id().child("query") }
             icon_button(p, mut v, "clear", "Clear search", .Clear, clear, false)
         }
@@ -113,13 +114,13 @@ priv fn navigation_tab(p: Palette, mut v: ui.View<Msg>, selected: bool, name: st
     }
 }
 
-priv fn tab(p: Palette, mut v: ui.View<Msg>, active: Filter, filter: Filter, name: str, width: f32) {
+priv fn tab(p: Palette, mut v: ui.View<Msg>, active: Filter, filter: Filter, name: str, width: f32, searching: bool) {
     let selected = active == filter
     let action = if filter is .Continue { "Continue watching" } else { name.clone() }
     let style = if selected { v.style(ui.Style { bg: .Some(p.panel), radius: 22.0 }) }
         else { v.style(ui.Style { hover_bg: .Some(p.field), pressed_bg: .Some(p.panel), radius: 22.0 }) }
     v.row(name, ui.Box { w: .Fixed(width), h: .Fixed(44.0), align: .Center, style }) { mut v =>
-        v.on_click(.Filter(filter))
+        v.on_click(.Filter(if selected && searching { .All } else { filter }))
         v.describe_click_label(if selected { "$action, selected" } else { action.clone() })
         v.text_box("label", name, .Fill, .Hug, v.style(ui.Style {
             font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center)
@@ -130,33 +131,29 @@ priv fn tab(p: Palette, mut v: ui.View<Msg>, active: Filter, filter: Filter, nam
 
 priv fn filters(p: Palette, b: Browse, mut v: ui.View<Msg>, content: f32, searching: bool) {
     let tight = content < 470.0
-    let gap: f32 = if tight && searching { 2.0 } else if tight { 6.0 } else { 8.0 }
+    let gap: f32 = if tight { 6.0 } else { 8.0 }
     v.row("filters", ui.Box { w: if tight { .Fill } else { .Hug }, justify: .Center, gap }) { mut v =>
-        if searching { tab(p, mut v, b.filter, .All, "All", if tight { 44.0 } else { 58.0 }) }
-        tab(p, mut v, b.filter, .Movies, "Movies", if tight { 72.0 } else { 92.0 })
-        tab(p, mut v, b.filter, .Shows, "Shows", if tight { 68.0 } else { 86.0 })
-        tab(p, mut v, b.filter, .Continue, if tight { "Continue" } else { "Continue watching" }, if tight { 94.0 } else { 182.0 })
+        tab(p, mut v, b.filter, .Movies, "Movies", if tight { 72.0 } else { 92.0 }, searching)
+        tab(p, mut v, b.filter, .Shows, "Shows", if tight { 68.0 } else { 86.0 }, searching)
+        tab(p, mut v, b.filter, .Continue, if tight { "Continue" } else { "Continue watching" }, if tight { 94.0 } else { 182.0 }, searching)
     }
 }
 
 priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32, available: bool) {
     let p = palette()
     let browsing = available && m.browse.location is .Library
-    let searching = browsing && m.browse.header is .Search
+    let searching = browsing && (m.browse.header is .Search || !m.browse.query.is_empty())
     let inline = content >= 670.0
     let centered = content >= 760.0
+    let side = (content - 758.0) * 0.5
+    let beside = side >= 200.0
+    let room = content - 122.0 - brand_width(mut v)
+    let mark = searching && !inline && room < 200.0
     let header = v.scope_id().child("header")
     let cancel = Msg.Header { action: .Dismiss, focus: header.child("find") }
     v.row("header", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-        if searching {
-            if inline { brand(m, mut v, true); v.space() }
-            search(p, m.browse.query, mut v, std.num.min(520.0, content - if inline { 334.0 } else { 86.0 }))
-            button(p, mut v, "cancel", "Cancel", 80.0, cancel.clone(), false)
-            if inline { v.space(); v.spacer("balance", .Fixed(70.0), .Hug) }
-            return
-        }
         if !available || browsing {
-            brand(m, mut v, browsing)
+            brand(m, mut v, browsing, mark)
         } else {
             v.row("back", ui.Box { w: .Fixed(108.0), h: .Fixed(44.0), align: .Center, gap: 6.0, style: navigation_style(p, mut v) }) { mut v =>
                 v.on_click(.Back)
@@ -165,20 +162,27 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32,
                 v.text("label", "Library", label(mut v, 16.0, ui.FACE_SEMIBOLD, p.ink))
             }
         }
-        v.space()
+        if searching && beside {
+            let field = std.num.min(360.0, side - 6.0)
+            v.spacer("lead", .Fixed(side - field - 6.0), .Hug)
+            search(p, m.browse.query, mut v, field)
+        } else if searching && !inline {
+            search(p, m.browse.query, mut v, if mark { content - 166.0 } else { room })
+        } else { v.space() }
         if browsing {
-            let focus = header.child("search").child("query")
-            navigation_icon(p, mut v, "find", "Search", .Search, .Header { action: .Search, focus })
+            let find = if searching { cancel.clone() } else { Msg.Header { action: .Search, focus: header.child("search").child("query") } }
+            navigation_icon(p, mut v, "find", if searching { "Close search" } else { "Search" }, .Search, find, searching)
             if inline {
-                filters(p, m.browse, mut v, content, false)
+                if searching && !beside { search(p, m.browse.query, mut v, 376.0) }
+                else { filters(p, m.browse, mut v, content, searching) }
                 v.space()
                 if centered { v.spacer("balance", .Fixed(88.0), .Hug) }
             }
         }
         profile_button(m, mut v, root)
     }
-    if searching { v.key(.Escape, ui.Mods {}, cancel.clone()) }
-    if browsing && (searching || !inline) {
+    if searching && m.browse.header is .Search { v.key(.Escape, ui.Mods {}, cancel.clone()) }
+    if browsing && !inline {
         v.row("sections", ui.Box { justify: .Center }) { mut v =>
             filters(p, m.browse, mut v, content, searching)
         }
@@ -214,10 +218,10 @@ priv fn empty_library(m: Model, mut v: ui.View<Msg>) {
         notice(m, mut v)
         if m.session is .Unavailable || m.library.items.is_empty() {
             button(p, mut v, "retry", if m.session is .Unavailable { "Retry" } else { "Refresh" }, 132.0, .Refresh, true)
-        } else if !m.browse.query.is_empty() {
-            button(p, mut v, "clear", "Clear search", 142.0, .Search(""), false)
-        } else {
+        } else if !(m.browse.filter is .All) {
             button(p, mut v, "all", "Show all", 124.0, .Filter(.All), false)
+        } else {
+            button(p, mut v, "clear", "Clear search", 142.0, .Search(""), false)
         }
     }
 }

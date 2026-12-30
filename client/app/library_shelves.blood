@@ -177,7 +177,9 @@ priv fn grid(m: Model, mut v: ui.View<Msg>, content: f32) {
     let key = "videos-${m.browse.filter}-${m.browse.page}-${m.browse.query}-${m.browse.genre}"
     v.scroll(key, ui.Box { h: .Fill, gap: if content < 560.0 { 12.0 } else { 20.0 } }) { mut v =>
         v.row("heading", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            let title = if m.browse.query.trim().is_empty() { collection_name(m.browse.filter) } else { "Search results" }
+            let title = if m.browse.query.trim().is_empty() { collection_name(m.browse.filter) }
+                else if m.browse.filter is .All { "Search results" }
+                else { "Results in ${collection_name(m.browse.filter)}" }
             library_heading(p, mut v, title, if content < 500.0 { 21.0 } else { 28.0 })
             genre_button(p, m.browse, mut v)
         }

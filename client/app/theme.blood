@@ -39,11 +39,15 @@ priv fn logo(m: Model, mut v: ui.View<Msg>, size: f32) {
     }
 }
 
-priv fn brand(m: Model, mut v: ui.View<Msg>, home: bool = false) {
+priv fn brand_width(mut v: ui.View<Msg>) -> f32 {
+    if v.width() < 400.0 { 112.0 } else { 154.0 }
+}
+
+priv fn brand(m: Model, mut v: ui.View<Msg>, home: bool = false, mark: bool = false) {
     let p = palette()
     let compact = v.width() < 400.0
     let size: f32 = if compact { 29.0 } else { 35.0 }
-    let width: f32 = if compact { 112.0 } else { 154.0 }
+    let width = if mark { 44.0 } else { brand_width(mut v) }
     v.row("brand", ui.Box {
         w: .Fixed(width), h: .Fixed(44.0), align: .Center, gap: if compact { 3.0 } else { 6.0 }
     }) { mut v =>
@@ -52,6 +56,7 @@ priv fn brand(m: Model, mut v: ui.View<Msg>, home: bool = false) {
             v.describe_click_label("Redtide home")
         }
         logo(m, mut v, size)
+        if mark { return }
         let point: f32 = if compact { 15.0 } else if m.web { 21.0 } else { 19.0 }
         v.text_box("name", "Redtide", .Fill, .Hug, label(mut v, point, ui.FACE_BOLD, p.ink))
     }

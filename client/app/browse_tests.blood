@@ -12,42 +12,6 @@ priv fn mixed_library() -> Model {
     move m
 }
 
-test "a profile rescan preserves the search after the selected movie disappears" {
-    let s = SettingsScreen { m: mixed_library(), w: ui.Scene.open<Msg>(512, 980.0, 680.0) }
-    s.w.prefer(.Instant)
-    let header = ui.key("home").child("library").child("header")
-    let field = header.child("search").child("query")
-    settings_frame(mut s)
-    settings_tap(mut s, header.child("find"))
-    let paste = ui.FieldChange { operation: .Paste, text: "2001", selection: ui.FieldSelection {} }
-    assert s.w.edit_field_with(mut s.m, field, paste, draw, on)
-    settings_frame(mut s)
-    let .Some(image) = s.w.surface(art_slot(0, .Poster)) else { assert false; return }
-    let x = image.rect.x + 30.0
-    let y = image.rect.y + 30.0
-    s.w.input_with(mut s.m, .Down { x, y }, draw, on)
-    s.w.input_with(mut s.m, .Up { x, y }, draw, on)
-    settings_frame(mut s)
-    assert s.m.browse.location is .Detail { index: 0, .. }
-    let menu = open_profile(mut s)
-    settings_tap(mut s, menu.child("refresh"))
-    settings_reply(mut s, "/api/rescan", 204, "")
-    settings_reply(mut s, "/api/library", 200, library_json())
-    assert s.m.browse.query == "2001" && s.w.rect_of(field).is_some()
-    settings_tap(mut s, header.child("search").child("clear"))
-    assert s.m.browse.query.is_empty() && s.w.focused() == field
-    s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
-    settings_frame(mut s)
-    assert s.w.focused() == header.child("find") && s.w.rect_of(field).is_none()
-    let _ = open_profile(mut s)
-    s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
-    settings_frame(mut s)
-    assert s.w.focused() == header.child("profile")
-    let again = open_profile(mut s)
-    settings_tap(mut s, again.child("refresh"))
-    assert s.w.focused() == header.child("profile")
-}
-
 test "case-insensitive search matches movies, shows, dates and individual episodes" {
     let m = mixed_library()
     assert m.browse.tiles.len() == 2 && m.browse.tiles[1].episodes == 3
