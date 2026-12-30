@@ -70,7 +70,7 @@ priv fn indexing(state: Maintenance) needs { sql.Db, std.sys.Fs, std.sys.Clock, 
 }
 
 priv fn backup(db: str, state: Maintenance, manual: bool) -> bool
-    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let path = storage.backup(db, manual) ?? {
         state.last_backup.store(-wall_seconds(), .Release)
         return false
@@ -81,7 +81,7 @@ priv fn backup(db: str, state: Maintenance, manual: bool) -> bool
 }
 
 priv fn snapshots(db: str, state: Maintenance)
-    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     for _ in 0..300u64 {
         if state.last_scan.load(.Acquire) != 0 || std.tasks.scope_cancelled() { break }
         std.tasks.sleep(std.time.millis(100)) ?? return

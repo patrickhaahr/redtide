@@ -1,7 +1,7 @@
 namespace catalog
 
 test "NFO rescans update title and release without changing the movie identity or progress" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-movie-details")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -27,7 +27,7 @@ test "NFO rescans update title and release without changing the movie identity o
             assert movie.title == "Sol & Måne" && movie.description == "A < B ☀ & an eclipse."
             assert movie.released == "2024-02-29" && movie.year == 2024
             assert storage.set_position(1, movie.id, 12345)?
-            std.sys.write_text("$folder/film.nfo", "<movie><title>First cut</title><year>2021</year></movie>")?
+            std.sys.write_text("$folder/film.nfo", "\u{FEFF}\n<?xml version=\"1.0\"?><movie><title>First cut</title><year>2021</year></movie>")?
             scan(root)?
             let named = storage.list(1)?[0]
             assert named.id == movie.id && named.title == "First cut" && named.year == 2021
@@ -48,7 +48,7 @@ test "NFO rescans update title and release without changing the movie identity o
 }
 
 test "a movie with only credits and ratings keeps the preferred score and bounded cast across a restart" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-credits")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -91,7 +91,7 @@ test "a movie with only credits and ratings keeps the preferred score and bounde
 }
 
 test "show metadata reaches seasons while episode titles and air dates take precedence" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-show-details")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -184,7 +184,7 @@ test "the scanner ignores unsafe NFO inputs and the artwork opener stays within 
 }
 
 test "folder titles preserve bonus labels and identify episodes in a custom library" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-local-folders")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -208,7 +208,7 @@ test "folder titles preserve bonus labels and identify episodes in a custom libr
 }
 
 test "episode sidecars place every chapter file in its named arc whatever the folders and filenames say" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-arcs")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = "${temp.path()}/media"

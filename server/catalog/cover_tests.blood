@@ -1,7 +1,7 @@
 namespace catalog
 
 test "a movie scan prefers its NFO poster and retains conventional artwork after the poster disappears" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-movie-art")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"

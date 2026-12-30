@@ -44,14 +44,14 @@ priv struct Job {
 }
 
 priv fn send(mut peer: http.Socket, data: std.bytes.Bytes) -> bool
-    needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, tls.Tls } {
     let deadline = std.sys.Clock.now().saturating_add(WRITE_TIMEOUT_NS)
     peer.write_all(data.view_of(), deadline) ?? return false
     true
 }
 
 priv fn deliver(mut peer: http.Socket, move reply: http.StaticReply, head_only: bool)
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, tls.Tls } {
     let date = http.date_header(std.sys.Clock.wall())
     let tx = std.bytes.Bytes.new()
     match move reply {
@@ -113,7 +113,7 @@ priv fn refusal(head: http.RequestHead, bytes: [u8]) -> Option<u16> {
 }
 
 priv fn read_request(mut peer: http.Socket) -> Option<http.Request>
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, tls.Tls } {
     let started = std.sys.Clock.now()
     let deadline = started.saturating_add(READ_TIMEOUT_NS)
     let rx = std.bytes.Bytes.new()
@@ -145,7 +145,7 @@ priv fn read_request(mut peer: http.Socket) -> Option<http.Request>
     .Some(http.Request { head, body_span: span, rx })
 }
 
-priv fn discard(move job: Job) needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
+priv fn discard(move job: Job) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, tls.Tls } {
     job.req.rx.zeroize()
     job.peer.close()
 }
@@ -155,7 +155,7 @@ priv fn container_for(req: http.Request) -> Container {
 }
 
 priv fn respond(move job: Job, conversions: Conversions, probes: previews.ProbeCache)
-    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, tls.Tls } {
     let Job { peer, req } = move job
     defer peer.close()
     let head_only = req.method() is .Head
@@ -182,7 +182,7 @@ priv fn respond(move job: Job, conversions: Conversions, probes: previews.ProbeC
 }
 
 priv fn artwork(queue: std.sync.Channel<Job>, conversions: Conversions, probes: previews.ProbeCache)
-    needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process } {
+    needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, tls.Tls } {
     while !std.tasks.scope_cancelled() {
         let job = queue.recv() ?? break
         respond(move job, conversions, probes)
@@ -190,7 +190,7 @@ priv fn artwork(queue: std.sync.Channel<Job>, conversions: Conversions, probes: 
 }
 
 priv fn worker(listener: std.os.Fd, conversions: Conversions, probes: previews.ProbeCache, queue: std.sync.Channel<Job>)
-    needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks, std.sys.Process } {
+    needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks, std.sys.Process, tls.Tls } {
     while !std.tasks.scope_cancelled() {
         let client = std.sys.Net.accept(listener) ?? {
             std.tasks.sleep(std.time.millis(50)) ?? break
@@ -217,7 +217,7 @@ priv fn worker(listener: std.os.Fd, conversions: Conversions, probes: previews.P
 }
 
 pub fn serve(listener: std.os.Fd)
-    needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks, std.sys.Process } {
+    needs { Routes, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks, std.sys.Process, tls.Tls } {
     let conversions = conversion_slots()
     let probes = previews.ProbeCache.new()
     defer previews.ProbeCache.close(move probes)

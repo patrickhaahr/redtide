@@ -89,7 +89,7 @@ test "a marked library indexes complete movies and shows only and rejects missin
 }
 
 test "the scan cache survives restart, rejects a restored mtime edit and fails closed on unmount" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-cache")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"

@@ -144,7 +144,7 @@ test "scrolling survives playback and a fresh search starts at the first result"
     w.input_with(mut m, .Activate { id: header.child("find") }, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     assert w.focused() == query
-    let paste = ui.FieldChange { operation: .Paste, text: "flight", selection: ui.FieldSelection {} }
+    let paste = ui.FieldChange { operation: .Paste, text: "flight", selection: .{} }
     assert w.edit_field_with(mut m, query, paste, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     assert m.browse.tiles.len() == 20
@@ -173,7 +173,7 @@ test "each viewer starts at the top after another viewer scrolls through a page"
         send(mut m, .Logout)
         response(mut m, m.next_id, 204, "")
         send(mut m, .Username(name))
-        send(mut m, .Password(ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "bird" }))
+        send(mut m, .Password(ui.FieldChange { operation: .Type, selection: .{}, text: "bird" }))
         send(mut m, .Login)
         response(mut m, m.next_id, 204, "")
         response(mut m, m.next_id, 200, library)

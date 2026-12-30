@@ -45,7 +45,7 @@ priv fn uninitialized() -> u8 needs { std.sys.Stdio } {
 }
 
 priv fn run(args: [str], state: view Maintenance) -> u8
-    needs { std.sys.Host, credentials.Sodium, std.tasks.Tasks }
+    needs { std.sys.Host, credentials.Sodium, std.tasks.Tasks, tls.Tls }
     fails { sql.Error, credentials.Error, std.sys.IoError } {
     if args.len < 3 { return usage() }
     let create = args[0] == "user-add" && args.len == 3
@@ -148,7 +148,7 @@ priv fn server_switch(serve: bool, name: str) -> Option<bool> needs { std.sys.En
 }
 
 pub fn main() -> u8 {
-    provide { Permissions, std.sys.Host, credentials.Sodium, std.tasks.PoolTasks } {
+    provide { Permissions, std.sys.Host, credentials.Sodium, std.tasks.PoolTasks, tls.Disabled } {
         let _ = Permissions.mask(0o077u32)
         let args = std.os.args()
         let serve = !args.is_empty() && args[0] == "serve"

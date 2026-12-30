@@ -32,7 +32,7 @@ priv fn check_library(id: i64) needs { sql.Db } fails { sql.Error } {
 }
 
 test "authenticated progress survives a move without following a reused filename" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let id = populate()?
         check_library(id)?
@@ -61,7 +61,7 @@ test "authenticated progress survives a move without following a reused filename
 }
 
 test "a delayed periodic save cannot replace a newer exit, seek or completion" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let id = populate()?
         let user = credentials("rhea")? ?? fail sql.Error.NotFound
@@ -101,7 +101,7 @@ test "a delayed periodic save cannot replace a newer exit, seek or completion" {
 }
 
 test "a multi-batch rescan can swap paths, empty the catalog and rediscover the same IDs" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let files: Vec<File> = []
         let moved: Vec<File> = []
@@ -127,7 +127,7 @@ test "a multi-batch rescan can swap paths, empty the catalog and rediscover the 
 }
 
 test "only unexpired unrevoked sessions identify a user" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         assert create_user("jules", "hash")?
         let owner = credentials("jules")? ?? fail sql.Error.NotFound
@@ -148,7 +148,7 @@ priv fn check_legacy(id: i64) needs { sql.Db } fails { sql.Error } {
 }
 
 test "file upgrade backs up the latest WAL commits and rolls back a failed migration" {
-    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.SystemFs, std.sys.SystemEnv } {
         let dir = std.r#test.TempDir.with_prefix("redtide-storage")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let db = std.path.join(std.r#test.TempDir.path(dir), "test.db")
@@ -210,7 +210,7 @@ test "file upgrade backs up the latest WAL commits and rolls back a failed migra
 }
 
 test "two tabs share watch history while ordering their own saves and device updates" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let one = populate()?
         let second = File { path: "Two.mp4", title: "Two", identity: "second" }
@@ -234,7 +234,7 @@ test "two tabs share watch history while ordering their own saves and device upd
 }
 
 test "library publishes cleaned movie and episode names sorted by show, season and episode" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         rescan([
             File {

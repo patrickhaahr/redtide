@@ -4,18 +4,19 @@ Package {
     ffi: Ffi { symbols: ["umask"] }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     deps: [
-        Dep { name: "online", caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }
-        Dep { name: "inspector", caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }
+        Dep { name: "online", caps: [.Clock, .Fs, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "inspector", caps: [.Clock, .Fs, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "media", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "protocol" }
         Dep { name: "webos" }
-        Dep { name: "plugins", caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }
+        Dep { name: "plugins", caps: [.Clock, .Fs, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "previews", caps: [.Process] }
         Dep { name: "credentials", allow_ffi: true }
-        Dep { name: "catalog", caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "storage", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "catalog", caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "storage", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
-        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
 }

@@ -45,6 +45,8 @@ blood lint
 blood test keyboard/
 unset BLOOD_CC
 blood build android --cdylib --target android-arm64 -o lib/arm64-v8a/libredtide.so
+awslc=$(grep -A2 'target: "android-arm64"' "$BLOOD_SOURCE/pkg/tls/awslc/package.blood" | sed -n 's/.*sha256: "\(.*\)"/\1/p')
+cp "$HOME/.cache/blood/v1/pkgs/native/$awslc/licenses"/{LICENSE,NOTICE}.aws-lc assets/
 "$tools/aapt2" compile --dir res -o resources.zip
 "$tools/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" \
     --manifest AndroidManifest.xml -A assets -o unsigned.apk resources.zip

@@ -3,17 +3,18 @@ Package {
     entry: "desktop.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "online", caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }
-        Dep { name: "inspector", caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }
+        Dep { name: "online", caps: [.Clock, .Fs, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "inspector", caps: [.Clock, .Fs, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "protocol" }
         Dep { name: "previews", caps: [.Process] }
-        Dep { name: "catalog", caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "storage", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "catalog", caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "storage", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
-        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "app" }
         Dep { name: "art", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "network", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+        Dep { name: "network", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "mpv", allow_ffi: true }
         Dep { name: "playback", allow_ffi: true, caps: [.Fs] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

@@ -32,7 +32,7 @@ test "every selection of a local cast keeps its names and pairs only the people 
 }
 
 test "online titles refresh after five months, survive an outage and replace only a changed photo" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         rescan([film()])?
         let start = 1_800_000_000i64
@@ -63,7 +63,7 @@ test "online titles refresh after five months, survive an outage and replace onl
 }
 
 test "a backdrop is fetched once per picture, renews after five months and a picture TMDB dropped is not retried" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         rescan([film()])?
         let start = 1_800_000_000i64
@@ -84,7 +84,7 @@ test "a backdrop is fetched once per picture, renews after five months and a pic
 }
 
 test "a chosen TMDB poster renews in place while uploads never age" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let id = populate()?
         create_session(1, "owner", 0, 100)?
@@ -102,7 +102,7 @@ test "a chosen TMDB poster renews in place while uploads never age" {
 }
 
 test "TMDB details, posters and photos older than six months expire but uploads and history stay" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         for (age, kept) in [(179i64, true), (181, false)] {
             migrate_player()?
             rescan([film()])?

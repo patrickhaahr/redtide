@@ -22,7 +22,7 @@ priv fn matched_poster() -> Poster {
 }
 
 test "poster overrides follow the exact series when the active episode changes and recheck the session on writes" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         assert create_user("ava", "one")? && create_user("lou", "two")?
         create_session(1, "owner", 0, 100)?
@@ -69,7 +69,7 @@ test "poster overrides follow the exact series when the active episode changes a
 }
 
 test "identically named movies keep separate posters across moves and episode dates never date a series" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let id = populate()?
         let files = [
@@ -97,7 +97,7 @@ test "identically named movies keep separate posters across moves and episode da
 }
 
 test "poster searches forget stale hits and misses and preserve local artwork beneath a manual upload" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let id = populate()?
         create_session(1, "owner", 0, 100)?
@@ -139,7 +139,7 @@ test "poster searches forget stale hits and misses and preserve local artwork be
 }
 
 test "version ten libraries retain IDs and poster selections across restart and recovery" {
-    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.SystemFs, std.sys.SystemEnv } {
         let dir = std.r#test.TempDir.with_prefix("redtide-posters")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let db = std.path.join(std.r#test.TempDir.path(dir), "library.db")
@@ -186,7 +186,7 @@ test "version ten libraries retain IDs and poster selections across restart and 
 }
 
 test "version eleven keeps both poster layers and a late conversion cannot overwrite a new upload" {
-    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.SystemFs, std.sys.SystemEnv } {
         let dir = std.r#test.TempDir.with_prefix("redtide-upgrade")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let db = std.path.join(dir.path(), "library.db")
@@ -238,7 +238,7 @@ test "version eleven keeps both poster layers and a late conversion cannot overw
 }
 
 test "one episode with local artwork cannot hide missing series artwork on its siblings" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let files = [
             File {
@@ -259,7 +259,7 @@ test "one episode with local artwork cannot hide missing series artwork on its s
 }
 
 test "a series search combines sibling metadata and its poster covers every compatible episode" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let files = [
             File { title: "S01E01", path: "shows/Orbit/S01E01.mkv", identity: "blank" }
@@ -293,7 +293,7 @@ test "a series search combines sibling metadata and its poster covers every comp
 }
 
 test "dated season folders beneath an undated show share one poster after rescans" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let files = [
             File { title: "S01E01", path: "shows/Orbit/Orbit.2018.S01/S01E01.mkv", identity: "pilot" }
@@ -313,7 +313,7 @@ test "dated season folders beneath an undated show share one poster after rescan
 }
 
 test "incompatible series identifiers and remake years do not trigger a shared automatic lookup" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let files = [
             File { title: "S01E01", path: "shows/Orbit (2018)/S01E01.mkv", identity: "original" }

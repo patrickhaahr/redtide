@@ -12,7 +12,7 @@ priv fn encode(path: str, move extra: Vec<str>) needs { std.sys.Process } fails 
 }
 
 test "files are inspected once in the background, survive a restart and pass over a damaged video" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-inspector")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = "${temp.path()}/films"

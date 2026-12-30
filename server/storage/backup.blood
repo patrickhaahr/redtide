@@ -53,7 +53,7 @@ priv struct SchemaObject {
     definition: Option<str>
 }
 
-priv fn verify_backup(path: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+priv fn verify_backup(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.sys.IoError } {
     let stat = std.sys.Fs.stat(path)?
     if !(stat.kind is .File) || stat.len == 0 || (stat.mode & 0o777u16) != 0o600u16 {
         fail std.sys.IoError { kind: .Invalid, path: path.clone() }
@@ -88,7 +88,7 @@ priv fn verify_backup(path: str) needs { std.sys.Fs, std.sys.Clock } fails { sql
     require_standalone(path)?
 }
 
-priv fn finish_backup(path: str, restoring: bool = false) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+priv fn finish_backup(path: str, restoring: bool = false) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.set_file_mode(fd, 0o600u32)?
@@ -139,7 +139,7 @@ priv fn copy_committed(db: str, pending: str)
 }
 
 priv fn save_backup(db: str, kind: Backup) -> str
-    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.sys.IoError } {
     let dir = "${db}.backups"
     let lock = prepare_backup(dir)?
     defer std.sys.Fs.Lock.release(move lock)
@@ -168,12 +168,12 @@ priv fn save_backup(db: str, kind: Backup) -> str
 }
 
 pub fn backup(db: str, force: bool) -> str
-    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.sys.IoError } {
     save_backup(db, if force { .Manual } else { .Daily })?
 }
 
 pub fn restore(snapshot: str, destination: str)
-    needs { std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.sys.IoError } {
     if std.sys.Fs.exists(destination)? { fail std.sys.IoError { kind: .Exists, path: destination.clone() } }
     require_standalone(destination)?
     require_standalone(snapshot)?

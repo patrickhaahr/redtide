@@ -77,7 +77,10 @@ priv fn arc_name(number: u32, value: str) -> str {
     if short.eq_ignore_ascii_case("season $number") { "" } else { short }
 }
 
-priv fn parse_nfo(bytes: [u8]) -> Option<Nfo> {
+priv fn parse_nfo(document: [u8]) -> Option<Nfo> {
+    let start: u64 = if std.bytes.starts_with(document, "\u{FEFF}") { 3 } else { 0 }
+    while start < document.len && std.text.is_ascii_space(document[start]) { start += 1 }
+    let bytes = document[start..]
     let scanner = xml.Scanner.with_options(xml.Options { max_attributes: 64 })
     scanner.push(bytes)
     scanner.finish()

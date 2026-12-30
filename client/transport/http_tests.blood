@@ -117,7 +117,7 @@ test "session storage refuses links, malformed content and files with other perm
 }
 
 test "signup carries saved profiles and persists only the session from the successful POST" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let temp = std.r#test.TempDir.new_in("/tmp", "redtide-signup")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?

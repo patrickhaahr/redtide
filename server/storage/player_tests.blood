@@ -1,7 +1,7 @@
 namespace storage
 
 test "desktop remembers either setup answer and rejects late prompts after settings edits" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-player-setup")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
@@ -37,7 +37,7 @@ test "desktop remembers either setup answer and rejects late prompts after setti
 }
 
 test "the desktop database retains viewing history and preferences without accounts or sessions" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-player")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()

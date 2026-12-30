@@ -11,7 +11,7 @@ priv fn library_json() -> str {
 priv fn signed_in() -> Model {
     let m = start(false)
     send(mut m, .Username("Ava"))
-    send(mut m, .Password(ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "bird" }))
+    send(mut m, .Password(ui.FieldChange { operation: .Type, selection: .{}, text: "bird" }))
     send(mut m, .Login)
     response(mut m, 1, 204, "")
     assert m.outbox[1] is .Request { method: "GET", id: 2, path: "/api/library", .. }
@@ -32,7 +32,7 @@ test "typing, tab, masked paste, backspace and enter submit a single login" {
     w.input_with(mut m, .Key { key: .Char { ch: 'a' } }, draw, on)
     w.input_with(mut m, .Key { key: .Tab }, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
-    let paste = ui.FieldChange { operation: .Paste, text: "☀b", selection: ui.FieldSelection {} }
+    let paste = ui.FieldChange { operation: .Paste, text: "☀b", selection: .{} }
     assert w.edit_field_with(mut m, password, paste, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     assert m.password.value == "☀b"

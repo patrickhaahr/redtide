@@ -6,7 +6,7 @@ priv fn create_session(user_id: i64, digest: str, now: i64, expires: i64) needs 
 }
 
 test "upgrading active sessions requires an explicit owner and fresh admin credentials" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let changes = schema()
         let _ = sql.migrate(changes.view_of()[0..3])?
         let now = std.sys.Clock.wall().ns / 1_000_000_000
@@ -43,7 +43,7 @@ test "upgrading active sessions requires an explicit owner and fresh admin crede
 }
 
 test "authenticated writes reject stale credentials and a revoked session at commit" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let now = std.sys.Clock.wall().ns / 1_000_000_000
         assert create_user("owner", "first")?
@@ -64,7 +64,7 @@ test "authenticated writes reject stale credentials and a revoked session at com
 }
 
 test "device last seen updates are throttled and a stale stream disappears" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         assert create_user("owner", "hash")?
         let now = std.sys.Clock.wall().ns / 1_000_000_000

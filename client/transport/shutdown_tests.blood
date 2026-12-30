@@ -1,7 +1,7 @@
 namespace network
 
 test "closing cancels a stalled library read and sends the last checkpoint without waiting for its reply" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
         defer std.sys.Net.close_quiet(move listener)
         let origin = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
@@ -56,7 +56,7 @@ priv fn submit_action(mut client: Client, mut model: app.Model, move msg: app.Ms
 }
 
 test "playback interrupts an outstanding scan or library refresh over HTTP" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         for admin in [false, true] {
             let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
             defer std.sys.Net.close_quiet(move listener)
@@ -81,7 +81,7 @@ test "playback interrupts an outstanding scan or library refresh over HTTP" {
 }
 
 test "leaving a stalled poster search frees the worker for progress and playback" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
         defer std.sys.Net.close_quiet(move listener)
         let client = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")
@@ -111,7 +111,7 @@ test "leaving a stalled poster search frees the worker for progress and playback
 }
 
 test "a new opening skips queued metadata and cancels the previous movie while waiting for headers" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
         defer std.sys.Net.close_quiet(move listener)
         let client = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")

@@ -1,7 +1,7 @@
 namespace catalog
 
 test "a reordered first start cannot expose downloads from a share missing its marker" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-original")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -50,7 +50,7 @@ test "a reordered first start cannot expose downloads from a share missing its m
 }
 
 test "one unreadable video does not take a folder offline and is retried on rescan" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-access")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -74,7 +74,7 @@ test "one unreadable video does not take a folder offline and is retried on resc
 }
 
 test "a missing mount does not block other folders or lose history on reconnect" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-folders")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -144,7 +144,7 @@ test "a missing mount does not block other folders or lose history on reconnect"
 }
 
 test "directory aliases cannot escape a root and moves across roots retain one identity" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-roots")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"
@@ -213,7 +213,7 @@ priv fn wait_online(index: u64) -> Vec<storage.Folder> needs { sql.Db, std.sys.C
 }
 
 test "a stalled first folder permits later moves and reclaims its hard link unless cancelled" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-stall")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/library.db"

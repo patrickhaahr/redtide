@@ -9,7 +9,7 @@ priv fn mask(field: ui.TextField) -> ui.TextField {
     ui.TextField {
         rev: field.rev
         value: std.text.repeat(DOT, field.value.grapheme_count())
-        selection: ui.FieldSelection { anchor, caret }
+        selection: .{ anchor, caret }
     }
 }
 
@@ -27,7 +27,7 @@ priv fn password_edit(mut field: ui.TextField, change: ui.FieldChange) {
     let caret = password_offset(field.value, change.selection.caret)
     let _ = field.apply_change(ui.FieldChange {
         operation: change.operation
-        selection: ui.FieldSelection { anchor, caret }
+        selection: .{ anchor, caret }
         text: change.text.clone()
         time_ns: change.time_ns
         basis: change.basis

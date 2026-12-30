@@ -13,7 +13,7 @@ priv fn next_request(listener: std.os.Fd, deadline: u64) -> http.Socket
 }
 
 test "concurrent artwork refills out of order, isolates accounts and cancels stalled reads on close" {
-    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, ui.WindowHost } {
+    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, tls.awslc.Sys, tls.Disabled, ui.WindowHost } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
         defer std.sys.Net.close_quiet(move listener)
         let peers = Vec.new_linear<http.Socket>()
@@ -76,7 +76,7 @@ test "concurrent artwork refills out of order, isolates accounts and cancels sta
 }
 
 test "phone prefetch fills one page, honours visible priority and recovers evicted pixels without another download" {
-    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, ui.WindowHost } {
+    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, tls.awslc.Sys, tls.Disabled, ui.WindowHost } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
         defer std.sys.Net.close_quiet(move listener)
         let cache = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}", .Android)
@@ -155,7 +155,7 @@ test "phone prefetch fills one page, honours visible priority and recovers evict
 }
 
 test "a saved edit invalidates just its late download while unrelated background bytes survive until logout" {
-    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, ui.WindowHost } {
+    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, tls.awslc.Sys, tls.Disabled, ui.WindowHost } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
         defer std.sys.Net.close_quiet(move listener)
         let cache = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}", .Android)

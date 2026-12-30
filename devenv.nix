@@ -1,7 +1,7 @@
 { pkgs, lib, ... }:
 
 let
-  version = "0.0.25";
+  version = "0.0.28";
   wasmtime = pkgs.wasmtime.overrideAttrs {
     outputs = [ "out" ];
     cargoBuildFlags = [ "--package" "wasmtime-cli" ];
@@ -18,7 +18,7 @@ let
     inherit version;
     src = pkgs.fetchurl {
       url = "https://github.com/anomalyco/blood/releases/download/v${version}/blood-${version}-linux-x86_64.tar.gz";
-      sha256 = "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84";
+      sha256 = "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b";
     };
     sourceRoot = ".";
     meta.platforms = [ "x86_64-linux" ];
@@ -36,7 +36,7 @@ let
     leaveDotGit = true;
     fetchSubmodules = false;
     postFetch = ''git -C "$out" tag v${version}'';
-    hash = "sha256-h151fka/jyitEyWJudoCHjIniVIhhVc+37iKwCvx6jU=";
+    hash = "sha256-QCmYIP+xn94BVc9xEU7naNEfVIFPOfeNVVBajUGxex4=";
   };
   libraries = with pkgs; [
     wgpu-native

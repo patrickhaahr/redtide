@@ -7,7 +7,7 @@ test "a library refresh from settings preserves the search after the selected mo
     let field = header.child("search").child("query")
     settings_frame(mut s)
     settings_tap(mut s, header.child("find"))
-    let paste = ui.FieldChange { operation: .Paste, text: "2001", selection: ui.FieldSelection {} }
+    let paste = ui.FieldChange { operation: .Paste, text: "2001", selection: .{} }
     assert s.w.edit_field_with(mut s.m, field, paste, draw, on)
     settings_frame(mut s)
     let .Some(image) = s.w.surface(art_slot(0, .Poster)) else { assert false; return }

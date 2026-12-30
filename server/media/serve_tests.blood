@@ -18,7 +18,7 @@ priv layer Fixture: Routes needs { std.sys.Fs } {
     }
 }
 
-priv fn request(raw: str) -> str needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { std.sys.IoError } {
+priv fn request(raw: str) -> str needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, tls.Tls } fails { std.sys.IoError } {
     let listener = http.listen(0)?
     defer std.sys.Net.close(move listener) ?? ()
     let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?), .None)?
@@ -39,7 +39,7 @@ priv fn request(raw: str) -> str needs { Routes, std.sys.Clock, std.sys.Fs, std.
 }
 
 test "stream a catalog path literally and honor byte ranges over loopback" {
-    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), Fixture } {
+    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), Fixture, tls.Disabled } {
         std.sys.Fs.make_dir_all("/films/series")?
         std.sys.Fs.write("/films/series/Café %20 #1.mp4", std.bytes.of_str("0123456789"))?
         let full = request("GET /film HTTP/1.1\r\nHost: local\r\n\r\n")?
@@ -64,7 +64,7 @@ test "stream a catalog path literally and honor byte ranges over loopback" {
 }
 
 test "a converted stream HEAD advertises the same type without claiming an empty body" {
-    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), Fixture } {
+    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), Fixture, tls.Disabled } {
         std.sys.Fs.make_dir_all("/films")?
         std.sys.write_text("/films/movie.mkv", "movie")?
         let head = request("HEAD /converted HTTP/1.1\r\nHost: local\r\n\r\n")?
@@ -77,7 +77,7 @@ test "a converted stream HEAD advertises the same type without claiming an empty
 }
 
 test "refuse symlinks, traversal and encoded or oversized request bodies" {
-    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), Fixture } {
+    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), Fixture, tls.Disabled } {
         std.sys.Fs.make_dir_all("/films")?
         std.sys.Fs.write("/private.mp4", std.bytes.of_str("secret"))?
         std.sys.Fs.symlink("/private.mp4", "/films/link.mp4")?
@@ -133,7 +133,7 @@ priv fn count(value: std.sync.Atomic<u64>) -> u64 { value.load(.Acquire) }
 priv fn release(gate: Gate) { gate.open.store(true, .Release) }
 
 priv fn burst(listener: std.os.Fd, gate: Gate, total: u64)
-    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError } {
     let port = std.sys.Net.local_port(listener)?
     scope {
         let server = fork { serve(listener) }
@@ -165,14 +165,14 @@ priv fn burst(listener: std.os.Fd, gate: Gate, total: u64)
 }
 
 priv fn exercise_burst(gate: view Gate, total: u64)
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError } {
     let listener = http.listen(0)?
     defer std.sys.Net.close_quiet(move listener)
     provide { Gated(gate) } { burst(listener, gate, total)? }
 }
 
 test "a full poster queue preserves save capacity and refuses excess requests promptly" {
-    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), std.tasks.PoolTasks } {
+    provide { std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.MemFs(), std.tasks.PoolTasks, tls.Disabled } {
         for total in [REQUEST_WORKERS * 3, ART_WORKERS + ART_QUEUE + REQUEST_WORKERS * 2] {
             exercise_burst(Gate {
                 arrived: std.sync.Atomic.new(0u64)
@@ -237,7 +237,7 @@ priv fn replace_movie(port: u16, started: std.sync.Atomic<u64>) needs { std.sys.
 }
 
 priv fn run_streams(listener: std.os.Fd, started: std.sync.Atomic<u64>)
-    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    needs { Routes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError } {
     let port = std.sys.Net.local_port(listener)?
     scope {
         let server = fork { serve(listener) }
@@ -249,14 +249,14 @@ priv fn run_streams(listener: std.os.Fd, started: std.sync.Atomic<u64>)
 }
 
 priv fn exercise_replacement(path: str, started: view std.sync.Atomic<u64>)
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError } {
     let listener = http.listen(0)?
     defer std.sys.Net.close_quiet(move listener)
     provide { Movies(path, started) } { run_streams(listener, started)? }
 }
 
 test "a seek can replace a closing stream without allowing a fourth conversion" {
-    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.tasks.PoolTasks } {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.tasks.PoolTasks, tls.Disabled } {
         let temp = std.r#test.TempDir.with_prefix("redtide-seek")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let path = "${temp.path()}/movie.mkv"

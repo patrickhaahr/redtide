@@ -1,7 +1,7 @@
 namespace desktop
 
 test "a folder supplied at launch waits for the lookup choice before the first scan" {
-    provide { sql.sqlite.Memory, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { sql.sqlite.Memory, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-folder-setup")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let home = temp.path()
@@ -34,7 +34,7 @@ test "a folder supplied at launch waits for the lookup choice before the first s
 }
 
 test "folders, art, subtitles and progress work with the scanner paused and no server or account" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.PoolTasks,
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.tasks.PoolTasks,
         mpv.Host, playback.TrustFile, ui.WindowHost, std.sys.TlsRoots.Empty } {
         let temp = std.r#test.TempDir.with_prefix("redtide-personal")?
         defer std.r#test.TempDir.close_quiet(move temp)
@@ -128,7 +128,7 @@ test "folders, art, subtitles and progress work with the scanner paused and no s
 }
 
 test "a queued hit cannot make the old cast searchable after a scanner commits an IMDb correction" {
-    provide { sql.sqlite.Memory, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.PoolTasks } {
+    provide { sql.sqlite.Memory, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.tasks.PoolTasks } {
         storage.migrate_player()?
         storage.configure_folders(["/films"])?
         assert storage.player_lookup(protocol.LookupToggle { enabled: true })?

@@ -57,7 +57,7 @@ priv fn same_origin(req: http.Request) -> bool {
 }
 
 priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Maintenance, probes: previews.ProbeCache, web_root: str) -> media.Transfer
-    needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { sql.Error } {
+    needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } fails { sql.Error } {
     let path = std.bytes.to_str(req.path()) ?? return status(400)
     let method = req.method()
     let read = method is .Get || method is .Head
@@ -189,7 +189,7 @@ priv fn route(req: http.Request, db: str, cache: ArtCache, dummy: str, state: Ma
 }
 
 priv layer Server(db: str, cache_root: str, dummy: str, state: Maintenance, web_root: str): media.Routes
-    needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    needs { sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let cache: ArtCache = art_cache(cache_root)
     defer close_art_cache(move cache)
 

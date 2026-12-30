@@ -1,7 +1,7 @@
 namespace catalog
 
 test "playback pins the scanned video and subtitles and ignores replacement files and links" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-selected")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()

@@ -12,3 +12,4 @@ Use the [launch and doctor](../SKILL.md) before driving a server journey. Each j
 - [LG webOS](webos.md) covers the Homebrew Channel package, remote control and old Chromium.
 - [Performance](performance.md) measures competing streams, artwork, native playback and idle work.
 - [Native Nix](nix.md) covers the standalone package, desktop launcher and NixOS user service.
+- [Blood upgrades](blood-upgrade.md) covers version pins, TLS trust, WebAssembly limits and regression checks.

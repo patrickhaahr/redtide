@@ -149,7 +149,7 @@ fn conversion_head(mut wire: std.bytes.Bytes, container: Container) -> http.Resp
 }
 
 fn convert(mut peer: http.Socket, file: std.os.Fd, probes: previews.ProbeCache, identity: str, start_ms: u64, audio: u32, height: u32, burn: Option<Burn>, container: Container)
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, tls.Tls } {
     let block = std.bytes.Bytes.with_capacity(CHUNK_SIZE)
     let result = start(file, probes, identity, start_ms, audio, height, burn, container, mut block) ?? {
         return deliver(mut peer, .Reply(http.Response.status(503)), false)

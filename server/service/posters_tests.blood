@@ -89,7 +89,7 @@ priv fn change_poster(owner: str, viewer: str) needs { media.Routes, std.sys.Fs,
 }
 
 priv fn poster_routes(root: str, hash: str, state: view Maintenance)
-    needs { std.sys.Fs, std.sys.Clock, sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Process, std.tasks.Tasks }
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Process, std.tasks.Tasks }
     fails { sql.Error, std.sys.IoError } {
     provide { Server("$root/library.db", "$root/.art", hash, state, "out/web") } {
         change_poster(sign_in("owner"), sign_in("viewer"))?
@@ -141,7 +141,7 @@ test "poster conversion passes a damaged JPEG, resumes offline and never recompr
 }
 
 test "only same-origin administrators can replace a shared poster and restore the original frame" {
-    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv, credentials.Sodium, std.sys.SystemProcess, std.tasks.PoolTasks } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.SystemFs, std.sys.SystemEnv, credentials.Sodium, std.sys.SystemProcess, std.tasks.PoolTasks } {
         credentials.init()?
         let dir = std.r#test.TempDir.with_prefix("redtide-poster-routes")?
         defer std.r#test.TempDir.close_quiet(move dir)

@@ -9,7 +9,7 @@ priv fn fetched_movie() -> OnlineInfo {
 
 test "server accounts and existing desktop folders retain their lookup policy when upgrading" {
     for enabled in [false, true] {
-        provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
             let changes = schema()
             let _ = sql.migrate(changes.view_of()[0..13])?
             assert create_user("owner", "hash")?
@@ -17,7 +17,7 @@ test "server accounts and existing desktop folders retain their lookup policy wh
             let _ = sql.migrate(changes.view_of())?
             assert lookup_choice()? == .Some(enabled)
         }
-        provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
             let changes = player_schema()
             let _ = sql.migrate(changes.view_of()[0..3])?
             configure_folders(["/movies"])?
@@ -30,7 +30,7 @@ test "server accounts and existing desktop folders retain their lookup policy wh
 }
 
 test "upgrading keeps earlier details and posters visible until TMDB replaces both" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let changes = schema()
         let _ = sql.migrate(changes.view_of()[0..16])?
         let _ = sql"""
@@ -57,7 +57,7 @@ test "upgrading keeps earlier details and posters visible until TMDB replaces bo
 }
 
 test "a version two desktop upgrades offline and retains poster metadata and playback after a restart" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-local-cache")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
@@ -101,7 +101,7 @@ test "a version two desktop upgrades offline and retains poster metadata and pla
 }
 
 test "version twelve preserves admin selections and viewer histories when filling metadata" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live } {
         let temp = std.r#test.TempDir.with_prefix("redtide-server-cache")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/server.sqlite"
@@ -134,7 +134,7 @@ test "version twelve preserves admin selections and viewer histories when fillin
 }
 
 test "lookup writes recheck the switch and file identity and never replace sidecars or an administrator edit" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let id = populate()?
         create_session(1, "owner", 0, 100)?
@@ -173,7 +173,7 @@ test "lookup writes recheck the switch and file identity and never replace sidec
 }
 
 test "a series uses one cached match, preserves episode names and retries only missing fields" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let a = File { path: "shows/Orbit (2018)/S01E01.mp4", identity: "a", title: "S01E01" }
         let b = File {
@@ -211,7 +211,7 @@ test "a series uses one cached match, preserves episode names and retries only m
 }
 
 test "new episodes trigger a gap check immediately and a miss keeps the good details offline" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         let one = File { path: "shows/Orbit/S01E01.mp4", identity: "one", title: "S01E01" }
         let two = File { path: "shows/Orbit/S01E02.mp4", identity: "two", title: "S01E02" }
@@ -241,7 +241,7 @@ test "new episodes trigger a gap check immediately and a miss keeps the good det
 }
 
 test "partial movie matches retry after a week without re-downloading a poster" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         rescan([film()])?
         let job = pending_lookups(1)?[0]

@@ -1,7 +1,7 @@
 namespace storage
 
 test "a failed first batch retains the marker requirement for the next scan" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         configure_folders(["/share"])?
         let file = File { path: "movies/Orbit.mp4", identity: "one", title: "Orbit" }
@@ -15,7 +15,7 @@ test "a failed first batch retains the marker requirement for the next scan" {
 test "a v3 catalog requires one original root when it has a marker or legacy media" {
     for marked in [false, true] {
         for indexed in [false, true] {
-            provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+            provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
                 let changes = schema()
                 let _ = sql.migrate(changes.view_of()[0..3])?
                 if marked { let _ = sql"INSERT INTO library(marked) VALUES (1)".exec()? }
@@ -40,7 +40,7 @@ test "a v3 catalog requires one original root when it has a marker or legacy med
 }
 
 test "a marked v3 library binds only to its original root and keeps IDs and per-user history through reindexing" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         let changes = schema()
         let _ = sql.migrate(changes.view_of()[0..3])?
         let _ = sql"INSERT INTO users VALUES (1, 'one', 'hash'), (2, 'two', 'hash')".exec()?
@@ -65,7 +65,7 @@ test "a marked v3 library binds only to its original root and keeps IDs and per-
 }
 
 test "session ordering protects watched timestamps and the device heartbeat together" {
-    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.migrate(schema())?
         assert create_user("one", "hash")? && create_user("two", "hash")?
         let viewer = credentials("one")? ?? fail sql.Error.NotFound

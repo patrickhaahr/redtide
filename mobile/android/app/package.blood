@@ -4,7 +4,7 @@ Package {
     deps: [
         Dep { name: "app" }
         Dep { name: "keyboard" }
-        Dep { name: "network", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "network", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "art", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "mpv", allow_ffi: true }
         Dep { name: "playback", caps: [.Fs], allow_ffi: true }

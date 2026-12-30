@@ -3,7 +3,7 @@ namespace art
 priv const ORIGIN: str = "http://127.0.0.1:8787"
 
 test "native artwork decodes lossy WebP posters and JPEG over HTTP within the requested bounds" {
-    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, ui.WindowHost } {
+    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, tls.awslc.Sys, tls.Disabled, ui.WindowHost } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let cache = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")
@@ -70,7 +70,7 @@ test "missing, denied, malformed and oversized artwork keep the fallback" {
 }
 
 test "logout clears cached artwork and discards a late worker reply" {
-    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, ui.WindowHost } {
+    provide { std.sys.Host, std.sys.Threads.Live, http.DnsLookup, tls.awslc.Sys, tls.Disabled, ui.WindowHost } {
         let cache = start(ORIGIN)
         let model = app.start()
         let scene = ui.Scene.new<app.Msg>(720.0, 480.0)

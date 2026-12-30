@@ -1,7 +1,7 @@
 namespace catalog
 
 test "a desktop scan skips a private subdirectory and indexes it after access is restored" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-drive")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/player.sqlite"
@@ -29,7 +29,7 @@ test "a desktop scan skips a private subdirectory and indexes it after access is
 }
 
 test "a missing desktop drive stays offline and a different device number retains playback only for the same file" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("redtide-remount")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let db = "${temp.path()}/player.sqlite"

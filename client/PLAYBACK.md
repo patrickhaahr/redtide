@@ -1,6 +1,6 @@
 # Blood Playback
 
-This source workspace contains two independent playback backends for Blood 0.0.25. It ships no codecs. Each host chooses its own UI, authentication, URLs and fallback policy.
+This source workspace contains two independent playback backends for Blood 0.0.28. It ships no codecs. Each host chooses its own UI, authentication, URLs and fallback policy.
 
 | Target | Package | Runtime |
 | --- | --- | --- |

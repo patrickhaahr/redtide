@@ -30,7 +30,7 @@ Use the bound `gesture path` command for a swipe that slows down. Keep x at 290 
 
 Repeat with a final (480, 1460) sample and a 480 ms duration. The immediate release should travel visibly farther. The held drag should stop at 270 px. Check a deliberate reversal and both ends of the page. Tap during a glide to stop it, then tap again to open the movie. Check that horizontal seeking still works.
 
-Run these checks on the APK after a Blood upgrade. The scene tests supply the release event themselves. Blood 0.0.25's NativeActivity filters out finger-up after vertical drags, so the build removes that filter from the staging copy. Drop the build adjustment once the pinned host forwards drag releases. The host currently passes a constant false for reduced motion.
+Run these checks on the APK after a Blood upgrade. The scene tests supply the release event themselves. Blood 0.0.28's NativeActivity filters out finger-up after vertical drags, so the build removes that filter from the staging copy. Drop the build adjustment once the pinned host forwards drag releases. The host currently passes a constant false for reduced motion.
 
 ## Thumbnail reuse
 

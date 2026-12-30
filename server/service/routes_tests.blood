@@ -71,7 +71,7 @@ priv fn saved_together(ria: str, max: str) needs { media.Routes, std.sys.Fs, sql
 }
 
 priv fn exercise(root: str, scanning: Maintenance)
-    needs { std.sys.Fs, std.sys.Clock, sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Process, std.tasks.Tasks } fails { sql.Error, credentials.Error, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, sql.Db, sql.sqlite.Sqlite, credentials.Sodium, std.sys.Process, std.tasks.Tasks } fails { sql.Error, credentials.Error, std.sys.IoError } {
     let hash = credentials.hash("pass")?
     assert storage.create_user("ria", hash)?
     assert storage.create_user("max", hash)?
@@ -161,7 +161,7 @@ priv fn exercise(root: str, scanning: Maintenance)
 }
 
 test "authenticated routes isolate progress, police media IDs and revoke stream access" {
-    provide { std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemEnv, sql.sqlite.Memory, credentials.Sodium, std.sys.SystemProcess, std.tasks.PoolTasks } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.SystemFs, std.sys.SystemEnv, sql.sqlite.Memory, credentials.Sodium, std.sys.SystemProcess, std.tasks.PoolTasks } {
         credentials.init()?
         storage.migrate("library.db")?
         let scanning = maintenance()
