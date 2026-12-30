@@ -37,6 +37,7 @@ struct State {
     width: f64 = 0.0
     height: f64 = 0.0
     scale: f64 = 1.0
+    stale: bool = true
     touch: Option<Scroll> = .None
     swipe: Swipe = .Idle
     reduced: bool = false
@@ -156,14 +157,13 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     let _ = js.call(loaded, c"then", [ready, s.detached])
     let controls = js.element("controls")
     js.set(controls, c"onsubmit", s.listener)
-    js.set(controls, c"onwheel", s.listener)
     let navigator = js.global(c"navigator")
     s.remote_control = js.read_text(navigator, c"userAgent").contains("Web0S")
     if s.remote_control {
         let root = js.get(doc, c"documentElement")
         js.set_text(root, c"className", "remote")
-    }
-    if js.read(navigator, c"maxTouchPoints") > 0.0 {
+        js.set(controls, c"onwheel", s.listener)
+    } else {
         s.touch = .Some(Scroll {})
         let scroller = js.element("scroller")
         let listener = callback(mut js, handle, SCROLLED)
@@ -279,9 +279,11 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
     perform(mut s, mut js, handle, leaving)
     if leaving { return }
     record_history(mut s, mut js)
-    paint(mut js, s.surface, s.renderer, s.width, s.height, s.scale)
-    presentation(mut s, mut js)
-    controls(mut s, mut js, focus)
+    if std.mem.replace(mut s.stale, false) {
+        paint(mut js, s.surface, s.renderer, s.width, s.height, s.scale)
+        presentation(mut s, mut js)
+        controls(mut s, mut js, focus)
+    }
     walk(mut s, mut js)
     sync_scroll(mut s, mut js, kind == SCROLLED)
     schedule(mut s, mut js, handle, rotation)

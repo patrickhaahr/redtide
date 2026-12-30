@@ -34,6 +34,9 @@ priv const FORWARD: i32 = 108
 priv const ESCAPE: i32 = 27
 priv const BACK: i32 = 461
 priv const STOP: i32 = 413
+priv const LEFT: i32 = 63234
+priv const RIGHT: i32 = 63235
+priv const FEATURED: str = "Open featured "
 
 priv fn gap(from: f32, size: f32, other: f32, other_size: f32) -> f32 {
     std.num.max(0.0, std.num.max(other - from - size, from - other - other_size))
@@ -87,8 +90,15 @@ priv fn backdrop(label: str) -> bool {
 priv fn spots(s: State) -> Vec<Spot> {
     let out: Vec<Spot> = []
     let dialog = app.dialog_open(s.model)
+    let featured = false
     for node in s.surface.controls {
-        if !operable(node, dialog) || backdrop(name(s.surface, node)) { continue }
+        if !operable(node, dialog) { continue }
+        let label = name(s.surface, node)
+        if backdrop(label) { continue }
+        if label.starts_with(FEATURED) {
+            if featured { continue }
+            featured = true
+        }
         out.push(Spot { id: node.id, x: node.x, y: node.y, w: node.w, h: node.h })
     }
     move out
@@ -240,6 +250,10 @@ fn remote_key(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool
     if hidden || id == 0 {
         if hidden { s.remote.last = Spot { x: s.width.to_f32() * 0.5, y: s.height.to_f32() } }
         s.remote.walk = .Nearest
+        return true
+    }
+    if sideways && js.read_text(target, c"ariaLabel").starts_with(FEATURED) {
+        let _ = step(mut s, ui.engine.EV_KEY, 0, if toward is .Left { LEFT } else { RIGHT }, 0)
         return true
     }
     let all = spots(s)

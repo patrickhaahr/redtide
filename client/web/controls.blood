@@ -5,14 +5,16 @@ priv fn now_ns() -> u64 needs { browser.Host } {
 }
 
 fn step(mut s: State, kind: u32, mods: u32, a: i32, b: i32) -> ui.web.FrameHeader needs { browser.Host } {
-    s.surface.step_with(mut s.model, now_ns(), kind, mods, a, b, app.draw, app.on)
+    let header = s.surface.step_with(mut s.model, now_ns(), kind, mods, a, b, app.draw, app.on)
+    if !s.surface.win.slab.ran.is_empty() { s.stale = true }
+    header
 }
 
 fn resize(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     let area = js.element("surface")
     let window = js.global(c"window")
     let view = js.get(window, c"visualViewport")
-    if view != browser.UNDEFINED && view != browser.NULL && js.read(view, c"scale") <= 1.0 {
+    if view != browser.UNDEFINED && view != browser.NULL && !s.remote_control && js.read(view, c"scale") <= 1.0 {
         let viewport = js.element("viewport")
         let style = js.get(viewport, c"style")
         let top = js.read(view, c"offsetTop")
@@ -21,7 +23,10 @@ fn resize(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     }
     let width = js.read(area, c"clientWidth")
     let height = js.read(area, c"clientHeight")
-    let scale = std.num.min(3.0, js.read(window, c"devicePixelRatio"))
+    let scale = if s.remote_control {
+        let screen = js.get(window, c"screen")
+        js.read(screen, c"width") / width
+    } else { std.num.min(3.0, js.read(window, c"devicePixelRatio")) }
     if width == s.width && height == s.height && scale == s.scale { return }
     s.width = width
     s.height = height
@@ -202,6 +207,7 @@ priv fn edit(mut s: State, mut js: browser.Scope, kind: str, el: browser.Value) 
     let size = 0u32
     for node in s.surface.controls { if node.id == id { size = node.value_len } }
     let command = if value.is_empty() { ui.web.EDIT_BACKSPACE } else { ui.web.EDIT_PASTE }
+    s.stale = true
     let _ = s.surface.edit_with(mut s.model, id, now_ns(), h.focus_rev, command, 0, size, value, app.draw, app.on)
 }
 
@@ -253,10 +259,9 @@ fn sync_scroll(mut s: State, mut js: browser.Scope, from_browser: bool) needs { 
         let style = js.get(spacer, c"style")
         js.set_text(style, c"height", "${std.f32.ceil(pos.limit)}px")
     }
-    if !from_browser && prev.top != pos.top {
-        let scroller = js.element("scroller")
-        js.set_number(scroller, c"scrollTop", pos.top.to_f64())
-    }
+    let scroller = js.element("scroller")
+    let drifted = from_browser && (js.read(scroller, c"scrollTop") - pos.top.to_f64()).abs() > 1.0
+    if drifted || (!from_browser && prev.top != pos.top) { js.set_number(scroller, c"scrollTop", pos.top.to_f64()) }
     s.touch = .Some(pos)
 }
 
@@ -291,8 +296,12 @@ priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { b
     }
     if !field && (key == "PageDown" || key == "PageUp") {
         let _ = js.call(event, c"preventDefault", [])
-        let amount = std.num.max(82.0, s.height - 270.0).to_f32()
-        scroll_grid(mut s, if key == "PageDown" { amount } else { -amount })
+        let amount = std.num.max(82.0, s.height - 270.0)
+        let options = js.object()
+        js.set_number(options, c"top", if key == "PageDown" { amount } else { -amount })
+        js.set_text(options, c"behavior", if s.reduced { "auto" } else { "smooth" })
+        let scroller = js.element("scroller")
+        let _ = js.call(scroller, c"scrollBy", [options])
         return
     }
     let code: i32 = match key {
@@ -358,7 +367,6 @@ fn input(mut s: State, mut js: browser.Scope, kind: str, event: browser.Value) -
         }
         "wheel" => {
             if js.get(event, c"ctrlKey") == browser.TRUE { return false }
-            if s.touch is .Some(pos) && pos.limit > 0.0 { let _ = js.call(event, c"preventDefault", []) }
             let x = js.read(event, c"clientX")
             let y = js.read(event, c"clientY")
             let mode = js.read(event, c"deltaMode")

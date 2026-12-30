@@ -1,7 +1,7 @@
 namespace webos
 
 priv const ID: str = "me.haahr.redtide"
-priv const VERSION: str = "1.0.0"
+priv const VERSION: str = "1.0.1"
 priv const RELEASED: i64 = 1798588800
 
 pub struct Assets {
@@ -109,7 +109,7 @@ priv fn member(mut out: Vec<u8>, name: str, data: [u8]) {
 pub fn package(assets: Assets, origin: str) -> Vec<u8> fails { tar.Error } {
     let info = std.json.encode(AppInfo {
         id: ID, version: VERSION, vendor: "Redtide", type: "web", main: "index.html", title: "Redtide"
-        icon: "icon.png", largeIcon: "icon-large.png", bgColor: "#09090b", resolution: "1280x720"
+        icon: "icon.png", largeIcon: "icon-large.png", bgColor: "#09090b", resolution: "1920x1080"
         disableBackHistoryAPI: true
     })
     let manifest = std.json.encode(PackageInfo { id: ID, version: VERSION, app: ID })

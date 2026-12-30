@@ -41,3 +41,38 @@ lane:
 finish:
   ret <16 x i8> %result
 }
+
+define ptr @_emscripten_memcpy_bulkmem(ptr %to, ptr %from, i32 %size) "no-builtins" {
+start:
+  %end = and i32 %size, -8
+  br label %words
+
+words:
+  %at = phi i32 [ 0, %start ], [ %after, %word ]
+  %more = icmp ult i32 %at, %end
+  br i1 %more, label %word, label %tail
+
+word:
+  %source = getelementptr i8, ptr %from, i32 %at
+  %target = getelementptr i8, ptr %to, i32 %at
+  %value = load i64, ptr %source, align 1
+  store i64 %value, ptr %target, align 1
+  %after = add i32 %at, 8
+  br label %words
+
+tail:
+  %last = phi i32 [ %end, %words ], [ %next, %byte ]
+  %left = icmp ult i32 %last, %size
+  br i1 %left, label %byte, label %done
+
+byte:
+  %single = getelementptr i8, ptr %from, i32 %last
+  %slot = getelementptr i8, ptr %to, i32 %last
+  %piece = load i8, ptr %single
+  store i8 %piece, ptr %slot
+  %next = add i32 %last, 1
+  br label %tail
+
+done:
+  ret ptr %to
+}
