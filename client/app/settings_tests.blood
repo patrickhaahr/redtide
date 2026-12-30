@@ -31,11 +31,19 @@ priv fn settings_reply(mut s: SettingsScreen, path: str, status: u16, body: str)
     settings_frame(mut s)
 }
 
+priv fn open_profile(mut s: SettingsScreen) -> ui.Id needs { std.r#test.Asserts } {
+    let root = ui.key(s.m.viewer_root)
+    settings_tap(mut s, root.child("library").child("header").child("profile"))
+    assert s.m.browse.header is .Profile
+    root.child("profile").child("position").child("panel").child("menu")
+}
+
 priv fn settings_start(width: f32, height: f32) -> SettingsScreen needs { std.r#test.Asserts } {
     let s = SettingsScreen { m: start(), w: ui.Scene.open<Msg>(256, width, height) }
     s.w.prefer(.Instant)
     settings_reply(mut s, "/api/library", 200, "{\"username\":\"Ava\",\"items\":[{\"id\":12,\"title\":\"Orbit\",\"position_ms\":0}]}")
-    settings_tap(mut s, ui.key("home").child("library").child("header").child("settings"))
+    let menu = open_profile(mut s)
+    settings_tap(mut s, menu.child("settings"))
     move s
 }
 
@@ -78,7 +86,8 @@ test "a new viewer can switch modes, retry a taken name, sign in and see fresh s
     settings_reply(mut s, "/api/signup", 204, "")
     settings_reply(mut s, "/api/library", 200, "{\"username\":\"Bo2\",\"items\":[]}")
     assert s.m.session is .Library && !s.m.library.admin
-    settings_tap(mut s, home.child("library").child("header").child("logout"))
+    let menu = open_profile(mut s)
+    settings_tap(mut s, menu.child("logout"))
     settings_reply(mut s, "/api/logout", 204, "")
     settings_reply(mut s, "/api/signup", 200, "{\"allow_signups\":false}")
     assert s.w.rect_of(switch).is_none() && s.m.username.is_empty() && s.m.password.value.is_empty()

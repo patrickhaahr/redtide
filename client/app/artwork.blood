@@ -3,6 +3,7 @@ namespace app
 priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
 
 priv const ART_BAND: u32 = 1_000_000_000
+priv const NEIGHBOR_BAND: u32 = 4
 priv const BACKDROP: i64 = 1_000_000_000_000
 
 @derive(Copy)
@@ -51,6 +52,10 @@ pub fn keep_artwork(m: Model) -> bool {
     can_browse(m) || m.session is .Settings
 }
 
+pub fn showing_feature(m: Model) -> bool {
+    home_screen(m.browse) && can_browse(m) && m.posters.phase is .Closed
+}
+
 pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
     let offset = slot_id % ART_BAND
     if offset < 2 || !can_browse(m) { return .None }
@@ -67,6 +72,7 @@ pub fn art_id(m: Model, slot_id: u32) -> Option<i64> {
     if !item.available || item.id <= 0 || item.id >= BACKDROP { return .None }
     match slot_id / ART_BAND {
         0 => .Some(-item.id)
+        band if band == NEIGHBOR_BAND => .Some(-item.id)
         1 => .Some(item.id)
         2 => .Some(item.id + BACKDROP)
         _ => .None
@@ -111,12 +117,21 @@ pub fn thumbnail_page(m: Model, slots: [ui.engine.SurfacePlacement], mut page: V
         if art_id(m, slot) is .Some(id) { page.push(id) }
     }
     let limit = page.len() + PAGE_SIZE
+    let neighbors = 0u64
     for slot in slots {
+        if slot.slot_id / ART_BAND == NEIGHBOR_BAND && slot.slot_id != LOGO_SLOT {
+            neighbors += 1
+            continue
+        }
         let id = art_id(m, slot.slot_id) ?? continue
         if prefetchable_art(id) && !page.contains(id) { page.push(id) }
         if page.len() == limit { return }
     }
     if page.is_empty() || !home_screen(m.browse) { return }
+    if neighbors != 0 && m.browse.rotation is .Waiting { next, .. } {
+        let incoming = m.browse.tiles[(next + neighbors) % m.browse.tiles.len()]
+        if art_id(m, art_slot(incoming.index, .Poster)) is .Some(id) && !page.contains(id) { page.push(id) }
+    }
     for i in 0..PAGE_SIZE {
         shelf_poster(m, m.browse.movies, i, mut page, limit)
         shelf_poster(m, m.browse.shows, i, mut page, limit)
@@ -149,9 +164,9 @@ priv fn art_image(m: Model, id: i64) -> ui.ImageId {
     ui.ImageId.none()
 }
 
-priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f32, h: f32) {
+priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f32, h: f32, companion: bool = false) {
     let p = palette()
-    let slot = art_slot(index, kind)
+    let slot = art_slot(index, kind) + if companion { NEIGHBOR_BAND * ART_BAND } else { 0u32 }
     let id = art_id(m, slot) ?? 0
     let backdrop = kind is .Backdrop
     let radius = p.radius
@@ -160,17 +175,24 @@ priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f
         let image = art_image(m, id)
         if image.is_none() {
             v.col("blank", ui.Box {
-                h: .Fill, align: .Center, justify: .Center
+                h: .Fill, align: .Center, justify: .Center, gap: 8.0
                 style: v.style(ui.Style { bg: .Some(p.panel) })
             }) { mut v =>
                 icon(mut v, .Film, p.muted)
+                if companion {
+                    let title = video_name(m.library.items[index])
+                    let columns = ((w - 20.0) / 8.5).to_u64()
+                    wrapped_text(mut v, "name", preview_text(title, columns - 1, 2), columns, v.style(ui.Style {
+                        font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center), color: .Some(p.ink)
+                    }))
+                }
             }
         } else {
             v.image("frame", ui.Size { w, h }, image)
         }
         if id != 0 { v.surface_styled("art", slot, .Fixed(w), .Fixed(h), shape) }
         if backdrop {
-            backdrop_fade(p, mut v, w, h)
+            if !home_screen(m.browse) && !m.web { backdrop_fade(p, mut v, w, h) }
         } else {
             v.rect("edge", ui.Box {
                 h: .Fill, style: v.style(ui.Style { radius, border_w: 1.0, border: .Some(ui.Color.srgb(255, 255, 255, 0.1)) })

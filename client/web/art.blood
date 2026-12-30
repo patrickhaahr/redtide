@@ -47,6 +47,38 @@ priv fn prefetch(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     }
 }
 
+priv fn draw_copy(mut js: browser.Scope, img: browser.Value, canvas: browser.Value) needs { browser.Host } {
+    if canvas == browser.NULL || js.get(canvas, c"hidden") != browser.TRUE { return }
+    let width = js.get(img, c"naturalWidth")
+    let height = js.get(img, c"naturalHeight")
+    js.set(canvas, c"width", width)
+    js.set(canvas, c"height", height)
+    let kind = js.text("2d")
+    let ink = js.call(canvas, c"getContext", [kind])
+    if ink == browser.NULL { return }
+    let zero = js.number(0.0)
+    let _ = js.call(ink, c"drawImage", [img, zero, zero])
+    js.set(canvas, c"hidden", browser.FALSE)
+}
+
+priv fn copy_image(mut js: browser.Scope, id: i64) -> browser.Value needs { browser.Host } {
+    let canvas = js.element("copy-$id")
+    if canvas != browser.NULL { return canvas }
+    canvas = js.create("canvas")
+    js.set_text(canvas, c"id", "copy-$id")
+    js.set(canvas, c"hidden", browser.TRUE)
+    let parent = js.element("art")
+    let _ = js.call(parent, c"appendChild", [canvas])
+    let img = js.element("art-$id")
+    if js.get(img, c"hidden") == browser.FALSE { draw_copy(mut js, img, canvas) }
+    canvas
+}
+
+priv fn remove_copy(mut js: browser.Scope, id: i64) needs { browser.Host } {
+    let canvas = js.element("copy-$id")
+    if canvas != browser.NULL { let _ = js.call(canvas, c"remove", []) }
+}
+
 fn image_result(mut s: State, mut js: browser.Scope, img: browser.Value, loaded: bool) needs { browser.Host } {
     let key = js.read_text(img, c"id")
     if !js.same(img, js.element(key)) { return }
@@ -55,6 +87,10 @@ fn image_result(mut s: State, mut js: browser.Scope, img: browser.Value, loaded:
     if loaded {
         if s.art.contains(id) {
             js.set(img, c"hidden", browser.FALSE)
+            if s.repeated_art.contains(id) {
+                let canvas = js.element("copy-$id")
+                draw_copy(mut js, img, canvas)
+            }
         } else {
             let ready = js.call(img, c"decode", [])
             let _ = js.call(ready, c"catch", [s.detached])
@@ -101,23 +137,35 @@ priv fn refresh_images(mut ids: Vec<i64>, model: app.Model, epoch: u32, mut js: 
 }
 
 fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+    let parent = js.element("art")
+    let style_name = if app.showing_feature(s.model) { "featured" } else { "" }
+    if js.read_text(parent, c"className") != style_name { js.set_text(parent, c"className", style_name) }
     if s.art_epoch != s.model.art_epoch {
+        for id in s.repeated_art { remove_copy(mut js, id) }
+        s.repeated_art.clear()
         s.loading_art.retain { id => app.retained_art(s.model, s.art_epoch, id) == id }
         refresh_images(mut s.recent_art, s.model, s.art_epoch, mut js)
         refresh_images(mut s.art, s.model, s.art_epoch, mut js)
         s.art_epoch = s.model.art_epoch
     }
     let previous = std.mem.take(mut s.art)
+    let previous_copies = std.mem.take(mut s.repeated_art)
     app.thumbnail_page(s.model, s.surface.win.surfaces(), mut s.page_art)
     for slot in s.surface.win.surfaces() {
         if !slot.visible { continue }
         let .Some(id) = app.art_id(s.model, slot.slot_id) else { continue }
-        if s.art.contains(id) { continue }
-        s.art.push(id)
-        let img = show_image(mut s, mut js, id, previous.contains(id))
+        let element = if s.art.contains(id) {
+            let (kind, _) = app.art_key(id)
+            if !(kind is .Poster) || s.repeated_art.contains(id) { continue }
+            s.repeated_art.push(id)
+            copy_image(mut js, id)
+        } else {
+            s.art.push(id)
+            show_image(mut s, mut js, id, previous.contains(id))
+        }
         let r = slot.rect
-        js.place(img, r.x, r.y, r.w, r.h)
-        let style = js.get(img, c"style")
+        js.place(element, r.x, r.y, r.w, r.h)
+        let style = js.get(element, c"style")
         js.set_text(style, c"borderRadius", "${slot.radii.tl}px")
         let clip = slot.clip
         if clip.w > 0.0 && clip.h > 0.0 {
@@ -129,6 +177,9 @@ fn artwork(mut s: State, mut js: browser.Scope) needs { browser.Host } {
         } else {
             js.set_text(style, c"clipPath", "")
         }
+    }
+    for id in previous_copies {
+        if !s.repeated_art.contains(id) { remove_copy(mut js, id) }
     }
     for id in previous {
         if s.art.contains(id) { continue }

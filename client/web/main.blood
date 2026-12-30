@@ -29,6 +29,7 @@ struct State {
     playback: Playback = .Idle
     generation: u32 = 0
     art: Vec<i64> = []
+    repeated_art: Vec<i64> = []
     recent_art: Vec<i64> = []
     page_art: Vec<i64> = []
     loading_art: Vec<i64> = []
@@ -103,7 +104,8 @@ priv fn renderer(mut js: browser.Scope, handle: u64, adapter: browser.Value) nee
     }
     let ok = callback(mut js, handle, READY)
     let fail_view = callback(mut js, handle, FAILED)
-    let promise = js.call(api, c"renderer", [back, fail_view])
+    let overlay = js.element("overlay")
+    let promise = js.call(api, c"renderer", [back, fail_view, overlay])
     let _ = js.call(promise, c"then", [ok, fail_view])
 }
 
@@ -222,6 +224,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
     needs { browser.Host, Planes } {
     let leaving = false
     let idle = s.model.status is .Idle
+    let focus = s.surface.win.focused()
     match kind {
         DETACHED => return
         START => return graphics(mut js, handle)
@@ -277,7 +280,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
     }
     paint(mut js, s.surface, s.renderer, s.width, s.height, s.scale)
     presentation(mut s, mut js)
-    controls(mut s, mut js)
+    controls(mut s, mut js, focus)
     sync_scroll(mut s, mut js, kind == SCROLLED)
     schedule(mut s, mut js, handle, rotation)
 }

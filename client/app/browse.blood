@@ -5,6 +5,12 @@ pub const PAGE_SIZE: u64 = 20
 @derive(Copy, Eq, Show)
 pub enum Filter { All, Movies, Shows, Continue }
 
+@derive(Copy, Eq)
+enum Header { Closed, Search, Profile }
+
+@derive(Copy)
+pub enum HeaderAction { Search, Clear, Profile, Refresh, Dismiss }
+
 @derive(Copy)
 enum Location {
     Library
@@ -25,6 +31,8 @@ struct Shelf {
 }
 
 struct Browse {
+    header: Header = .Closed
+    to_top: bool = false
     spotlight: Option<i64> = .None
     rotation: Rotation = .Ready
     departing: Option<u64> = .None
@@ -164,6 +172,14 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
 
 priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
     match msg {
+        .Home => {
+            b.header = .Closed
+            b.to_top = true
+            b.location = .Library
+            b.filter = .All
+            b.page = 0
+            b.query = ""
+        }
         .Page(page) => {
             if page <= b.tiles.len().saturating_sub(1) / PAGE_SIZE { b.page = page }
             return
@@ -178,6 +194,7 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
             return
         }
         .Search(query) => {
+            b.header = .Search
             b.query = query.clone()
             b.location = .Library
             b.page = 0
@@ -205,7 +222,8 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
         }
         .Back => match b.location {
             .Library => {
-                if b.query.is_empty() { b.filter = .All }
+                if b.header is .Search { b.header = .Closed }
+                else if b.query.is_empty() { b.filter = .All }
                 b.query = ""
                 b.page = 0
             }

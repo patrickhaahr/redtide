@@ -1,12 +1,24 @@
 namespace app
 
 @derive(Copy)
-priv enum Icon { Film, Folder, Arrow, Refresh, Search, Clear, Left, Right, First, Last, Fullscreen, Play, Pause, Settings, Check, Unchecked, Info, Episodes }
+priv enum Icon { Film, Folder, Arrow, Refresh, Search, Clear, Left, Right, First, Last, Fullscreen, Play, Pause, Settings, Check, Unchecked, Info, Episodes, Profile, Logout }
 
 priv fn icon(mut v: ui.View<Msg>, kind: Icon, ink: ui.Color) {
     v.canvas_static("icon", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
         let line = ui.canvas.StrokeStyle { ink, width: 1.9, caps: ui.CAP_ROUND }
         match kind {
+            .Profile => {
+                c.arc(pt(10.0, 6.0), 3.4, 0.0, 6.2832, line)
+                c.arc(pt(10.0, 18.4), 6.8, 3.32, 6.1, line)
+            }
+            .Logout => {
+                c.line(pt(8.0, 2.5), pt(3.0, 2.5), line)
+                c.line(pt(3.0, 2.5), pt(3.0, 17.5), line)
+                c.line(pt(3.0, 17.5), pt(8.0, 17.5), line)
+                c.line(pt(8.0, 10.0), pt(18.0, 10.0), line)
+                c.line(pt(14.0, 6.0), pt(18.0, 10.0), line)
+                c.line(pt(14.0, 14.0), pt(18.0, 10.0), line)
+            }
             .Folder => {
                 let edge = ui.canvas.StrokeStyle { ink, width: 1.6, caps: ui.CAP_ROUND }
                 c.line(pt(2.0, 4.0), pt(8.0, 4.0), edge)

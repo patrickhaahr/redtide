@@ -39,20 +39,11 @@ priv fn feature_action(p: Palette, mut v: ui.View<Msg>, key: str, text: str, kin
 priv fn feature_actions(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32) {
     let p = palette()
     let item = m.library.items[tile.index]
-    let home = home_screen(m.browse)
-    let edit = !home && m.library.admin && item.available
+    let edit = m.library.admin && item.available
     let play_width: f32 = if edit && width < 340.0 { 100.0 } else if width < 340.0 { 116.0 } else { 134.0 }
     v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
         if item.available {
             feature_action(p, mut v, "play", play_label(item), .Play, play_width, .Select(tile.index), true)
-        }
-        if home {
-            if tile.episodes != 0 {
-                feature_action(p, mut v, "episodes", "Episodes", .Episodes, 132.0, .Series(tile.index), false)
-            } else {
-                icon_button(p, mut v, "details", "Details", .Info, .Detail(tile.index), false)
-            }
-        } else if item.available {
             let edit_width: f32 = if width < 276.0 { 80.0 } else { 108.0 }
             let reserved = if edit { edit_width + 10.0 } else { 0.0 }
             mark_button(p, mut v, tile.index, item, std.num.min(166.0, width - play_width - 10.0 - reserved))
@@ -80,9 +71,11 @@ priv fn feature_metadata(item: protocol.Video, tile: Tile, columns: u64, home: b
     ui.tokens.fit(text, columns, .Right)
 }
 
-priv fn feature_status(item: protocol.Video) -> str {
+priv fn feature_status(item: protocol.Video, compact: bool = false) -> str {
     if !item.available { return "File offline" }
-    let text = if item.series.is_empty() { "" } else { "${episode_code(item)}  ·  ${item.title}" }
+    let text = if item.series.is_empty() { "" }
+        else if compact && (item.watched || resumable(item)) { episode_code(item) }
+        else { "${episode_code(item)}  ·  ${item.title}" }
     if item.watched || resumable(item) {
         if !text.is_empty() { text.push("  ·  ") }
         text.push(if item.watched { "Watched" } else { "Resume at ${timestamp(item.position_ms)}" })
@@ -119,7 +112,9 @@ priv fn display_title(m: Model, mut v: ui.View<Msg>, title: str, width: f32, siz
         v.text_box("title", title, .Fill, height, style)
     } else {
         let columns = std.num.max(4u64, (width / (point * avg)).to_u64())
-        let name = if home { preview_text(title, columns - 1, 2) } else { title.clone() }
+        let name = if !home { title.clone() }
+            else if showing_feature(m) { ui.tokens.fit(title, columns - 1, .Right) }
+            else { preview_text(title, columns - 1, 2) }
         wrapped_text(mut v, "title", name, columns, style, height)
     }
     v.describe_heading()
@@ -131,7 +126,6 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
     let title = video_name(item)
     let status = feature_status(item)
     let wide = split_feature(v.width(), v.height())
-    let home = home_screen(m.browse)
     let expanded = wide && v.height() >= 460.0
     let spacing: f32 = if expanded { 15.0 } else { 8.0 }
     let gap: f32 = 14.0
@@ -142,40 +136,24 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
     let top: f32 = if wide { 0.0 } else { image_h + 10.0 }
     v.stack("feature", ui.Box {}) { mut v =>
         v.row("backdrop", ui.Box { justify: .End }) { mut v =>
-            featured_art(m, mut v, tile, image_w, image_h)
+            cover(m, mut v, tile.index, .Backdrop, image_w, image_h)
         }
         v.col("copy", ui.Box {
             w: .Fixed(width), min_h: image_h, justify: .Center
             gap: spacing
             pad: ui.Insets { left: 0.0, right: 0.0, top, bottom: 0.0 }
         }) { mut v =>
-            let space = 16.0 + size * 0.75 * 1.25 * 2.0 + 19.0 + spacing * 2.0
-            let intro = if !home { 0.0 } else if expanded { space + spacing + 46.0 } else { space }
-            v.col_at("intro", tile.index, ui.Box {
-                gap: spacing, min_h: intro, justify: .Center
-                style: v.style(ui.Style { fade_enter: home, enter_dy: if home { 4.0 } else { 0.0 } })
-            }) { mut v =>
-                let meta = feature_metadata(item, tile, (width / 8.0).to_u64(), home)
-                v.text_box("meta", meta, .Fill, .Hug, label(mut v, 13.0, ui.FACE_SEMIBOLD, p.accent))
-                display_title(m, mut v, title, width, size, home)
-                if !status.is_empty() {
-                    let text = if home { ui.tokens.fit(status, (width / 9.4).to_u64(), .Right) } else { status }
-                    wrapped_text(mut v, "state", text, (width / 9.4).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
-                }
-                if home && expanded && !item.description.is_empty() {
-                    let limit = (width / 9.0).to_u64()
-                    let summary = preview_text(item.description, limit - 1, if status.is_empty() { 3u64 } else { 2u64 })
-                    wrapped_text(mut v, "summary", summary, limit, v.style(ui.Style {
-                        font: ui.Font { line_height: 23.0, ..ui.Font.sized(16.0, ui.FACE_REGULAR) }, color: .Some(p.muted)
-                    }))
-                }
+            let meta = feature_metadata(item, tile, (width / 8.0).to_u64())
+            v.text_box("meta", meta, .Fill, .Hug, label(mut v, 13.0, ui.FACE_SEMIBOLD, p.accent))
+            display_title(m, mut v, title, width, size, false)
+            if !status.is_empty() {
+                wrapped_text(mut v, "state", status, (width / 9.4).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
             }
             feature_actions(m, mut v, tile, width)
-            if home { feature_steps(m, mut v, width) }
-            if !home && !item.cast.is_empty() {
+            if !item.cast.is_empty() {
                 wrapped_text(mut v, "cast", "Starring  ${item.cast}", (width / 9.3).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
             }
-            if !home && !item.description.is_empty() {
+            if !item.description.is_empty() {
                 wrapped_text(mut v, "synopsis", item.description, (width / 9.3).to_u64(), v.style(ui.Style {
                     font: ui.Font { line_height: 23.0, ..ui.Font.sized(16.0, ui.FACE_REGULAR) }, color: .Some(p.muted)
                 }))

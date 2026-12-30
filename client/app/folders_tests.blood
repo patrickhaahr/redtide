@@ -54,7 +54,8 @@ test "the local picker rejects stale replies and removing the last folder return
     local_library(mut s.m, scan, [move folder], protocol.Library { username: "", items: [move movie] })
     settings_frame(mut s)
     let library = home.child("library")
-    settings_tap(mut s, library.child("header").child("folders"))
+    let menu = open_profile(mut s)
+    settings_tap(mut s, menu.child("settings"))
     let remove = folders.child("local").child("roots").child("0").child("remove")
     settings_tap(mut s, remove)
     let confirm = folders.child("confirm").child("confirm")
@@ -64,7 +65,7 @@ test "the local picker rejects stale replies and removing the last folder return
     settings_tap(mut s, confirm.child("forget"))
     let .Local { id: forget, job: .Forget(root) } = s.m.outbox[0] else { assert false; return }
     assert root == path
-    assert s.w.rect_of(library.child("header").child("folders")).is_none()
+    assert s.w.rect_of(library.child("header").child("profile")).is_none()
     s.m.outbox.clear()
     local_library(mut s.m, forget, [], protocol.Library { username: "", items: [] })
     settings_frame(mut s)

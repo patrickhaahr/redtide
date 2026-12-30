@@ -39,6 +39,8 @@ pub enum Msg {
     Login
     Logout
     Refresh
+    Home
+    Header { action: HeaderAction, focus: ui.Id }
     Page(u64)
     Search(str)
     Filter(Filter)
@@ -184,6 +186,10 @@ pub fn seek(mut m: Model, position_ms: u64) {
 }
 
 priv fn transition(mut m: Model, msg: Msg) {
+    if m.browse.header is .Profile && msg is .Back | .Escape | .Logout | .Settings | .Refresh | .SwitchSource {
+        m.browse.header = if m.browse.query.is_empty() { .Closed } else { .Search }
+        if msg is .Back | .Escape { return }
+    }
     if m.session is .Library && !m.notice.is_empty() { m.notice = "" }
     if !(m.posters.phase is .Closed) && msg is .Back | .Escape {
         replace_editor(mut m.posters, PosterEditor {})
@@ -236,7 +242,16 @@ priv fn transition(mut m: Model, msg: Msg) {
             .Unavailable => refresh(mut m)
             _ => {}
         }
-        .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Detail(_) | .Shelf { .. } => if can_browse(m) {
+        .Header { action, .. } => if can_browse(m) || m.session is .Unavailable {
+            match action {
+                .Search => m.browse.header = .Search
+                .Profile => m.browse.header = .Profile
+                .Clear => navigate(mut m.browse, m.library.items, .Search(""))
+                .Dismiss => transition(mut m, .Back)
+                .Refresh => transition(mut m, .Refresh)
+            }
+        }
+        .Home | .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Detail(_) | .Shelf { .. } => if can_browse(m) {
             navigate(mut m.browse, m.library.items, msg)
         }
         .Settings => if can_browse(m) {
@@ -341,6 +356,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     let epoch = m.epoch
     let remaining = m.countdown
     transition(mut m, msg)
+    if msg is .Header { focus, .. } { cmds.focus(focus) }
     if m.epoch != epoch { cmds.after(std.time.millis(15000), .Timeout(m.epoch)) }
     if m.countdown > 0 && m.countdown != remaining {
         cmds.after(std.time.millis(1000), .Countdown(m.epoch))

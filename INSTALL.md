@@ -44,8 +44,8 @@ Explicit settings lock the in-app control. Removing the override restores the sa
 
 **Posters and metadata** starts off. Choose **Enable automatic lookup** to fill missing details in the background or **Keep everything local** to use the files you have. If you close setup without answering, the question returns next time. Redtide remembers either answer across restarts.
 
-- **Desktop** asks after you select your first folder, including folders supplied at launch. Change the choice in **Folders**. It applies to this local profile.
-- **Server** asks an administrator on first sign-in. Viewers skip the question. Change the shared choice in **Settings → Server**. Refresh an open library to see new matches.
+- **Desktop** asks after you select your first folder, including folders supplied at launch. Open the folder menu and choose **Manage local folders** to change it. It applies to this local profile.
+- **Server** asks an administrator on first sign-in. Viewers skip the question. Change the shared choice in **Profile → Account settings → Server**. Refresh an open library to see new matches.
 
 Existing server accounts and desktop libraries with folders keep their prior settings when upgraded. For an unattended install, set an explicit server policy if the owner has specified one. Leave lookup off for private libraries unless the owner opts in.
 

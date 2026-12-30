@@ -162,12 +162,16 @@ test "the first local folder asks before the scan and Folders can change the dec
     settings_frame(mut s)
     let choice = home.child("setup").child("form").child("actions")
     let decline = choice.child("local")
-    for height in 320..641u32 {
+    for height in 224..641u32 {
         s.w.input_with(mut s.m, .Resize { width: 320.0, height: height.to_f32() }, draw, on)
         settings_frame(mut s)
+        let .Some(enable) = s.w.rect_of(choice.child("enable")) else { assert false; return }
+        let .Some(local) = s.w.rect_of(decline) else { assert false; return }
+        assert enable.h == local.h && enable.y + enable.h <= local.y
         for key in ["enable", "local"] {
             let .Some(button) = s.w.rect_of(choice.child(key)) else { assert false; return }
             assert button.w >= 44.0 && button.h >= 44.0 && button.y >= 0.0 && button.y + button.h <= height.to_f32()
+            assert (button.x * 2.0 + button.w - 320.0).abs() < 0.1
         }
     }
     settings_tap(mut s, decline)
@@ -191,7 +195,8 @@ test "the first local folder asks before the scan and Folders can change the dec
     s.m.outbox.clear()
     local_library(mut s.m, resume, [folder.clone()], protocol.Library { username: "", items: [video.clone()] })
     settings_frame(mut s)
-    settings_tap(mut s, home.child("library").child("header").child("folders"))
+    let menu = open_profile(mut s)
+    settings_tap(mut s, menu.child("settings"))
     let local_toggle = folders.child("local").child("online").child("auto").child("toggle")
     check_lookup_switch(s, local_toggle, false)
     settings_tap(mut s, local_toggle)

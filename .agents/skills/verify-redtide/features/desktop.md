@@ -20,11 +20,11 @@ with-env {XDG_STATE_HOME: $work} {
 
 ## Driving it
 
-1. Choose **Choose folder**, open the absolute showcase path and select **Add this folder**. Choose **Keep everything local**. Check the movie and show shelves, posters, two episodes of Coast and the cast and rating on Afterlight. Search for Iris Vale. Clear the query.
-2. In **Folders**, add `out/verification/library` by absolute path. Play the moving test pattern, change audio and subtitles, seek and pause. Close during playback. Reopen with the same profile. Check **Continue watching**, resume, finish and confirm the resume point clears.
+1. Choose **Choose folder**, open the absolute showcase path and select **Add this folder**. Choose **Keep everything local**. Check the movie and show shelves, posters, two episodes of Coast and the cast and rating on Afterlight. Select **Search** and type Iris Vale. Clear the query.
+2. In **Library menu → Manage local folders**, add `out/verification/library` by absolute path. Play the moving test pattern, change audio and subtitles, seek and pause. Close during playback. Reopen with the same profile. Check **Continue watching**, resume, finish and confirm the resume point clears.
 3. Cancel a removal and verify nothing changed. Remove a folder and add it back. Check history and file hashes. Rename only a disposable copy of a folder while the app is closed, then refresh with it absent and after restoring it. Check that offline entries recover.
 4. With the window closed, check that no associated scanner, media tool, listener or player remains. Inspect the database in read-only mode. Expect no account or session tables. The local profile should be private.
-5. For source changes use the separate [temporary server](../SKILL.md). Launch with the test port in place of `--local`. Switch from sign-in, settings and a connection failure to **Local folders**. Switch back through **Folders → Connect to server**. Check the port, the window size and independent histories.
+5. For source changes use the separate [temporary server](../SKILL.md). Launch with the test port in place of `--local`. Switch from sign-in, settings and a connection failure to **Local folders**. Switch back through **Library menu → Connect to server**. Check the port, the window size and independent histories.
 
 ```nu
 ^stat -c '%a %n' $profile
@@ -36,7 +36,7 @@ with-env {XDG_STATE_HOME: $work} {
 
 ## Online lookup
 
-Use only the [public poster fixtures](library.md#poster-checks) in a separate private profile. After **Add this folder**, check that **Posters and metadata** asks before the first scan. Close the app without answering. Reopen, select **Keep everything local** and check for zero automatic provider requests. Reopen once more and verify the question stays gone. In **Folders**, enable the switch and return to the library.
+Use only the [public poster fixtures](library.md#poster-checks) in a separate private profile. After **Add this folder**, check that **Posters and metadata** asks before the first scan. Check that the mark, heading and privacy text are centered and the two buttons are the same height. Close the app without answering. Reopen, select **Keep everything local** and check for zero automatic provider requests. Reopen once more and verify the question stays gone. In **Library menu → Manage local folders**, enable the switch and return to the library.
 
 Repeat in a fresh profile with the fixture path passed after `--local`. Select **Enable automatic lookup**. Verify the cover and episode titles update without reopening the app. Check that the enabled desktop leaves a disabled server alone. Verify a warm rescan and a restart without provider access reuse the saved posters and details. Turn it off again and check that cached content still appears and new files stay local. Keep lookup off for the showcase and personal media.
 

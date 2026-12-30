@@ -205,14 +205,20 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     let pad = if width < 540.0 { 12.0 } else { 24.0 }
     let base = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
     let .Watching(index) = m.session else {
+        let first_local = local(m) && m.session is .Library && m.folders.roots.is_empty()
+        if !first_local && (can_browse(m) || m.session is .Unavailable) {
+            v.stack(m.viewer_root, ui.Box { h: .Fill, align: .Center, style: base }) { mut v =>
+                catalog(m, mut v, width, pad)
+            }
+            return
+        }
         v.col(m.viewer_root, ui.Box { h: .Fill, align: .Center, justify: .Center, style: base }) { mut v =>
             match m.session {
                 .SignIn => sign_in(m, mut v, width, pad)
                 .Setup(phase) => lookup_setup(m, mut v, phase)
-                .Library if local(m) && m.folders.roots.is_empty() => welcome(m, mut v, width, height)
+                .Library if first_local => welcome(m, mut v, width, height)
                 .Settings if local(m) => folder_view(m, mut v, width, height)
                 .Settings => settings_view(m, mut v, width, height)
-                _ if can_browse(m) || m.session is .Unavailable => catalog(m, mut v, width, pad)
                 _ => notice(m, mut v)
             }
         }

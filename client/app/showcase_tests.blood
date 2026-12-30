@@ -6,7 +6,7 @@ test "Home cycles through films and grouped shows and lets the viewer pause, bro
     update_tiles(mut s.m.browse, s.m.library.items)
     let home = ui.key("home").child("library").child("home")
     let copy = home.child("feature").child("copy")
-    let controls = copy.child("focus")
+    let controls = copy.child("actions").child("focus")
     let toggle = controls.child("rotate")
     let info = copy.child("actions").child("details")
     let page: Vec<i64> = []
@@ -46,6 +46,43 @@ test "Home cycles through films and grouped shows and lets the viewer pause, bro
     assert s.m.browse.feature.index == 0 && s.m.outbox.is_empty()
 }
 
+test "the featured rail selects a neighbor, holds for the profile menu and warms each incoming cover" {
+    let s = SettingsScreen { m: signed_in(), w: ui.Scene.open<Msg>(512, 1360.0, 820.0) }
+    s.m.library.items.clear()
+    for i in 1..36u64 {
+        s.m.library.items.push(protocol.Video { id: i.to_i64(), title: "Flight $i", position_ms: 0 })
+    }
+    update_tiles(mut s.m.browse, s.m.library.items)
+    let library = ui.key("home").child("library")
+    let row = library.child("home").child("feature").child("backdrop")
+    settings_frame(mut s)
+    settings_tap(mut s, row.child("pick").index(2))
+    assert s.m.browse.feature.index == 3 && home_screen(s.m.browse)
+    let .Some(due) = rotate_feature(mut s.m, mut s.w, 0) else { assert false; return }
+    let _ = open_profile(mut s)
+    assert rotate_feature(mut s.m, mut s.w, due).is_none() && s.m.browse.feature.index == 3
+    s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
+    settings_frame(mut s)
+    let page: Vec<i64> = []
+    let now = due
+    for _ in 0..s.m.browse.tiles.len() {
+        let .Some(next) = rotate_feature(mut s.m, mut s.w, now) else { assert false; return }
+        thumbnail_page(s.m, s.w.surfaces(), mut page)
+        let at = s.m.browse.feature.index
+        let upcoming = (at + 4) % s.m.browse.tiles.len()
+        assert page.contains(-s.m.library.items[upcoming].id)
+        assert page.contains(1_000_000_000_001 + ((at + 1) % s.m.browse.tiles.len()).to_i64())
+        now = next
+        let _ = rotate_feature(mut s.m, mut s.w, now)
+        settings_frame(mut s)
+        assert s.m.browse.feature.index == (at + 1) % s.m.browse.tiles.len()
+    }
+    settings_tap(mut s, library.child("header").child("filters").child("Movies"))
+    assert s.m.browse.filter is .Movies
+    settings_tap(mut s, library.child("header").child("brand"))
+    assert home_screen(s.m.browse) && s.m.browse.feature.index == 3
+}
+
 test "rotating Home keeps the next backdrop in addition to the entire first Movies page" {
     let s = SettingsScreen { m: signed_in(), w: ui.Scene.open<Msg>(512, 390.0, 844.0) }
     s.m.library.items.clear()
@@ -58,7 +95,7 @@ test "rotating Home keeps the next backdrop in addition to the entire first Movi
     let _ = rotate_feature(mut s.m, mut s.w, 0)
     thumbnail_page(s.m, s.w.surfaces(), mut page)
     let first = page.clone()
-    let movies = ui.key("home").child("library").child("filters").child("Movies")
+    let movies = ui.key("home").child("library").child("sections").child("filters").child("Movies")
     settings_tap(mut s, movies)
     thumbnail_page(s.m, s.w.surfaces(), mut page)
     assert page.len() == PAGE_SIZE
@@ -79,7 +116,7 @@ test "a cold native hero releases the old backdrop as soon as the next title app
 
 test "Home gives a fresh interval after a manual pick or scrolling and respects reduced motion" {
     let s = SettingsScreen { m: mixed_library(), w: ui.Scene.open<Msg>(512, 390.0, 844.0) }
-    let controls = ui.key("home").child("library").child("home").child("feature").child("copy").child("focus")
+    let controls = ui.key("home").child("library").child("home").child("feature").child("copy").child("actions").child("focus")
     settings_frame(mut s)
     let .Some(due) = rotate_feature(mut s.m, mut s.w, 0) else { assert false; return }
     settings_tap(mut s, controls.child("next"))

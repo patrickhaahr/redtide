@@ -6,7 +6,7 @@ Persistent sign-in, password changes, adding and disabling accounts, signing dev
 
 ## How to get to it (user POV)
 
-Open Settings next to Sign out. Select Account, Devices, Users or Server. Use a second signed-in client to observe changes.
+Open **Profile → Account settings**. Select Account, Devices, Users or Server. Use a second signed-in client to observe changes.
 
 ## Driving it with Ardia
 

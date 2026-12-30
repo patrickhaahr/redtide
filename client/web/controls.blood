@@ -26,7 +26,7 @@ fn resize(mut s: State, mut js: browser.Scope) needs { browser.Host } {
     s.width = width
     s.height = height
     s.scale = scale
-    for id in ["back", "labels"] {
+    for id in ["back", "labels", "overlay", "overlay-labels"] {
         let canvas = js.element(id)
         js.set_number(canvas, c"width", s.width * s.scale)
         js.set_number(canvas, c"height", s.height * s.scale)
@@ -79,7 +79,7 @@ priv fn create(mut js: browser.Scope, node: ui.engine.A11yNode, label: str, list
     el
 }
 
-fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
+fn controls(mut s: State, mut js: browser.Scope, last_focus: ui.Id) needs { browser.Host } {
     let notice = js.element("notice")
     let text = app.announcement(s.model)
     if js.read_text(notice, c"textContent") != text { js.set_text(notice, c"textContent", text) }
@@ -92,9 +92,11 @@ fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
         } else { js.set(video.element, c"hidden", browser.TRUE) }
     }
     let form = js.element("controls")
+    let profile = app.profile_open(s.model)
     let before = js.get(form, c"firstElementChild")
     for node in s.surface.controls {
         if node.w < 1.0 || node.h < 1.0 { continue }
+        if profile && node.flags & ui.web.CTRL_OVERLAY == 0 { continue }
         let label = name(s.surface, node)
         let toggle = node.role == ui.engine.Role.Switch.raw() || node.role == ui.engine.Role.RadioButton.raw()
         if !toggle && node.role != ui.engine.Role.TextField.raw() && node.role != ui.engine.Role.Button.raw() { continue }
@@ -114,6 +116,7 @@ fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
             if js.read_text(el, c"value") != text { js.set_text(el, c"value", text) }
         }
         js.set_text(el, c"ariaLabel", label)
+        if label == "Dismiss profile menu" { js.set_number(el, c"tabIndex", -1.0) }
         if toggle {
             js.set_text(el, c"role", if node.role == ui.engine.Role.Switch.raw() { "switch" } else { "radio" })
             js.set_text(el, c"ariaChecked", if node.flags & ui.CHECKED != 0 { "true" } else { "false" })
@@ -130,10 +133,18 @@ fn controls(mut s: State, mut js: browser.Scope) needs { browser.Host } {
             js.set_text(el, c"ariaValueText", value)
         }
     }
+    let active = if before == browser.NULL { browser.NULL } else { js.get(js.global(c"document"), c"activeElement") }
+    let removed_focus = false
     while before != browser.NULL {
+        if js.same(active, before) { removed_focus = true }
         let next = js.get(before, c"nextElementSibling")
         let _ = js.call(before, c"remove", [])
         before = next
+    }
+    let focus = s.surface.win.focused()
+    if (removed_focus || focus != last_focus) && !focus.is_none() {
+        let target = js.element("ui-${focus.bits}")
+        if target != browser.NULL { let _ = js.call(target, c"focus", []) }
     }
 }
 

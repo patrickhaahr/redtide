@@ -6,11 +6,13 @@ Home and movie collections, search, movie details, shows by season, watch status
 
 ## How to get to it (user POV)
 
-Sign in, browse Home, select Movies or Shows, then open a title. Use Search library to narrow the results. Continue watching shows unfinished videos.
+Sign in, browse Home, select Movies or Shows, then open a title. The magnifying glass opens **Search library**. Select the Redtide logo to return home. Open **Profile** to refresh a server library. Continue watching shows unfinished videos.
 
 ## Driving it with Ardia
 
-At desktop and phone widths, fill Search library one letter at a time with Orbit. Verify focus stays in the field and the result opens a film with a poster, backdrop, release date and plot. Clear search and open Coast through Shows. Expect two regular episodes. Add a second season and enough distinct films in a disposable second root to check season switching and shelf paging. Toggle Mark watched and refresh to verify the check mark survives.
+At desktop and phone widths, select **Search** and type Orbit one letter at a time. Verify focus stays in the field and the result opens a film with a poster, backdrop, release date and plot. Clear the query, verify input focus, then press Escape. Open Coast through Shows. Expect two regular episodes. Add a second season and enough distinct films in a disposable second root to check season switching and shelf paging. Toggle Mark watched and refresh to verify the check mark survives.
+
+At desktop width, pick a neighboring poster and check that its wide image, title and actions replace the previous pick. Verify that a poster shown in both rows loads once. Refresh from the profile menu. Dismiss the menu with Escape and by tapping outside. Check that focus returns to the profile button and the page underneath stays put.
 
 On Home, let the [showcase](../../../../design/README.md) rotate every seven seconds. Check that the eight picks wrap to Afterlight without another backdrop request. Pause, swipe, open **Details** with the info icon, then go back. The selection should stay paused. Resume, scroll down for eight seconds and return. Check the same pick and a fresh interval. With reduced motion on, expect manual navigation only.
 
@@ -36,11 +38,11 @@ Hold the initial poster details request, enter a different title and submit Sear
 
 Use a private library with at least 24 movies. Enable touch before loading the page at 390 × 844. On Movies, drag from a poster, hold still for 200 ms and release. The poster should stay put. Flick up and check that the cards keep moving after release, then slow to a stop. Tap during the glide to stop without opening a title. Tap again to open the visible card and use Back to restore the row. Search for Orbit and expect the results to start at the top.
 
-Keep the header and search field fixed while the cards move. Compare a fully visible card’s change in position with the change in `#scroller.scrollTop`. Check the first and last rows, rotate the viewport and repeat in Settings. At 180 px of remaining height above a landscape keyboard, swipe to reach Sign in. Drag the playback position in landscape and verify that the video seeks without scrolling. On a touch laptop, one mouse wheel step should move the list just once.
+Keep the header fixed while the cards move. Open search and verify the field also stays fixed. Compare a fully visible card’s change in position with the change in `#scroller.scrollTop`. Check the first and last rows, rotate the viewport and repeat in Settings. At 180 px of remaining height above a landscape keyboard, swipe to reach Sign in. Drag the playback position in landscape and verify that the video seeks without scrolling. On a touch laptop, one mouse wheel step should move the list just once.
 
 On an idle Movies page with poster images, record scroll events, image loads and batches of `aria-label` mutations under `#controls` while scrolling through new rows. Each scroll position should update the controls once. Loaded posters should appear without another update to the controls. Repeat with CPU throttling to check frame pacing.
 
-On a 390 × 844 phone viewport with 120 movies, start with an empty client cache and disable the browser HTTP cache. On Home, wait without scrolling. The visible covers and backdrop should load first, followed by up to two low-priority requests at a time until 20 posters are ready. Rotation can prefetch one upcoming backdrop in addition to those 20 posters. Opening Movies should need no additional poster requests. With mixed shelves, count both shows and movies in that budget. Opening a poster search must never prefetch remote candidates.
+On a 390 × 844 phone viewport with 120 movies, start with an empty client cache and disable the browser HTTP cache. On Home, wait without scrolling. The visible covers and backdrop should load first, followed by up to two low-priority requests at a time until 20 posters are ready. Rotation can prefetch one upcoming backdrop in addition to those 20 posters. On wide screens the 20 include the next poster entering the featured row. Opening Movies should need no additional poster requests. With mixed shelves, count both shows and movies in that budget. Opening a poster search must never prefetch remote candidates.
 
 Remember the first four image elements. Scroll to the last row in steps of 300 px and back. The original four must be visible on the first frame back with no new image loads or poster requests. Delay one background response while scrolling it into view and away. It must remain hidden on completion and reappear without another request. A failed cover should allow other requests to proceed and retry on visible reentry.
 

@@ -29,24 +29,16 @@ priv fn setup_response(mut m: Model, id: u32, status: u16) -> bool {
 
 priv const SETUP_TITLE: str = "Posters and metadata"
 priv const SETUP_ERROR: str = "Couldn’t save your choice. Try again."
-
-priv fn setup_question(m: Model) -> str {
-    let scope = if local(m) { "the folders you add" } else { "everyone on this server" }
-    "Automatically add missing posters, plots, cast and ratings for $scope?"
-}
-
-priv fn setup_privacy(m: Model) -> str {
-    let where = if local(m) { "this device" } else { "the server" }
-    "Cinemeta gets titles or IMDb IDs. MetaHub gets IDs for posters. Your videos stay on $where."
-}
-
-priv fn setup_hint(m: Model) -> str {
-    if local(m) { "Change this later in Folders." } else { "Change this later in Settings → Server." }
-}
+priv const LOOKUP_TITLES: str = "Cinemeta gets titles or IMDb IDs."
+priv const LOOKUP_POSTERS: str = "MetaHub gets IDs. Videos stay local."
+priv const SERVER_SCOPE: str = "Applies to everyone on this server."
 
 priv fn setup_announcement(m: Model, phase: Setup) -> str {
     match phase {
-        .Choosing => "$SETUP_TITLE. ${setup_question(m)} ${setup_privacy(m)} ${setup_hint(m)}"
+        .Choosing => {
+            let scope = if local(m) { "" } else { " $SERVER_SCOPE" }
+            "$SETUP_TITLE.$scope $LOOKUP_TITLES $LOOKUP_POSTERS"
+        }
         .Saving { .. } => "Saving lookup setting…"
         .Failed => SETUP_ERROR
     }
@@ -54,12 +46,20 @@ priv fn setup_announcement(m: Model, phase: Setup) -> str {
 
 priv fn setup_copy(m: Model, mut v: ui.View<Msg>, width: f32, compact: bool) {
     let p = palette()
-    let small = width < 360.0 || compact
-    if !compact { brand(m, mut v) }
-    library_heading(p, mut v, SETUP_TITLE, if small { 22.0 } else { 30.0 })
-    wrapped_text(mut v, "question", setup_question(m), (width / (if small { 8.5 } else { 9.5 })).to_u64(),
-        label(mut v, if small { 15.0 } else { 17.0 }, ui.FACE_MEDIUM, p.ink))
-    wrapped_text(mut v, "privacy", setup_privacy(m), (width / 8.1).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+    if !compact {
+        v.row("mark", ui.Box { justify: .Center }) { mut v => logo(m, mut v, 48.0) }
+    }
+    let size: f32 = if width < 360.0 || compact { 22.0 } else { 28.0 }
+    v.text_box("title", SETUP_TITLE, .Fill, .Hug, v.style(ui.Style {
+        font: ui.Font.aligned(size, ui.FACE_BOLD, .Center), color: .Some(p.ink)
+    }))
+    v.describe_heading()
+    let line = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Center), color: .Some(p.muted) })
+    v.col("privacy", ui.Box { gap: 4.0 }) { mut v =>
+        if !local(m) { v.text_box("scope", SERVER_SCOPE, .Fill, .Hug, line) }
+        v.text_box("titles", LOOKUP_TITLES, .Fill, .Hug, line)
+        v.text_box("posters", LOOKUP_POSTERS, .Fill, .Hug, line)
+    }
 }
 
 priv fn lookup_setup(m: Model, mut v: ui.View<Msg>, phase: Setup) {
@@ -76,36 +76,23 @@ priv fn lookup_setup(m: Model, mut v: ui.View<Msg>, phase: Setup) {
             h: .Fill, justify: .Center, gap: if compact { 10.0 } else { 24.0 }
             pad: ui.Insets.xy((w - width) * 0.5, 10.0)
         }) { mut v =>
-            if h < 390.0 || (failed && compact) {
+            if h < 240.0 || (failed && h < 320.0) {
                 v.scroll("copy", ui.Box { h: .Fill, gap: 8.0 }) { mut v => setup_copy(m, mut v, width, true) }
             } else {
                 v.col("copy", ui.Box { gap: if compact { 8.0 } else { 14.0 } }) { mut v => setup_copy(m, mut v, width, compact) }
             }
             v.col("actions", ui.Box { gap: 10.0 }) { mut v =>
                 if failed {
-                    v.text_box("error", SETUP_ERROR, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.accent))
+                    v.text_box("error", SETUP_ERROR, .Fill, .Hug, v.style(ui.Style {
+                        font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center), color: .Some(p.accent)
+                    }))
                     v.describe_live_polite()
                 }
-                v.col("enable", ui.Box {
-                    h: .Fixed(56.0), align: .Center, justify: .Center, gap: 2.0, style: button_style(p, mut v, true)
-                }) { mut v =>
-                    v.on_click(.SetupLookup(true))
-                    v.describe_click_label("Enable automatic lookup, recommended")
-                    v.text_box("label", "Enable automatic lookup", .Fill, .Hug, v.style(ui.Style {
-                        font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center), color: .Some(p.on_action)
-                    }))
-                    v.text_box("note", "Recommended", .Fill, .Hug, v.style(ui.Style {
-                        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), color: .Some(p.on_action)
-                    }))
-                }
+                button(p, mut v, "enable", "Enable automatic lookup", width, .SetupLookup(true), true)
                 button(p, mut v, "local", "Keep everything local", width, .SetupLookup(false), false)
                 if failed {
                     if local(m) { button(p, mut v, "exit", "Connect to server", width, .SwitchSource, false) }
                     else { button(p, mut v, "exit", "Sign out", width, .Logout, false) }
-                } else if h >= 390.0 {
-                    v.text_box("hint", setup_hint(m), .Fill, .Hug, v.style(ui.Style {
-                        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), color: .Some(p.muted)
-                    }))
                 }
             }
         }

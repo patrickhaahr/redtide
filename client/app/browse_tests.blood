@@ -12,6 +12,42 @@ priv fn mixed_library() -> Model {
     move m
 }
 
+test "a profile rescan preserves the search after the selected movie disappears" {
+    let s = SettingsScreen { m: mixed_library(), w: ui.Scene.open<Msg>(512, 980.0, 680.0) }
+    s.w.prefer(.Instant)
+    let header = ui.key("home").child("library").child("header")
+    let field = header.child("search").child("query")
+    settings_frame(mut s)
+    settings_tap(mut s, header.child("find"))
+    let paste = ui.FieldChange { operation: .Paste, text: "2001", selection: ui.FieldSelection {} }
+    assert s.w.edit_field_with(mut s.m, field, paste, draw, on)
+    settings_frame(mut s)
+    let .Some(image) = s.w.surface(art_slot(0, .Poster)) else { assert false; return }
+    let x = image.rect.x + 30.0
+    let y = image.rect.y + 30.0
+    s.w.input_with(mut s.m, .Down { x, y }, draw, on)
+    s.w.input_with(mut s.m, .Up { x, y }, draw, on)
+    settings_frame(mut s)
+    assert s.m.browse.location is .Detail { index: 0, .. }
+    let menu = open_profile(mut s)
+    settings_tap(mut s, menu.child("refresh"))
+    settings_reply(mut s, "/api/rescan", 204, "")
+    settings_reply(mut s, "/api/library", 200, library_json())
+    assert s.m.browse.query == "2001" && s.w.rect_of(field).is_some()
+    settings_tap(mut s, header.child("search").child("clear"))
+    assert s.m.browse.query.is_empty() && s.w.focused() == field
+    s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
+    settings_frame(mut s)
+    assert s.w.focused() == header.child("find") && s.w.rect_of(field).is_none()
+    let _ = open_profile(mut s)
+    s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
+    settings_frame(mut s)
+    assert s.w.focused() == header.child("profile")
+    let again = open_profile(mut s)
+    settings_tap(mut s, again.child("refresh"))
+    assert s.w.focused() == header.child("profile")
+}
+
 test "case-insensitive search matches movies, shows, dates and individual episodes" {
     let m = mixed_library()
     assert m.browse.tiles.len() == 2 && m.browse.tiles[1].episodes == 3
@@ -82,13 +118,13 @@ test "search, tabs and artwork fit phone and desktop and keep stable media IDs" 
         let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
         let root = ui.key("home").child("library")
         let header = root.child("header")
-        let search = if width >= 650.0 { header.child("search") } else { root.child("search") }
-        let tabs = if width >= 1148.0 { header.child("filters") } else { root.child("filters") }
-        let .Some(logout) = w.rect_of(header.child("logout")) else { assert false; return }
-        assert logout.x + logout.w <= width
-        let .Some(query) = w.rect_of(search.child("query")) else { assert false; return }
-        assert query.w >= 156.0 && query.h >= 44.0 && query.x + query.w <= width
-        let .Some(last) = w.rect_of(tabs.child(if width < 476.0 { "Continue" } else { "Continue watching" })) else { assert false; return }
+        let tabs = if w.rect_of(header.child("filters")).is_some() { header.child("filters") } else { root.child("sections").child("filters") }
+        assert w.rect_of(tabs.child("Home")).is_none() && w.rect_of(header.child("logout")).is_none()
+        assert w.rect_of(header.child("search")).is_none() && w.rect_of(header.child("refresh")).is_none()
+        let .Some(profile) = w.rect_of(header.child("profile")) else { assert false; return }
+        let .Some(find) = w.rect_of(header.child("find")) else { assert false; return }
+        assert find.w >= 44.0 && find.h >= 44.0 && find.x + find.w <= profile.x && profile.x + profile.w <= width
+        let last = w.rect_of(tabs.child("Continue watching")) ?? w.rect_of(tabs.child("Continue")) ?? { assert false; return }
         assert last.x + last.w <= width && last.h >= 44.0
         let .Some(hero) = w.surface(art_slot(0, .Backdrop)) else { assert false; return }
         assert hero.visible && art_id(m, hero.slot_id) == .Some(1_000_000_000_100)
@@ -139,9 +175,11 @@ test "scrolling survives playback and a fresh search starts at the first result"
     w.invalidate()
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     assert w.surface(2) is .Some(ui.engine.SurfacePlacement { visible: false, .. })
-    let query = ui.key("home").child("library").child("search").child("query")
-    w.input_with(mut m, .Focus { id: query }, draw, on)
+    let header = ui.key("home").child("library").child("header")
+    let query = header.child("search").child("query")
+    w.input_with(mut m, .Activate { id: header.child("find") }, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert w.focused() == query
     let paste = ui.FieldChange { operation: .Paste, text: "flight", selection: ui.FieldSelection {} }
     assert w.edit_field_with(mut m, query, paste, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)

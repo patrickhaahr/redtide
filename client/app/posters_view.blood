@@ -105,7 +105,7 @@ priv fn poster_view(m: Model, mut v: ui.View<Msg>, width: f32) {
     let editor = m.posters
     let pad: f32 = if v.height() < 460.0 { 4.0 } else if width < 510.0 { 10.0 } else { 20.0 }
     v.key(.Escape, ui.Mods {}, .Back)
-    v.col("posters", ui.Box { w: .Fixed(width), h: .Fill, gap: pad, pad: ui.Insets.xy(0.0, pad) }) { mut v =>
+    v.col("posters", ui.Box { h: .Fill, gap: pad, pad: ui.Insets.xy((v.width() - width) * 0.5, pad) }) { mut v =>
         v.row("top", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
             navigation_icon(p, mut v, "back", "Back to details", .Left, .Back)
             library_heading(p, mut v, "Edit poster", 24.0)

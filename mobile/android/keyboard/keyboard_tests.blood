@@ -25,7 +25,7 @@ priv fn movies() -> Screen needs { std.r#test.Asserts } {
     }
     app.response(mut s.model, 1, 200, "{\"username\":\"ava\",\"items\":[$items]}")
     frame(mut s)
-    tap(mut s, ui.key("android").child("home").child("library").child("filters").child("Movies"))
+    tap(mut s, ui.key("android").child("home").child("library").child("sections").child("filters").child("Movies"))
     move s
 }
 
@@ -47,7 +47,7 @@ priv fn drag(mut s: Screen, dy: i32) {
 test "featured picks stay put after scrolling down Home and restart on returning to the top" {
     let s = movies()
     let library = ui.key("android").child("home").child("library")
-    tap(mut s, library.child("filters").child("Home"))
+    tap(mut s, library.child("header").child("brand"))
     let .Some(due) = rotate_feature(mut s.model, mut s.w, s.clock, s.scroll, false) else { assert false; return }
     drag(mut s, -16)
     input(mut s, ui.engine.EV_TICK, 200)
@@ -316,8 +316,10 @@ test "physical key events and touch keys edit search and Back dismisses without 
     app.response(mut s.model, 2, 200, "{\"username\":\"a\",\"items\":[{\"id\":1,\"title\":\"A film\",\"position_ms\":0}]}")
     s.w.invalidate()
     frame(mut s)
-    let query = home.child("library").child("search").child("query")
-    tap(mut s, query)
+    let header = home.child("library").child("header")
+    let query = header.child("search").child("query")
+    tap(mut s, header.child("find"))
+    assert s.w.focused() == query
     route(mut s.keys, mut s.scroll, mut s.w, mut s.model, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: 65, t_ns: s.w.now_ns + 10000000 })
     frame(mut s)
     key(mut s, 3, "Space")
@@ -335,7 +337,8 @@ test "the current and new passwords stay masked and can be submitted above the t
         app.response(mut s.model, 1, 200, "{\"username\":\"a\",\"items\":[]}")
         frame(mut s)
         let home = ui.key("android").child("home")
-        tap(mut s, home.child("library").child("header").child("settings"))
+        tap(mut s, home.child("library").child("header").child("profile"))
+        tap(mut s, home.child("profile").child("position").child("panel").child("menu").child("settings"))
         assert s.model.outbox[1] is .Request { path: "/api/settings", .. }
         app.response(mut s.model, 2, 200, "{\"username\":\"a\",\"admin\":false,\"users\":[],\"devices\":[]}")
         s.w.invalidate()
@@ -370,8 +373,8 @@ test "system bars stay outside library actions and keyboard keys across phone he
         s.keys = .Hidden
         s.w.invalidate()
         frame(mut s)
-        let settings = root.child("home").child("library").child("header").child("settings")
-        let .Some(box) = s.w.rect_of(settings) else { assert false; return }
+        let profile = root.child("home").child("library").child("header").child("profile")
+        let .Some(box) = s.w.rect_of(profile) else { assert false; return }
         assert box.y >= 40.0
         s.keys = .Visible { page: .Lower, pressed: ui.Id.none() }
         s.w.invalidate()

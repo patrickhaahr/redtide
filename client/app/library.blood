@@ -86,15 +86,16 @@ priv fn search(p: Palette, query: str, mut v: ui.View<Msg>, width: f32, posters:
             return
         }
         v.field("query", "Search library", query, spec) { move value => .Search(move value) }
-        v.on_key(.Escape, ui.Mods {}, .Search(""))
-        if !query.is_empty() { icon_button(p, mut v, "clear", "Clear search", .Clear, .Search(""), false) }
+        if !query.is_empty() {
+            let clear = Msg.Header { action: .Clear, focus: v.scope_id().child("query") }
+            icon_button(p, mut v, "clear", "Clear search", .Clear, clear, false)
+        }
     }
 }
 
 priv fn navigation_tab(p: Palette, mut v: ui.View<Msg>, selected: bool, name: str, action: str, width: f32, msg: Msg) {
-    let key = if msg is .Filter(.All) { "Home" } else { name.clone() }
     let style = navigation_style(p, mut v)
-    v.col(key, ui.Box { w: .Fixed(width), h: .Fixed(44.0), align: .Center, style }) { mut v =>
+    v.col(name, ui.Box { w: .Fixed(width), h: .Fixed(44.0), align: .Center, style }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(if selected { "$action, selected" } else { action.clone() })
         v.row("caption", ui.Box { h: .Fixed(41.0), align: .Center, justify: .Center }) { mut v =>
@@ -113,29 +114,49 @@ priv fn navigation_tab(p: Palette, mut v: ui.View<Msg>, selected: bool, name: st
 }
 
 priv fn tab(p: Palette, mut v: ui.View<Msg>, active: Filter, filter: Filter, name: str, width: f32) {
+    let selected = active == filter
     let action = if filter is .Continue { "Continue watching" } else { name.clone() }
-    navigation_tab(p, mut v, active == filter, name, action, width, .Filter(filter))
-}
-
-priv fn filters(p: Palette, b: Browse, mut v: ui.View<Msg>, content: f32) {
-    let tight = content < 440.0
-    let extra: f32 = if tight { 0.0 } else { 12.0 }
-    v.row("filters", ui.Box { w: if tight { .Fill } else { .Hug }, justify: .SpaceBetween, gap: if tight { 5.0 } else { 10.0 } }) { mut v =>
-        tab(p, mut v, b.filter, .All, if b.query.trim().is_empty() { "Home" } else { "All" }, 56.0 + extra)
-        tab(p, mut v, b.filter, .Movies, "Movies", 68.0 + extra)
-        tab(p, mut v, b.filter, .Shows, "Shows", 66.0 + extra)
-        tab(p, mut v, b.filter, .Continue, if tight { "Continue" } else { "Continue watching" }, if tight { 86.0 } else { 164.0 })
+    let style = if selected { v.style(ui.Style { bg: .Some(p.panel), radius: 22.0 }) }
+        else { v.style(ui.Style { hover_bg: .Some(p.field), pressed_bg: .Some(p.panel), radius: 22.0 }) }
+    v.row(name, ui.Box { w: .Fixed(width), h: .Fixed(44.0), align: .Center, style }) { mut v =>
+        v.on_click(.Filter(filter))
+        v.describe_click_label(if selected { "$action, selected" } else { action.clone() })
+        v.text_box("label", name, .Fill, .Hug, v.style(ui.Style {
+            font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center)
+            color: .Some(if selected { p.ink } else { p.muted })
+        }))
     }
 }
 
-priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: bool) {
+priv fn filters(p: Palette, b: Browse, mut v: ui.View<Msg>, content: f32, searching: bool) {
+    let tight = content < 470.0
+    let gap: f32 = if tight && searching { 2.0 } else if tight { 6.0 } else { 8.0 }
+    v.row("filters", ui.Box { w: if tight { .Fill } else { .Hug }, justify: .Center, gap }) { mut v =>
+        if searching { tab(p, mut v, b.filter, .All, "All", if tight { 44.0 } else { 58.0 }) }
+        tab(p, mut v, b.filter, .Movies, "Movies", if tight { 72.0 } else { 92.0 })
+        tab(p, mut v, b.filter, .Shows, "Shows", if tight { 68.0 } else { 86.0 })
+        tab(p, mut v, b.filter, .Continue, if tight { "Continue" } else { "Continue watching" }, if tight { 94.0 } else { 182.0 })
+    }
+}
+
+priv fn library_header(m: Model, mut v: ui.View<Msg>, root: ui.Id, content: f32, available: bool) {
     let p = palette()
     let browsing = available && m.browse.location is .Library
-    let wide = v.width() >= 650.0
-    let inline = content >= 1060.0
-    v.row("header", ui.Box { align: .Center, gap: if content < 380.0 { 3.0 } else { 10.0 } }) { mut v =>
+    let searching = browsing && m.browse.header is .Search
+    let inline = content >= 670.0
+    let centered = content >= 760.0
+    let header = v.scope_id().child("header")
+    let cancel = Msg.Header { action: .Dismiss, focus: header.child("find") }
+    v.row("header", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        if searching {
+            if inline { brand(m, mut v, true); v.space() }
+            search(p, m.browse.query, mut v, std.num.min(520.0, content - if inline { 334.0 } else { 86.0 }))
+            button(p, mut v, "cancel", "Cancel", 80.0, cancel.clone(), false)
+            if inline { v.space(); v.spacer("balance", .Fixed(70.0), .Hug) }
+            return
+        }
         if !available || browsing {
-            brand(m, mut v)
+            brand(m, mut v, browsing)
         } else {
             v.row("back", ui.Box { w: .Fixed(108.0), h: .Fixed(44.0), align: .Center, gap: 6.0, style: navigation_style(p, mut v) }) { mut v =>
                 v.on_click(.Back)
@@ -144,32 +165,23 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
                 v.text("label", "Library", label(mut v, 16.0, ui.FACE_SEMIBOLD, p.ink))
             }
         }
-        if browsing && inline { filters(p, m.browse, mut v, content) }
         v.space()
-        if browsing && wide { search(p, m.browse.query, mut v, std.num.min(360.0, content - if inline { 816.0 } else { 380.0 })) }
-        if can_browse(m) {
-            if m.session is .Scanning(_) | .Fetching { .. } {
-                v.row("refreshing", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center }) { mut v =>
-                    icon(mut v, .Refresh, p.accent)
-                }
-            } else {
-                navigation_icon(p, mut v, "refresh", if m.session is .Unavailable { "Retry" } else { "Refresh" }, .Refresh, .Refresh)
+        if browsing {
+            let focus = header.child("search").child("query")
+            navigation_icon(p, mut v, "find", "Search", .Search, .Header { action: .Search, focus })
+            if inline {
+                filters(p, m.browse, mut v, content, false)
+                v.space()
+                if centered { v.spacer("balance", .Fixed(88.0), .Hug) }
             }
-            if content >= (if inline { 1330.0 } else { 900.0 }) {
-                v.text("account", if local(m) { if m.library.indexing { "Scanning…" } else { "On this device" } } else { ui.tokens.fit(m.library.username, 10, .Right) }, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
-            }
-            if !local(m) { navigation_icon(p, mut v, "settings", "Settings", .Settings, .Settings) }
         }
-        if local(m) {
-            if can_browse(m) { button(p, mut v, "folders", "Folders", 92.0, .Settings, false, "Manage local folders") }
-            else { button(p, mut v, "server", "Connect to server", 154.0, .SwitchSource, false) }
-        } else {
-            button(p, mut v, "logout", "Sign out", if content < 360.0 { 78.0 } else { 88.0 }, .Logout, false)
-        }
+        profile_button(m, mut v, root)
     }
-    if browsing {
-        if !wide { search(p, m.browse.query, mut v, content) }
-        if !inline { filters(p, m.browse, mut v, content) }
+    if searching { v.key(.Escape, ui.Mods {}, cancel.clone()) }
+    if browsing && (searching || !inline) {
+        v.row("sections", ui.Box { justify: .Center }) { mut v =>
+            filters(p, m.browse, mut v, content, searching)
+        }
     }
     if available && m.session is .Library && !m.notice.is_empty() {
         v.text_box("notice", m.notice, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.ink))
@@ -177,8 +189,9 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
     } else if available && m.session is .Unavailable {
         v.text_box("offline", "Refresh failed · Showing your last library", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.accent))
         v.describe_live_polite()
-    } else if available && m.library.indexing && !local(m) {
-        v.text_box("indexing", "Scanning folders · Refresh for updates", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
+    } else if available && (m.library.indexing || m.session is .Scanning(_) | .Fetching { .. }) {
+        let progress = if m.session is .Library && !local(m) { "Scanning · Refresh from Profile" } else { "Updating library…" }
+        v.text_box("indexing", progress, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
         v.describe_live_polite()
     }
     if unsaved(m).is_some() {
@@ -221,16 +234,17 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
     let roomy = content >= 700.0
     let inset: f32 = if compact { 4.0 } else if roomy { 16.0 } else { 8.0 }
     let gap: f32 = if compact { 4.0 } else if roomy { 16.0 } else { 6.0 }
-    v.col("library", ui.Box { w: .Fixed(content), h: .Fill, pad: ui.Insets.xy(0.0, inset), gap }) { mut v =>
-        library_header(m, mut v, content, available)
-        if !home_screen(m.browse) { v.key(.Escape, ui.Mods {}, .Back) }
+    let root = v.scope_id()
+    v.col("library", ui.Box { h: .Fill, pad: ui.Insets.xy((width - content) * 0.5, inset), gap }) { mut v =>
+        library_header(m, mut v, root, content, available)
+        if !(m.browse.header is .Search && m.browse.location is .Library) && !home_screen(m.browse) { v.key(.Escape, ui.Mods {}, .Back) }
         if !available || m.browse.tiles.is_empty() {
             empty_library(m, mut v)
             return
         }
         match m.browse.location {
             .Library if home_screen(m.browse) => {
-                feature_keys(m.browse, mut v)
+                if m.browse.header is .Closed { feature_keys(m.browse, mut v) }
                 v.scroll("home", ui.Box { h: .Fill, gap: if roomy { 24.0 } else { 16.0 } }) { mut v =>
                     showcase(m, mut v, content)
                 }
@@ -256,4 +270,5 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
         }
         pages(p, m.browse, mut v)
     }
+    if m.browse.header is .Profile { profile_menu(m, mut v, content, inset) }
 }

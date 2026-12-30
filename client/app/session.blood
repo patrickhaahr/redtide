@@ -189,7 +189,7 @@ priv fn install_library(mut m: Model, move library: protocol.Library) {
         m.session = .Setup(if verifying { .Failed } else { .Choosing })
     } else if verifying && eligible {
         let value = if m.library.auto_posters { "on" } else { "off" }
-        let path = if local(m) { "Folders" } else { "Settings → Server" }
+        let path = if local(m) { "Manage local folders" } else { "Settings → Server" }
         m.notice = "Lookup is $value · $path"
     }
     m.posters = PosterEditor {}

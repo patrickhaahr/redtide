@@ -8,10 +8,10 @@ The server, clients and browser bindings are written in [Blood](https://github.c
 
 On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-only) and select **Choose folder**. Open a directory or paste a path, then choose **Add this folder**. For a first look, try the [fictional Pulse library](design/README.md).
 
-- **Folders** lets you add or remove locations and set autoplay. Redtide scans at launch. Use **Refresh** after adding files or reconnecting a drive. Removing a folder keeps your files and history.
+- Open the folder icon at the top right and choose **Manage local folders** to edit locations or autoplay. Redtide scans at launch. Choose **Refresh library** from the same menu after adding files or reconnecting a drive. Removing a folder keeps your files and history.
 - Local playback needs no account or server. Redtide reads [artwork and NFO files](#media-and-data), searches titles and cast, and uses video frames for missing artwork. Optional [online lookup](#posters) starts off.
 - The private desktop profile lives under `$XDG_STATE_HOME/redtide`, normally `~/.local/state/redtide`. It keeps the catalog, online matches, progress and preferences in `player.sqlite` and generated images in `art/`. Local history stays separate from server accounts. Closing the window stops scanning and playback.
-- Choose **Connect to server** on the welcome screen or under **Folders**. Choose **Local folders** from sign-in or server settings to switch back. Redtide remembers the in-app choice. Launch with `redtide --local` or `redtide 8787` to open a particular source directly.
+- Choose **Connect to server** on the welcome screen or from the folder menu. Choose **Local folders** from sign-in or server settings to switch back. Redtide remembers the in-app choice. Launch with `redtide --local` or `redtide 8787` to open a particular source directly.
 
 ## Install Redtide
 
@@ -44,7 +44,9 @@ The desktop player needs Wayland and Vulkan, with PipeWire or PulseAudio for sou
 
 ## Watching
 
-- Home rotates featured titles every seven seconds. Use the pause icon to hold a pick, or browse with the arrows or a swipe. The info icon opens movie details.
+- Select the Redtide logo to return home. The magnifying glass opens search. Escape closes it.
+- On a server, open the profile icon for **Account settings**, **Refresh library** or **Sign out**.
+- Home rotates featured titles every seven seconds. Pick a neighboring poster, use the arrows or swipe. Pause holds your selection. The info icon opens movie details.
 - Choose **Play** on Home or open a title to see its details and mark it watched or unwatched. Episodes offer a next episode button and a countdown when **Settings → Account → Autoplay next episode** is enabled.
 - Open **Playback settings** to choose audio, playback speed and subtitles. The web client also has a quality limit. Redtide remembers language choices, [subtitle rendering](#subtitles), web quality and autoplay per account.
 - Press Space or K to play or pause, J or Left to go back ten seconds, L or Right to go forward ten seconds, Up or Down to change volume, M to mute, C for subtitles and F for fullscreen where available. Escape closes the menu, exits fullscreen or returns to the library.
@@ -86,7 +88,7 @@ Redtide reads local NFO fields including title, plot, premiere or air date, seas
 
 ### Posters
 
-[Online lookup](INSTALL.md#online-posters) starts off. When you add your first desktop folder or first sign in as a new server’s administrator, choose **Enable automatic lookup** or **Keep everything local**. Redtide remembers each choice separately. Change it in **Folders** on desktop or **Settings → Server** as an administrator.
+[Online lookup](INSTALL.md#online-posters) starts off. Desktop and new servers each ask once during setup. Change it in **Manage local folders** on desktop or **Account settings → Server** as an administrator.
 
 When enabled, Redtide fills missing posters, plots, cast, ratings and dates in the background. Local files and edits take priority. Turning lookup off keeps cached results available offline.
 
