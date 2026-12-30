@@ -169,8 +169,10 @@ priv fn describe(row: Video, move details: Details) -> protocol.Video {
         watched: row.watched, updated_at: row.updated_at, available: row.available
         series: move details.series, description: move details.description, released: move details.released
         cast: move details.cast, rating: move details.rating
+        genres: move details.genres, director: move details.director, subtitles: move details.subtitles
         format: std.text.ascii_lower_str(std.path.extension(row.path) ?? "")
     }
+    if (try std.json.decode<Facts>(row.facts)) is .Ok(facts) { apply_facts(mut result, facts) }
     if show_folder || movie {
         let (name, date) = headline(words(parts[1]).view_of())
         if show_folder {

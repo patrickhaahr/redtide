@@ -1,0 +1,27 @@
+namespace app
+
+priv fn running_time(ms: u64) -> str {
+    let minutes = (ms + 30000) / 60000
+    if minutes == 0 { return "" }
+    if minutes < 60 { return "${minutes}m" }
+    if minutes % 60 == 0 { "${minutes / 60}h" } else { "${minutes / 60}h ${minutes % 60}m" }
+}
+
+priv fn media_facts(item: protocol.Video) -> str {
+    let parts: Vec<str> = [item.genres.clone(), item.quality.clone()]
+    parts.retain { part => !part.is_empty() }
+    std.text.join(parts, " · ")
+}
+
+priv fn language_list(codes: str) -> str {
+    let names: Vec<str> = []
+    for code in codes.split(",") {
+        let name = language_name(code)
+        if !name.is_empty() && !names.contains(name) { names.push(move name) }
+    }
+    let extra = names.len().saturating_sub(6)
+    names.truncate(6)
+    let text = std.text.join(names, ", ")
+    if extra > 0 { text.push(" +$extra") }
+    move text
+}

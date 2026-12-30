@@ -3,6 +3,7 @@ namespace catalog
 priv struct Sidecars {
     entries: Map<str, storage.Details> = Map.new()
     images: Map<str, str> = Map.new()
+    captions: Map<str, Vec<str>> = Map.new()
     root_videos: u64 = 0
 }
 
@@ -53,6 +54,14 @@ priv fn score(value: str, scale: str) -> Option<str> {
     .Some("${tenths / 10}.${tenths % 10}/10")
 }
 
+priv fn add_names(mut list: Vec<str>, value: str) {
+    for part in value.replace("|", "/").split("/") {
+        let name = std.text.join(part[0..part.floor_char_boundary(96)].split_whitespace(), " ")
+        if name.eq_ignore_ascii_case("science fiction") { name = "Sci-Fi" }
+        if !name.is_empty() && list.len() < 6 && !list.any({ old => old.eq_ignore_ascii_case(name) }) { list.push(move name) }
+    }
+}
+
 priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
     let scanner = xml.Scanner.with_options(xml.Options { max_attributes: 64 })
     scanner.push(bytes)
@@ -61,6 +70,8 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
     let value = ""
     let attr = ""
     let actors: Vec<str> = []
+    let genres: Vec<str> = []
+    let directors: Vec<str> = []
     let scale = "10"
     let preferred = false
     let closed = false
@@ -102,6 +113,10 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
                     if (preferred || result.rating.is_empty()) && score(value.trim(), scale) is .Some(rating) {
                         result.rating = move rating
                     }
+                } else if tags.len() == 2 && tags[1] == "genre" {
+                    add_names(mut genres, value.replace(",", "/"))
+                } else if tags.len() == 2 && tags[1] == "director" {
+                    add_names(mut directors, value)
                 } else if tags.len() == 2 || (tags.len() == 3 && tags[1] == "art" && tags[2] == "poster") {
                     nfo_field(mut result, tags.view_of(), attr, value.trim())
                 }
@@ -122,6 +137,8 @@ priv fn parse_nfo(bytes: [u8]) -> Option<storage.Details> {
     }
     if !closed { return .None }
     result.cast = std.text.join(actors, ", ")
+    result.genres = std.text.join(genres, ", ")
+    result.director = std.text.join(directors, ", ")
     .Some(move result)
 }
 
@@ -148,6 +165,8 @@ priv fn inherit_details(mut result: storage.Details, files: Sidecars, dir: str, 
     }
     if result.description.is_empty() { result.description = source.description.clone() }
     if result.cast.is_empty() { result.cast = source.cast.clone() }
+    if result.genres.is_empty() { result.genres = source.genres.clone() }
+    if result.director.is_empty() { result.director = source.director.clone() }
     if result.rating.is_empty() { result.rating = source.rating.clone() }
     if result.year == 0 {
         result.year = source.year
@@ -156,7 +175,7 @@ priv fn inherit_details(mut result: storage.Details, files: Sidecars, dir: str, 
 }
 
 priv fn local_details(files: Sidecars, path: str, mut checks: ImageChecks) -> str needs { std.sys.Fs } {
-    if files.entries.is_empty() && files.images.is_empty() { return "" }
+    if files.entries.is_empty() && files.images.is_empty() && files.captions.is_empty() { return "" }
     let dir = std.path.parent(path) ?? return ""
     let result = storage.Details {}
     if files.entries.get_view(std.path.with_extension(path, "nfo") ?? return "") is .Some(data) {
@@ -175,8 +194,10 @@ priv fn local_details(files: Sidecars, path: str, mut checks: ImageChecks) -> st
     }
     if result.poster.is_empty() { result.poster = indexed_art(files, path, true, mut checks) }
     result.fanart = indexed_art(files, path, false, mut checks)
+    result.subtitles = caption_languages(files, path)
     if result.title.is_empty() && result.series.is_empty() && result.description.is_empty() && result.year == 0
         && result.cast.is_empty() && result.rating.is_empty()
+        && result.genres.is_empty() && result.director.is_empty() && result.subtitles.is_empty()
         && result.imdb.is_empty() && result.poster.is_empty() && result.fanart.is_empty() { return "" }
     std.json.encode(result)
 }

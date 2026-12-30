@@ -9,7 +9,7 @@ The server, clients and browser bindings are written in [Blood](https://github.c
 On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-only) and select **Choose folder**. Open a directory or paste a path, then choose **Add this folder**. For a first look, try the [fictional Pulse library](design/README.md).
 
 - Open the folder icon at the top right and choose **Manage local folders** to edit locations or autoplay. Redtide scans at launch. Choose **Refresh library** from the same menu after adding files or reconnecting a drive. Removing a folder keeps your files and history.
-- Local playback needs no account or server. Redtide reads [artwork and NFO files](#media-and-data), searches titles and cast, and uses video frames for missing artwork. Optional [online lookup](#posters) starts off.
+- Local playback needs no account or server. Redtide reads [artwork and NFO files](#media-and-data), searches titles, cast and genres, and uses video frames for missing artwork. Optional [online lookup](#posters) starts off.
 - The private desktop profile lives under `$XDG_STATE_HOME/redtide`, normally `~/.local/state/redtide`. It keeps the catalog, online matches, progress and preferences in `player.sqlite` and generated images in `art/`. Local history stays separate from server accounts. Closing the window stops scanning and playback.
 - Choose **Connect to server** on the welcome screen or from the folder menu. Choose **Local folders** from sign-in or server settings to switch back. Redtide remembers the in-app choice. Launch with `redtide --local` or `redtide 8787` to open a particular source directly.
 
@@ -84,15 +84,15 @@ shows/Coast/Season 01/Coast S01E01.en.forced.srt
 shows/Coast/Season 01/Coast S01E01.ja.ass
 ```
 
-Redtide reads local NFO fields including title, plot, premiere or air date, season, episode, cast (`<actor><name>Iris Vale</name></actor>`) and rating (`<rating>8.6</rating>`). It also recognizes `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. See [an example movie](design/library/Afterlight/Afterlight.nfo). Keep the server SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
+Redtide reads local NFO fields including title, plot, date, season, episode, cast, director, genre and rating. See [an example movie](design/library/Afterlight/Afterlight.nfo). It also recognizes `movie.nfo`, `Orbit-poster.jpg` and `Orbit-fanart.jpg`. Running time, resolution, HDR, surround sound and languages come from the videos, read once. Keep the server SQLite database on local disk outside the media folders. Protect the adjacent `library.sqlite.art/` cache like the library. You can remove the cache with the server stopped to rebuild it.
 
 ### Posters
 
 [Online lookup](INSTALL.md#online-posters) starts off. Desktop and new servers each ask once during setup. Change it in **Manage local folders** on desktop or **Account settings → Server** as an administrator.
 
-When enabled, Redtide fills missing posters, plots, cast, ratings and dates in the background. Local files and edits take priority. Turning lookup off keeps cached results available offline.
+When enabled, Redtide fills missing posters, plots, cast, genres, directors, ratings and dates in the background. Local files and edits take priority. Turning lookup off keeps cached results available offline.
 
-On a shared server, open a movie or series as an administrator and select **Edit poster**. Search [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) by title or IMDb ID, then select a preview to save it. In a desktop or mobile browser, **Upload image** also accepts JPEG, PNG or WebP up to 8 MiB. A change applies to all viewers and the entire series. **Restore default** removes your choice. Refresh other open clients to see the change.
+On a shared server, open a movie or series as an administrator and select the pencil. Search [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) by title or IMDb ID, then select a preview to save it. In a desktop or mobile browser, **Upload image** also accepts JPEG, PNG or WebP up to 8 MiB. A change applies to all viewers and the entire series. **Restore default** removes your choice. Refresh other clients to see it.
 
 Redtide uses your selection first, then local artwork, an automatic match and finally a frame from the video. For local artwork, use `poster.jpg`, `folder.png`, `cover.webp`, a matching filename such as `Orbit-poster.jpg`, or a relative NFO reference such as `<thumb aspect="poster">art/cover.jpg</thumb>`. Put series metadata in `tvshow.nfo`. Local images and media stay read-only. Redtide saves automatic matches, selections and uploads as 480 × 720 WebP images in SQLite. They are included in backups. Local artwork and video frames used as posters get WebP copies in the disk cache.
 

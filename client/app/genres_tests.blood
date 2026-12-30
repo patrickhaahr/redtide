@@ -1,0 +1,79 @@
+namespace app
+
+priv fn genre_library() -> Model {
+    let m = signed_in()
+    let names = ["Drama", "Sci-Fi", "Crime"]
+    m.library.items.clear()
+    for bits in 0u64..8 {
+        let genres: Vec<str> = []
+        for i in 0..3u64 { if (bits >> i) & 1 == 1 { genres.push(names[i].clone()) } }
+        let text = std.text.join(genres, ", ")
+        m.library.items.push(protocol.Video { id: bits.to_i64() + 1, title: "Film $bits", genres: text.clone(), position_ms: 0 })
+        for episode in 1u32..3 {
+            m.library.items.push(protocol.Video {
+                id: (bits * 10).to_i64() + 100 + episode.to_i64(), title: "Part", series: "Show $bits", season: 1, episode
+                genres: if episode == 1 { text.clone() } else { "" }, position_ms: 0
+            })
+        }
+    }
+    update_tiles(mut m.browse, m.library.items)
+    move m
+}
+
+test "each genre lists exactly its movies or whole shows and search finds the same titles" {
+    let m = genre_library()
+    let names = ["Drama", "Sci-Fi", "Crime"]
+    for filter in [Filter.Movies, Filter.Shows] {
+        for i in 0..3u64 {
+            send(mut m, .Filter(filter))
+            assert m.browse.tiles.len() == 8 && m.browse.genres.len() == 3 && m.browse.genre.is_empty()
+            send(mut m, .Genre(names[i].clone()))
+            assert m.browse.tiles.len() == 4
+            for tile in m.browse.tiles {
+                let item = m.library.items[tile.index]
+                let tail = if filter is .Shows { item.series[5..].clone() } else { item.title[5..].clone() }
+                assert ((std.num.parse_u64(tail) ?? 0) >> i) & 1 == 1
+                assert tile.episodes == if filter is .Shows { 2 } else { 0 }
+            }
+            let index = m.browse.tiles[0].index
+            send(mut m, if filter is .Shows { .Series(index) } else { .Detail(index) })
+            send(mut m, .Back)
+            assert m.browse.tiles.len() == 4 && m.browse.genre == names[i]
+            send(mut m, .Back)
+            assert m.browse.tiles.len() == 8 && m.browse.filter == filter
+            send(mut m, .Search(names[i].lower()))
+            assert m.browse.genre.is_empty() && m.browse.tiles.len() >= 4
+            send(mut m, .Back)
+        }
+    }
+}
+
+test "the genre list opens, fits and filters at every phone and desktop width" {
+    for step in 0u32..18 {
+        let width = 320.0 + step.to_f32() * 64.0
+        let s = SettingsScreen { m: genre_library(), w: ui.Scene.open<Msg>(1024, width, 844.0) }
+        s.w.prefer(.Instant)
+        send(mut s.m, .Filter(.Movies))
+        settings_frame(mut s)
+        let grid = ui.key(s.m.viewer_root).child("library").child("videos-${s.m.browse.filter}-0--")
+        settings_tap(mut s, grid.child("heading").child("genres"))
+        assert s.m.browse.choosing
+        let drama = grid.child("choices").index(0).child("genre-Drama")
+        settings_tap(mut s, drama)
+        assert !s.m.browse.choosing && s.m.browse.genre == "Drama" && s.m.browse.tiles.len() == 4
+        s.w.input_with(mut s.m, .Key { key: .Escape }, draw, on)
+        assert s.m.browse.genre.is_empty() && s.m.browse.filter is .Movies
+    }
+}
+
+test "details name each language once and round running times to the minute" {
+    assert language_list("eng,en,dan,,und") == "English, Danish"
+    for minutes in 1u64..400 {
+        let text = running_time(minutes * 60000)
+        let hours = if text.contains("h") { std.num.parse_u64(text.split("h")[0]) ?? 0 } else { 0u64 }
+        let tail = if text.contains("h") { text.split("h")[1].trim() } else { text.clone() }
+        let rest = if tail.is_empty() { 0u64 } else { std.num.parse_u64(tail[0..tail.len() - 1]) ?? 999 }
+        assert hours * 60 + rest == minutes && rest < 60
+        assert running_time(minutes * 60000 + 29999) == text
+    }
+}

@@ -18,6 +18,11 @@ priv struct Tags {
 }
 
 @derive(std.Json)
+priv struct SideData {
+    side_data_type: str = ""
+}
+
+@derive(std.Json)
 priv struct Stream {
     codec_type: str
     codec_name: str = ""
@@ -25,6 +30,8 @@ priv struct Stream {
     width: u32 = 0
     height: u32 = 0
     channels: u32 = 0
+    color_transfer: str = ""
+    side_data_list: Vec<SideData> = []
     duration: str = ""
     start_time: str = ""
     tags: Tags = Tags {}
@@ -86,7 +93,16 @@ priv fn metadata(track: Stream, id: u32, web: bool) -> protocol.Track {
     }
     protocol.Track {
         id, web, title: move title, language: track.tags.language.clone(), codec: track.codec_name.clone()
+        channels: track.channels
         preferred: track.disposition.preferred != 0, forced: track.disposition.forced != 0
+    }
+}
+
+priv fn dynamic_range(track: Stream) -> str {
+    if track.side_data_list.any({ data => data.side_data_type.starts_with("DOVI ") }) { return "Dolby Vision" }
+    match track.color_transfer {
+        "smpte2084" | "arib-std-b67" => "HDR"
+        _ => ""
     }
 }
 
@@ -116,6 +132,7 @@ priv fn movie_info(bytes: [u8], mp4: bool, audio: u32) -> Option<(protocol.Info,
                 info.width = track.width
                 info.height = track.height
                 info.video_codec = track.codec_name.clone()
+                info.hdr = dynamic_range(track)
                 streams.height = track.height
                 streams.copy_video = web
             }
@@ -169,7 +186,7 @@ priv fn capture(program: str, move args: Vec<str>, timeout_ns: u64, limit: u64) 
 priv fn read_probe(path: str) -> Option<Vec<u8>> needs { std.sys.Process } {
     capture("ffprobe", [
         "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska",
-        "-show_entries", "stream=codec_type,codec_name,pix_fmt,width,height,channels,start_time,duration:stream_tags=DURATION,language,title,handler_name:stream_disposition=attached_pic,default,forced:format=start_time,duration,format_name",
+        "-show_entries", "stream=codec_type,codec_name,pix_fmt,width,height,channels,color_transfer,start_time,duration:stream_side_data=side_data_type:stream_tags=DURATION,language,title,handler_name:stream_disposition=attached_pic,default,forced:format=start_time,duration,format_name",
         "-of", "json", "-threads", "1", "-i", path.clone()
     ], 5_000_000_000, 65536)
 }

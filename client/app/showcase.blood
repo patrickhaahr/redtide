@@ -156,7 +156,7 @@ priv fn featured_summary(m: Model, mut v: ui.View<Msg>, width: f32, wide: bool) 
     let size: f32 = if wide { 38.0 } else { 30.0 }
     let status = feature_status(item, !wide)
     let columns = (width / 8.5).to_u64()
-    let meta = if wide || status.is_empty() { feature_metadata(item, tile, columns, true) }
+    let meta = if wide || status.is_empty() { feature_metadata(item, columns, true) }
         else { ui.tokens.fit(status, columns, .Right) }
     v.col("summary", ui.Box {
         h: .Fixed(if wide { 120.0 } else { 62.0 }), justify: .Center, gap: if wide { 6.0 } else { 3.0 }

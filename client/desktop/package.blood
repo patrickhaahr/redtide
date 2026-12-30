@@ -4,6 +4,7 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "online", caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }
+        Dep { name: "inspector", caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }
         Dep { name: "protocol" }
         Dep { name: "previews", caps: [.Process] }
         Dep { name: "catalog", caps: [.Clock, .Fs, .Stdio] }

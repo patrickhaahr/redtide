@@ -1,0 +1,32 @@
+namespace inspector
+
+@derive(Copy, Eq)
+priv enum Outcome { Saved, Unreadable, Unavailable }
+
+priv fn inspect(id: i64) -> Outcome needs { sql.Db, std.sys.Fs, std.sys.Process } {
+    let .Some(item) = storage.find(id) ?? return .Unavailable else { return .Unavailable }
+    let file = catalog.open_video(item) ?? return .Unavailable
+    defer std.sys.Fs.close_quiet(move file)
+    let path = "/proc/${std.sys.Process.pid()}/fd/${file.borrow().raw_fd()}"
+    let info = previews.inspect(path, false) ?? return .Unreadable
+    if storage.save_facts(item, info) ?? false { .Saved } else { .Unavailable }
+}
+
+pub fn run(requested: std.sync.Atomic<bool>, notify: (i64) -> ())
+    needs { sql.Db, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let unreadable = Set.new<i64>()
+    while !std.tasks.scope_cancelled() {
+        if requested.swap(false, .AcqRel) {
+            for id in storage.uninspected() ?? [] {
+                if unreadable.contains(id) { continue }
+                match inspect(id) {
+                    .Saved => notify(id)
+                    .Unreadable => { let _ = unreadable.insert(id) }
+                    .Unavailable => {}
+                }
+                std.tasks.sleep(std.time.millis(50)) ?? return
+            }
+        }
+        std.tasks.sleep(std.time.millis(500)) ?? return
+    }
+}

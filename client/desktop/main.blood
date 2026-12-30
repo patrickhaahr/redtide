@@ -133,15 +133,19 @@ priv fn standalone(mut window: ui.Window, mut viewport: ui.Size, move paths: Vec
     let disk = Disk { jobs: jobs.sink(), scans: scans.sink(), replies: move replies }
     defer release(move disk)
     let requested = std.sync.Atomic.new(false)
+    let inspecting = std.sync.Atomic.new(false)
     let root = "$directory/art"
     std.sys.Fs.create_dir_mode(root, 0o700) ?? ()
     let (cache, workers) = art.local()
     defer workers.close_drain(art.release)
     scope {
-        let task = fork { process(home, jobs, sender, requested) }
-        let scanner = fork { process(home, scans, sender, requested) }
+        let task = fork { process(home, jobs, sender, requested, inspecting) }
+        let scanner = fork { process(home, scans, sender, requested, inspecting) }
         let fetcher = fork {
             online.fill(requested, .None) { id, artwork => let _ = scans.send(.Cache { id, artwork }) }
+        }
+        let inspection = fork {
+            inspector.run(inspecting) { id => let _ = scans.send(.Cache { id, artwork: false }) }
         }
         let loaders: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         let n = workers.len()
@@ -161,6 +165,7 @@ priv fn standalone(mut window: ui.Window, mut viewport: ui.Size, move paths: Vec
         std.tasks.Task.join_ok(move task)
         std.tasks.Task.join_ok(move scanner)
         std.tasks.Task.join_ok(move fetcher)
+        std.tasks.Task.join_ok(move inspection)
         for loader in move loaders { std.tasks.Task.join_ok(move loader) }
         while jobs.try_recv() is .Ok(.User { job, .. }) { let _ = save(job) }
         again

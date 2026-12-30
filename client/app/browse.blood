@@ -42,6 +42,9 @@ struct Browse {
     page: u64 = 0
     tiles: Vec<Tile> = []
     seasons: Vec<u32> = []
+    genre: str = ""
+    genres: Vec<str> = []
+    choosing: bool = false
     continuing: Shelf = Shelf {}
     movies: Shelf = Shelf {}
     shows: Shelf = Shelf {}
@@ -57,6 +60,8 @@ priv fn episode_code(item: protocol.Video) -> str {
 priv fn matches(item: protocol.Video, query: str) -> bool {
     if query.is_empty() || std.text.lower(item.title).contains(query) { return true }
     if !item.cast.is_empty() && item.cast.lower().contains(query) { return true }
+    if !item.genres.is_empty() && item.genres.lower().contains(query) { return true }
+    if !item.director.is_empty() && item.director.lower().contains(query) { return true }
     if item.year != 0 && "${item.year}".contains(query) { return true }
     if !item.released.is_empty() && item.released.contains(query) { return true }
     !item.series.is_empty() && std.text.lower("${item.series} ${episode_code(item)}").contains(query)
@@ -122,6 +127,8 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
     let query = std.text.lower(b.query.trim())
     let home = home_screen(b)
     let groups = Map.new<str, u64>()
+    update_genres(mut b, items)
+    let shows = genre_shows(b, items)
     for index in 0..items.len() {
         let item = items[index]
         if b.location is .Series { index: show, season, .. } {
@@ -140,6 +147,7 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
             _ => {}
         }
         if !matches(item, query) { continue }
+        if by_genre(b) && !b.genre.is_empty() && !(if movie { has_genre(item, b.genre) } else { shows.contains(item.series) }) { continue }
         if home && resumable(item) { b.continuing.tiles.push(Tile { index }) }
         if movie || b.filter is .Continue || (!query.is_empty() && !std.text.lower(item.series).contains(query)) {
             b.tiles.push(Tile { index })
@@ -170,6 +178,11 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
     b.page = std.num.min(b.page, b.tiles.len().saturating_sub(1) / PAGE_SIZE)
 }
 
+priv fn clear_genre(mut b: Browse) {
+    b.genre = ""
+    b.choosing = false
+}
+
 priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
     match msg {
         .Home => {
@@ -179,6 +192,7 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
             b.filter = .All
             b.page = 0
             b.query = ""
+            clear_genre(mut b)
         }
         .Page(page) => {
             if page <= b.tiles.len().saturating_sub(1) / PAGE_SIZE { b.page = page }
@@ -196,11 +210,13 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
         .Search(query) => {
             b.header = .Search
             b.query = query.clone()
+            clear_genre(mut b)
             b.location = .Library
             b.page = 0
         }
         .Filter(filter) => {
             b.filter = filter
+            clear_genre(mut b)
             b.location = .Library
             b.page = 0
         }
@@ -214,6 +230,15 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
             b.location = .Series { index, season: items[index].season, return_page: from }
             b.page = 0
         }
+        .Genre(name) if by_genre(b) => {
+            b.genre = name.clone()
+            b.choosing = false
+            b.page = 0
+        }
+        .Genres if by_genre(b) => {
+            b.choosing = !b.choosing
+            return
+        }
         .Season(next) => {
             let .Series { index, return_page, .. } = b.location else { return }
             if !b.seasons.contains(next) { return }
@@ -221,6 +246,11 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
             b.page = 0
         }
         .Back => match b.location {
+            .Library if b.choosing => b.choosing = false
+            .Library if !b.genre.is_empty() => {
+                b.genre = ""
+                b.page = 0
+            }
             .Library => {
                 if b.header is .Search { b.header = .Closed }
                 else if b.query.is_empty() { b.filter = .All }

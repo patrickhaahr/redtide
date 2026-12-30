@@ -10,7 +10,9 @@ Sign in, browse Home, select Movies or Shows, then open a title. The magnifying 
 
 ## Driving it with Ardia
 
-At desktop and phone widths, select **Search** and type Orbit one letter at a time. Verify focus stays in the field and the result opens a film with a poster, backdrop, release date and plot. Clear the query, verify input focus, then press Escape. Open Coast through Shows. Expect two regular episodes. Add a second season and enough distinct films in a disposable second root to check season switching and shelf paging. Toggle Mark watched and refresh to verify the check mark survives.
+At desktop and phone widths, select **Search** and type Orbit one letter at a time. Verify focus stays in the field and the result opens a film with a poster, backdrop, release date and plot. Clear the query, verify input focus, then press Escape. Open Coast through Shows. Expect two regular episodes. Add a second season and enough distinct films in a disposable second root to check season switching and shelf paging. Toggle the check mark button, labelled Mark watched, and refresh to verify it stays red.
+
+For genres and file facts use the [showcase](../../../../design/README.md) plus one disposable 10-bit clip with `-vf setparams=color_trc=smpte2084`, 5.1 audio, two audio languages and a `.da.srt` sidecar. Check the info page for running time, genres, `4K · HDR · 5.1` and both language lines. Choose a genre under Movies and Shows, open a title, press Escape twice and expect the genre, then the full list. Restart and confirm `media.facts` is unchanged. A corrupt file stays listed without facts.
 
 At desktop width, press Right and check that the next wide image and title replace the previous pick. Click a neighboring poster and expect its details page without playback. Verify that a poster shown in both rows loads once. Refresh from the profile menu. Dismiss the menu with Escape and by tapping outside. Check that focus returns to the profile button and the page underneath stays put.
 
@@ -24,7 +26,7 @@ Hold a manual rescan for 20 seconds and play Orbit. Check that the movie advance
 
 ## Poster checks
 
-On a private copy of the fixture, add a JPEG, PNG or WebP beside the movie and reference it by relative path from its NFO. Check that the signed-in poster URL returns `image/webp` and decodes to 480 × 720 on both a cold and warm cache. Check the same for a title with only a frame preview. Open **Edit poster** as ava, upload a different image in a browser and confirm the new cover survives a restart. Cancel the picker and try an invalid image. Both should leave the last saved cover intact. Restore the default and verify that the local image returns. Check that lou sees the shared artwork without any edit controls or access to the admin routes.
+On a private copy of the fixture, add a JPEG, PNG or WebP beside the movie and reference it by relative path from its NFO. Check that the signed-in poster URL returns `image/webp` and decodes to 480 × 720 on both a cold and warm cache. Check the same for a title with only a frame preview. Open the pencil, labelled **Edit poster**, as ava, upload a different image in a browser and confirm the new cover survives a restart. Cancel the picker and try an invalid image. Both should leave the last saved cover intact. Restore the default and verify that the local image returns. Check that lou sees the shared artwork without any edit controls or access to the admin routes.
 
 For an upgrade, use the version 11 server to save a poster and a manual override on a synthetic title. Stop it and start the new server with automatic lookup off. Check that the adjacent `.v11.bak` still has the JPEGs. Both layers must become WebP in `posters.bytes` with the same metadata. Check that a second start leaves their bytes unchanged and restoring the default exposes the converted automatic match.
 

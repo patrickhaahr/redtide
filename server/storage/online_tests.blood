@@ -3,6 +3,7 @@ namespace storage
 priv fn fetched_movie() -> OnlineInfo {
     OnlineInfo {
         year: 2018, released: "2018-03-01", rating: "7.4/10", cast: "Ada Reed", description: "A distant light."
+        genres: "Drama, Sci-Fi", director: "Mara Quill"
     }
 }
 
@@ -25,6 +26,29 @@ test "server accounts and existing desktop folders retain their lookup policy wh
             let saved = player_library()?
             assert !saved.lookup_setup && saved.auto_posters == enabled
         }
+    }
+}
+
+test "upgrading refreshes a complete older match once to add genres without losing what it had" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let changes = schema()
+        let _ = sql.migrate(changes.view_of()[0..14])?
+        let _ = sql"""
+            INSERT INTO media(id, identity, folder_id, path, title) VALUES (7, 'orbit', 1, '/1/Orbit (2018).mp4', 'Orbit (2018)')
+        """.exec()?
+        assert sql"UPDATE folders SET root = '/media', online = 1, ordinal = 0".exec()? == 1
+        let old = "{\"description\":\"A distant light.\",\"cast\":\"Ada Reed\",\"rating\":\"7.4/10\",\"released\":\"2018-03-01\",\"year\":2018}"
+        let _ = sql"""
+            INSERT INTO online_metadata VALUES ('movie:7', 'Orbit', 2018, '', 'tt2345678', 999000, 7, $old)
+        """.exec()?
+        let _ = sql.migrate(changes.view_of())?
+        assert list(0)?[0].cast == "Ada Reed" && list(0)?[0].genres.is_empty()
+        let job = pending_lookups(1_000_001)?[0]
+        assert job.metadata && job.imdb == "tt2345678"
+        assert save_lookup(job, .None, .Some(OnlineInfo { genres: "Drama", director: "Mara Quill" }), 1_000_001, .Some(true))?
+        let video = list(0)?[0]
+        assert video.genres == "Drama" && video.director == "Mara Quill" && video.cast == "Ada Reed" && video.rating == "7.4/10"
+        assert !pending_lookups(1_000_002)?.any({ next => next.metadata })
     }
 }
 
@@ -133,6 +157,7 @@ test "lookup writes recheck the switch and file identity and never replace sidec
         assert !changed.artwork && changed.metadata && changed.imdb == "tt1234567"
         assert list(1)?[0].cast.is_empty() && !save_lookup(job, .None, .Some(fetched_movie()), 5, .None)?
         local.cast = "My actor"
+        local.genres = "Romance"
         rescan([File { details: std.json.encode(local), ..film() }])?
         assert pending_lookups(6)?.is_empty()
         check_library(id)?
@@ -152,7 +177,7 @@ test "a series uses one cached match, preserves episode names and retries only m
         assert pending.len() == 1 && pending[0].imdb == "tt2345678"
         let job = pending[0].clone()
         let series = OnlineInfo {
-            description: "Series overview.", cast: "Ada Reed", rating: "7.3/10", year: 2018
+            description: "Series overview.", cast: "Ada Reed", genres: "Mystery", rating: "7.3/10", year: 2018
             episodes: [
                 EpisodeInfo { season: 1, episode: 2, title: "Episode two", description: "Second.", rating: "8.0/10" }
                 EpisodeInfo { season: 1, episode: 1, title: "The pilot", description: "Intro.", released: "2018-02-01" }
@@ -187,7 +212,7 @@ test "new episodes trigger a gap check immediately and an incomplete refresh kee
         first.imdb = "tt2345678"
         let pilot = EpisodeInfo { season: 1, episode: 1, title: "Pilot", description: "First contact." }
         let series = OnlineInfo {
-            description: "A series.", year: 2018, cast: "Ada Reed", rating: "7.4/10", episodes: [pilot]
+            description: "A series.", year: 2018, cast: "Ada Reed", genres: "Mystery", rating: "7.4/10", episodes: [pilot]
         }
         assert save_lookup(first, .Some(matched_poster()), .Some(series), 10, .Some(true))?
         assert pending_lookups(11)?.is_empty()

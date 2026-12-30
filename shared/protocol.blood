@@ -24,6 +24,12 @@ pub struct Video {
     pub released: str = ""
     pub cast: str = ""
     pub rating: str = ""
+    pub genres: str = ""
+    pub director: str = ""
+    pub duration_ms: u64 = 0
+    pub quality: str = ""
+    pub audio: str = ""
+    pub subtitles: str = ""
 }
 
 @derive(std.Json)
@@ -33,6 +39,7 @@ pub struct Track {
     pub language: str = ""
     pub title: str = ""
     pub codec: str = ""
+    pub channels: u32 = 0
     pub preferred: bool = false
     pub external: bool = false
     pub forced: bool = false
@@ -49,6 +56,7 @@ pub struct Info {
     pub width: u32 = 0
     pub height: u32 = 0
     pub video_codec: str = ""
+    pub hdr: str = ""
     pub audio: Vec<Track> = []
     pub subtitles: Vec<Track> = []
 }

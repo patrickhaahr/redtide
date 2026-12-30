@@ -6,7 +6,7 @@ enum Request {
 }
 
 linear enum Reply {
-    Updated { id: i64, artwork: bool, info: Option<storage.OnlineInfo> }
+    Updated { id: i64, artwork: bool, info: Option<storage.OnlineInfo>, facts: Option<storage.Facts> }
     Library { id: u32, folders: Vec<protocol.Folder>, data: protocol.Library }
     Error { id: u32, message: str }
     Listing { id: u32, data: Option<app.Directory> }
@@ -74,14 +74,16 @@ fn save(job: app.LocalJob) -> u16 needs { sql.Db, std.sys.Clock } {
     if saved { 204 } else { 500 }
 }
 
-fn process(home: str, jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Reply>, requested: std.sync.Atomic<bool>)
+fn process(home: str, jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Reply>, requested: std.sync.Atomic<bool>,
+    inspecting: std.sync.Atomic<bool>)
     needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     loop {
         let request = jobs.recv() ?? break
         if request is .Cache { id, artwork } {
             if !jobs.is_closed() {
                 let info = storage.current_info(id) ?? .None
-                deliver(replies, .Updated { id, artwork, info: move info })
+                let facts = storage.current_facts(id) ?? .None
+                deliver(replies, .Updated { id, artwork, info: move info, facts: move facts })
             }
             continue
         }
@@ -99,6 +101,7 @@ fn process(home: str, jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Re
             || (job is .Scan(_) | .Forget(_) && reply is .Library { data, .. } && data.auto_posters) {
             requested.store(true, .Release)
         }
+        if job is .Scan(_) && reply is .Library { .. } { inspecting.store(true, .Release) }
         deliver(replies, move reply)
     }
 }
@@ -113,10 +116,11 @@ fn poll(mut disk: Disk, mut model: app.Model) -> bool needs { std.sys.Fs } {
         changed = true
         if !(reply is .Updated { .. }) { disk.pending = disk.pending.saturating_sub(1) }
         match move reply {
-            .Updated { id, artwork, info } => {
-                if artwork || info.is_some() {
+            .Updated { id, artwork, info, facts } => {
+                if artwork || info.is_some() || facts.is_some() {
                     app.catalog_updated(mut model, id, artwork) { mut item =>
                         if info is .Some(data) { storage.enrich(mut item, data) }
+                        if item.id == id && facts is .Some(data) { storage.apply_facts(mut item, data) }
                     }
                 }
             }

@@ -1,0 +1,86 @@
+namespace storage
+
+priv fn facts_schema() -> str {
+    """
+        ALTER TABLE media ADD COLUMN facts TEXT NOT NULL DEFAULT '';
+        UPDATE online_metadata SET checked = 0 WHERE details != '';
+    """
+}
+
+@derive(std.Json)
+pub struct Facts {
+    duration_ms: u64 = 0
+    width: u32 = 0
+    height: u32 = 0
+    hdr: str = ""
+    channels: u32 = 0
+    audio: str = ""
+    subtitles: str = ""
+}
+
+priv fn resolution(width: u32, height: u32) -> str {
+    let long = std.num.max(width, height)
+    let short = std.num.min(width, height)
+    if long >= 3200 || short >= 1800 { "4K" }
+    else if long >= 2400 || short >= 1400 { "1440p" }
+    else if long >= 1800 || short >= 1000 { "1080p" }
+    else if long >= 1200 || short >= 700 { "720p" }
+    else if short > 0 { "SD" } else { "" }
+}
+
+priv fn quality(facts: Facts) -> str {
+    let surround = if facts.channels >= 8 { "7.1" } else if facts.channels >= 6 { "5.1" } else { "" }
+    let parts: Vec<str> = [resolution(facts.width, facts.height), facts.hdr.clone(), surround]
+    parts.retain { part => !part.is_empty() }
+    std.text.join(parts, " · ")
+}
+
+pub fn merge_languages(first: str, second: str) -> str {
+    let codes: Vec<str> = []
+    for code in "$first,$second".split(",") {
+        if !code.is_empty() && !codes.contains(code) { codes.push(code.clone()) }
+    }
+    std.text.join(codes, ",")
+}
+
+priv fn languages(tracks: Vec<protocol.Track>) -> str {
+    let result = ""
+    for track in tracks {
+        let code = std.text.ascii_lower_str(track.language.trim())
+        if code == "und" || code.len > 12 || code.contains(",") { continue }
+        result = merge_languages(result, code)
+    }
+    move result
+}
+
+@derive(sql.Row, Copy)
+priv struct Uninspected {
+    id: i64
+}
+
+pub fn uninspected() -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT id FROM library WHERE online AND facts = '' ORDER BY id DESC".query_as<Uninspected>()?
+    rows.map { row => row.id }
+}
+
+pub fn save_facts(item: Stored, info: protocol.Info) -> bool needs { sql.Db } fails { sql.Error } {
+    let channels = 0u32
+    for track in info.audio { channels = std.num.max(channels, track.channels) }
+    let facts = std.json.encode(Facts {
+        duration_ms: info.duration_ms, width: info.width, height: info.height, hdr: info.hdr.clone(), channels
+        audio: languages(info.audio), subtitles: languages(info.subtitles)
+    })
+    sql"UPDATE media SET facts = $facts WHERE id = ${item.id} AND identity = ${item.identity}".exec()? == 1
+}
+
+pub fn current_facts(id: i64) -> Option<Facts> needs { sql.Db } fails { sql.Error } {
+    let raw = sql"SELECT facts FROM library WHERE id = $id AND facts != ''".scalar_opt<str>()? ?? return .None
+    try std.json.decode<Facts>(raw)
+}
+
+pub fn apply_facts(mut video: protocol.Video, facts: Facts) {
+    video.duration_ms = facts.duration_ms
+    video.quality = quality(facts)
+    video.audio = facts.audio.clone()
+    video.subtitles = merge_languages(facts.subtitles, video.subtitles)
+}

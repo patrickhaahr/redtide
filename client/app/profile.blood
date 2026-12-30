@@ -4,6 +4,15 @@ pub fn profile_open(m: Model) -> bool {
     m.browse.header is .Profile && (can_browse(m) || m.session is .Unavailable)
 }
 
+priv fn chevron(p: Palette, mut v: ui.View<Msg>, open: bool) {
+    v.canvas_static("chevron", ui.Size { w: 12.0, h: 12.0 }) { mut c =>
+        let line = ui.canvas.StrokeStyle { ink: p.ink, width: 1.7, caps: ui.CAP_ROUND }
+        let y: f32 = if open { 8.0 } else { 4.0 }
+        c.line(pt(2.0, y), pt(6.0, 12.0 - y), line)
+        c.line(pt(6.0, 12.0 - y), pt(10.0, y), line)
+    }
+}
+
 priv fn profile_button(m: Model, mut v: ui.View<Msg>, root: ui.Id) {
     let p = palette()
     let folders = local(m)
@@ -18,13 +27,7 @@ priv fn profile_button(m: Model, mut v: ui.View<Msg>, root: ui.Id) {
         v.row("avatar", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style: avatar, align: .Center, justify: .Center }) { mut v =>
             icon(mut v, if folders { .Folder } else { .Profile }, p.on_action)
         }
-        let open = m.browse.header is .Profile
-        v.canvas_static("chevron", ui.Size { w: 12.0, h: 12.0 }) { mut c =>
-            let line = ui.canvas.StrokeStyle { ink: p.ink, width: 1.7, caps: ui.CAP_ROUND }
-            let y: f32 = if open { 8.0 } else { 4.0 }
-            c.line(pt(2.0, y), pt(6.0, 12.0 - y), line)
-            c.line(pt(6.0, 12.0 - y), pt(10.0, y), line)
-        }
+        chevron(p, mut v, m.browse.header is .Profile)
     }
 }
 

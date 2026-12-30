@@ -60,7 +60,8 @@ test "a movie with only credits and ratings keeps the preferred score and bounde
                 <actor><name> Ada  &amp; Ben </name><role>Twins</role></actor>
                 <actor><name><![CDATA[Zoë]]> Day</name></actor>
                 <actor><name>Zoë Day</name></actor>
-                <director><name>Ignored</name></director>
+                <director>Mara  Quill</director><director>Jun Seo</director>
+                <genre>Science Fiction / Drama</genre><genre>drama</genre><genre>Crime, Mystery</genre>
                 <actor><name>Han</name></actor><actor><name>Jan</name></actor>
                 <actor><name>May</name></actor><actor><name>Jay</name></actor>
                 <actor><name>Sam</name></actor>
@@ -79,10 +80,12 @@ test "a movie with only credits and ratings keeps the preferred score and bounde
             let movie = storage.list(1)?[0]
             assert movie.title == "Orbit" && movie.rating == "8.4/10"
             assert movie.cast == "Ada & Ben, Zoë Day, Han, Jan, May, Jay"
+            assert movie.genres == "Sci-Fi, Drama, Crime, Mystery" && movie.director == "Mara Quill, Jun Seo"
             std.sys.write_text("$root/Orbit.nfo", "<movie><rating>11</rating><actor><name> </name></actor></movie>")?
             scan(root)?
             let clean = storage.list(1)?[0]
             assert clean.id == movie.id && clean.cast.is_empty() && clean.rating.is_empty()
+            assert clean.genres.is_empty() && clean.director.is_empty()
         }
     }
 }

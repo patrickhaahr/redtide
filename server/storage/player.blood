@@ -32,6 +32,7 @@ priv fn player_schema() -> Vec<sql.Migration> {
             up: "${posters.up}\nALTER TABLE posters RENAME COLUMN jpeg TO bytes;\n${online_schema()}"
         }
         sql.Migration { version: 4, name: "lookup_setup", up: lookup_setup_schema() }
+        sql.Migration { version: 5, name: "media_facts", up: facts_schema() }
     ]
 }
 

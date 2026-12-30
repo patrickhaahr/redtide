@@ -6,6 +6,7 @@ priv struct Maintenance {
     registering: std.sync.Atomic<bool>
     auto_posters: Option<bool>
     lookup_requested: std.sync.Atomic<bool>
+    inspection_requested: std.sync.Atomic<bool>
     searching: std.sync.Atomic<bool>
     uploading: std.sync.Atomic<bool>
     choices: std.sync.Mutex<Vec<storage.Poster>>
@@ -24,6 +25,7 @@ priv fn maintenance(signups: Option<bool> = .None, bundled: str = "", local: str
         registering: std.sync.Atomic.new(false)
         auto_posters
         lookup_requested: std.sync.Atomic.new(false)
+        inspection_requested: std.sync.Atomic.new(false)
         searching: std.sync.Atomic.new(false)
         uploading: std.sync.Atomic.new(false)
         choices: std.sync.Mutex.new<Vec<storage.Poster>>([])
@@ -49,7 +51,10 @@ priv fn scan_library(state: Maintenance) -> bool needs { sql.Db, std.sys.Fs, std
     let ok = (try catalog.scan_folders()) is .Ok(_) && (try state.modules.refresh()) is .Ok(_)
     let now = wall_seconds()
     state.last_scan.store(if ok { now } else { -now }, .Release)
-    if ok { state.lookup_requested.store(true, .Release) }
+    if ok {
+        state.lookup_requested.store(true, .Release)
+        state.inspection_requested.store(true, .Release)
+    }
     state.indexed.count_down()
     ok
 }

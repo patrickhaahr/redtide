@@ -58,3 +58,26 @@ pub fn sidecars(root: str, path: str, limit: u64) -> Vec<Sidecar> needs { std.sy
     }
     move found
 }
+
+priv fn index_caption(mut files: Sidecars, dir: str, name: str) -> bool {
+    match std.text.ascii_lower_str(std.path.extension(name) ?? "") {
+        "srt" | "ass" | "ssa" => {}
+        _ => return false
+    }
+    let list = files.captions.remove(dir) ?? []
+    list.push(name.clone())
+    files.captions.insert(dir.clone(), move list)
+    true
+}
+
+priv fn caption_languages(files: Sidecars, path: str) -> str {
+    let captions = files.captions.get_view(std.path.parent(path) ?? return "") ?? return ""
+    let stem = std.path.with_extension(std.path.file_name(path) ?? return "", "") ?? return ""
+    let prefix = "$stem."
+    let codes = ""
+    for name in captions {
+        let track = sidecar_track(name.strip_prefix(prefix) ?? continue, FIRST_SIDECAR) ?? continue
+        codes = storage.merge_languages(codes, track.language)
+    }
+    move codes
+}

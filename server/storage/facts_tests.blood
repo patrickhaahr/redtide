@@ -1,0 +1,38 @@
+namespace storage
+
+priv fn rank(width: u32, height: u32) -> u64 {
+    let order: Vec<str> = ["", "SD", "720p", "1080p", "1440p", "4K"]
+    order.find_index({ name => name == resolution(width, height) }) ?? 99
+}
+
+priv fn pick(codes: Vec<str>, bits: u64) -> str {
+    let chosen: Vec<str> = []
+    for i in 0..codes.len() { if (bits >> i) & 1 == 1 { chosen.push(codes[i].clone()) } }
+    std.text.join(chosen, ",")
+}
+
+test "every frame size gets one resolution label that never drops as either side grows" {
+    for w in 1u32..60 {
+        for h in 1u32..60 {
+            let (width, height) = (w * 80, h * 80)
+            assert rank(width, height) > 0 && rank(width, height) < 6
+            assert rank(width, height) == rank(height, width)
+            assert rank(width + 80, height) >= rank(width, height) && rank(width, height + 80) >= rank(width, height)
+        }
+    }
+}
+
+test "merging subtitle languages is idempotent and keeps every code once" {
+    let codes: Vec<str> = ["eng", "dan", "swe", "pt-br"]
+    for a in 0u64..16 {
+        for b in 0u64..16 {
+            let merged = merge_languages(pick(codes, a), pick(codes, b))
+            assert merge_languages(pick(codes, a), merged) == merged && merge_languages(merged, pick(codes, b)) == merged
+            for i in 0..4u64 {
+                let count = 0u64
+                for code in merged.split(",") { if code == codes[i] { count += 1 } }
+                assert count == ((a | b) >> i) & 1
+            }
+        }
+    }
+}

@@ -1,0 +1,55 @@
+namespace inspector
+
+priv fn encode(path: str, move extra: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = ["-v", "error", "-f", "lavfi", "-i", "color=s=1920x800:r=5:d=1", "-f", "lavfi", "-i", "anullsrc=cl=5.1:r=48000",
+        "-t", "1", "-threads", "1", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-c:a", "ac3",
+        "-metadata:s:a:0", "language=dan"]
+    for arg in move extra { cmd.args.push(move arg) }
+    cmd.args.push(path.clone())
+    cmd.timeout_ns = 20_000_000_000
+    let _ = std.sys.Process.run(cmd)?
+}
+
+test "files are inspected once in the background, survive a restart and pass over a damaged video" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-inspector")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = "${temp.path()}/films"
+        let db = "${temp.path()}/player.sqlite"
+        std.sys.Fs.create_dir(root)?
+        encode("$root/Aurora.mkv", ["-vf", "setparams=color_trc=smpte2084"])?
+        std.sys.write_text("$root/Broken.mkv", "not a video")?
+        std.sys.write_text("$root/Aurora.en.srt", "1\n00:00:00,000 --> 00:00:01,000\nHi\n")?
+        provide { sql.sqlite.Open(db, readers: 2, busy_ms: 2500) } {
+            storage.migrate_player()?
+            catalog.prepare_folders([root.clone()], .Desktop)?
+            catalog.scan_folders(.Desktop)?
+            let before = storage.player_library()?.items
+            assert before.len() == 2 && before[0].quality.is_empty() && before[0].subtitles == "en"
+            let requested = std.sync.Atomic.new(true)
+            let done = std.sync.Channel.unbounded<i64>()
+            defer std.sync.Channel.release(move done)
+            scope {
+                let worker = fork { run(requested, { id => let _ = done.send(id) }) }
+                assert done.recv_timeout(20_000_000_000) is .Ok(id) && id == before[0].id
+                requested.store(true, .Release)
+                assert done.recv_timeout(1_500_000_000) is .Err(_)
+                std.tasks.scope_token().cancel()
+                std.tasks.Task.join_ok(move worker)
+            }
+        }
+        provide { sql.sqlite.Open(db, .{}) } {
+            storage.migrate_player()?
+            std.sys.Fs.remove("$root/Aurora.en.srt")?
+            std.sys.write_text("$root/Aurora.sv.srt", "1\n00:00:00,000 --> 00:00:01,000\nHej\n")?
+            catalog.scan_folders(.Desktop)?
+            let items = storage.player_library()?.items
+            assert items[0].quality == "1080p · HDR · 5.1" && items[0].audio == "dan" && items[0].subtitles == "sv"
+            assert items[0].duration_ms >= 1000 && items[0].duration_ms < 1200
+            assert items[1].quality.is_empty() && items[1].duration_ms == 0
+            let waiting = storage.uninspected()?
+            assert waiting.len() == 1 && waiting[0] == items[1].id
+        }
+    }
+}

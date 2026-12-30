@@ -4,22 +4,13 @@ priv fn episode_count(count: u64) -> str {
     if count == 1 { "1 episode" } else { "$count episodes" }
 }
 
-priv fn movie_date(item: protocol.Video) -> str {
-    if !item.released.is_empty() { return item.released.clone() }
-    if item.year != 0 { "${item.year}" } else { "" }
-}
-
 priv fn play_label(item: protocol.Video) -> str {
     if item.watched { "Replay" } else if resumable(item) { "Resume" } else { "Play" }
 }
 
-priv fn mark_button(p: Palette, mut v: ui.View<Msg>, index: u64, item: protocol.Video, width: f32) {
+priv fn mark_button(p: Palette, mut v: ui.View<Msg>, index: u64, item: protocol.Video) {
     let action = if item.watched { "Mark unwatched" } else { "Mark watched" }
-    if width < 142.0 {
-        icon_button(p, mut v, "mark", "$action, ${item.title}", if item.watched { .Check } else { .Unchecked }, .Mark(index), item.watched)
-    } else {
-        button(p, mut v, "mark", action, width, .Mark(index), false, "$action, ${item.title}")
-    }
+    icon_button(p, mut v, "mark", "$action, ${item.title}", .Check, .Mark(index), item.watched)
 }
 
 priv fn feature_action(p: Palette, mut v: ui.View<Msg>, key: str, text: str, kind: Icon, width: f32, msg: Msg, primary: bool) {
@@ -39,34 +30,25 @@ priv fn feature_action(p: Palette, mut v: ui.View<Msg>, key: str, text: str, kin
 priv fn feature_actions(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32) {
     let p = palette()
     let item = m.library.items[tile.index]
-    let edit = m.library.admin && item.available
-    let play_width: f32 = if edit && width < 340.0 { 100.0 } else if width < 340.0 { 116.0 } else { 134.0 }
     v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
         if item.available {
-            feature_action(p, mut v, "play", play_label(item), .Play, play_width, .Select(tile.index), true)
-            let edit_width: f32 = if width < 276.0 { 80.0 } else { 108.0 }
-            let reserved = if edit { edit_width + 10.0 } else { 0.0 }
-            mark_button(p, mut v, tile.index, item, std.num.min(166.0, width - play_width - 10.0 - reserved))
-            if edit {
-                button(p, mut v, "poster", if width < 276.0 { "Poster" } else { "Edit poster" }, edit_width,
-                    .Posters(.Open(tile.index)), false, "Edit poster")
-            }
+            feature_action(p, mut v, "play", play_label(item), .Play, if width < 340.0 { 116.0 } else { 134.0 }, .Select(tile.index), true)
+            mark_button(p, mut v, tile.index, item)
+            if m.library.admin { icon_button(p, mut v, "poster", "Edit poster", .Edit, .Posters(.Open(tile.index)), false) }
         } else {
             button(p, mut v, "retry", "Refresh library", 154.0, .Refresh, false)
         }
     }
 }
 
-priv fn feature_metadata(item: protocol.Video, tile: Tile, columns: u64, home: bool = false) -> str {
-    let text = if item.series.is_empty() { "MOVIE" } else { "SERIES" }
-    let gap = if columns < 56 { " · " } else if home { "    ·    " } else { "   ·   " }
-    let date = if (home || columns < 30) && item.year != 0 { "${item.year}" } else { movie_date(item) }
-    if !date.is_empty() { text.push("$gap$date") }
-    if !item.rating.is_empty() { text.push("$gap${item.rating}") }
-    let extra = if tile.episodes > 0 { std.text.upper(episode_count(tile.episodes)) }
-        else if !home { std.text.upper(item.format) } else { "" }
-    if !extra.is_empty() && ui.tokens.str_width_with("$text$gap$extra", .Unicode) <= columns {
-        text.push("$gap$extra")
+priv fn feature_metadata(item: protocol.Video, columns: u64, home: bool = false) -> str {
+    let date = if item.year != 0 { "${item.year}" } else { item.released.clone() }
+    let parts: Vec<str> = [date, if home { "" } else { running_time(item.duration_ms) }, item.rating.clone()]
+    parts.retain { part => !part.is_empty() }
+    let text = std.text.join(parts, " · ")
+    if home && !item.genres.is_empty() {
+        let full = if text.is_empty() { item.genres.clone() } else { "$text · ${item.genres}" }
+        if ui.tokens.str_width_with(full, .Unicode) <= columns { return full }
     }
     ui.tokens.fit(text, columns, .Right)
 }
@@ -74,11 +56,11 @@ priv fn feature_metadata(item: protocol.Video, tile: Tile, columns: u64, home: b
 priv fn feature_status(item: protocol.Video, compact: bool = false) -> str {
     if !item.available { return "File offline" }
     let text = if item.series.is_empty() { "" }
-        else if compact && (item.watched || resumable(item)) { episode_code(item) }
-        else { "${episode_code(item)}  ·  ${item.title}" }
-    if item.watched || resumable(item) {
-        if !text.is_empty() { text.push("  ·  ") }
-        text.push(if item.watched { "Watched" } else { "Resume at ${timestamp(item.position_ms)}" })
+        else if compact && resumable(item) { episode_code(item) }
+        else { "${episode_code(item)} · ${item.title}" }
+    if resumable(item) {
+        if !text.is_empty() { text.push(" · ") }
+        text.push("Resume at ${timestamp(item.position_ms)}")
     }
     text
 }
@@ -143,20 +125,32 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
             gap: spacing
             pad: ui.Insets { left: 0.0, right: 0.0, top, bottom: 0.0 }
         }) { mut v =>
-            let meta = feature_metadata(item, tile, (width / 8.0).to_u64())
-            v.text_box("meta", meta, .Fill, .Hug, label(mut v, 13.0, ui.FACE_SEMIBOLD, p.accent))
+            let meta = feature_metadata(item, (width / 8.0).to_u64())
+            if !meta.is_empty() { v.text_box("meta", meta, .Fill, .Hug, label(mut v, 13.0, ui.FACE_SEMIBOLD, p.accent)) }
             display_title(m, mut v, title, width, size, false)
+            let columns = (width / 9.3).to_u64()
+            let facts = media_facts(item)
+            if !facts.is_empty() { wrapped_text(mut v, "facts", facts, columns, label(mut v, 15.0, ui.FACE_MEDIUM, p.muted)) }
             if !status.is_empty() {
-                wrapped_text(mut v, "state", status, (width / 9.4).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
+                wrapped_text(mut v, "state", status, columns, label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
             }
             feature_actions(m, mut v, tile, width)
+            if !item.director.is_empty() && item.series.is_empty() {
+                wrapped_text(mut v, "director", "Directed by ${item.director}", columns, label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
+            }
             if !item.cast.is_empty() {
-                wrapped_text(mut v, "cast", "Starring  ${item.cast}", (width / 9.3).to_u64(), label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
+                wrapped_text(mut v, "cast", item.cast, columns, label(mut v, 15.0, ui.FACE_MEDIUM, p.ink))
             }
             if !item.description.is_empty() {
-                wrapped_text(mut v, "synopsis", item.description, (width / 9.3).to_u64(), v.style(ui.Style {
+                wrapped_text(mut v, "synopsis", item.description, columns, v.style(ui.Style {
                     font: ui.Font { line_height: 23.0, ..ui.Font.sized(16.0, ui.FACE_REGULAR) }, color: .Some(p.muted)
                 }))
+            }
+            let audio = language_list(item.audio)
+            if !audio.is_empty() { wrapped_text(mut v, "audio", "Audio  $audio", columns, label(mut v, 14.0, ui.FACE_REGULAR, p.muted)) }
+            let subtitles = language_list(item.subtitles)
+            if !subtitles.is_empty() {
+                wrapped_text(mut v, "subtitles", "Subtitles  $subtitles", columns, label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
             }
         }
     }
@@ -168,10 +162,10 @@ priv fn episode_row(m: Model, mut v: ui.View<Msg>, index: u64, content: f32) {
     let wide = content >= 640.0
     let width = std.num.min(218.0, content * 0.32)
     let action = if item.available { play_label(item) } else { "File offline" }
-    let state = if !item.available { "Offline" } else if item.watched { "Watched" } else if resumable(item) {
+    let state = if !item.available { "Offline" } else if resumable(item) {
         timestamp(item.position_ms)
     } else { "" }
-    let info = if state.is_empty() { episode_code(item) } else { "${episode_code(item)}  ·  $state" }
+    let info = if state.is_empty() { episode_code(item) } else { "${episode_code(item)} · $state" }
     v.row_ix(index, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
         v.row("episode", ui.Box { align: .Center, gap: if wide { 20.0 } else { 10.0 }, style: navigation_style(p, mut v) }) { mut v =>
             if item.available {
@@ -181,17 +175,17 @@ priv fn episode_row(m: Model, mut v: ui.View<Msg>, index: u64, content: f32) {
             cover(m, mut v, index, .Frame, width, width * 9.0 / 16.0)
             v.col("info", ui.Box { gap: 5.0 }) { mut v =>
                 v.text_box("code", info, .Fill, .Hug, label(mut v, 13.0, ui.FACE_MEDIUM, if state.is_empty() { p.muted } else { p.accent }))
-                let columns = ((content - width - if wide { 232.0 } else { 64.0 }) / if wide { 11.0 } else { 9.5 }).to_u64()
+                let columns = ((content - width - if wide { 118.0 } else { 64.0 }) / if wide { 11.0 } else { 9.5 }).to_u64()
                 wrapped_text(mut v, "name", item.title, columns, label(mut v, if wide { 18.0 } else { 15.0 }, ui.FACE_SEMIBOLD, p.ink))
                 if wide && !item.description.is_empty() {
-                    let limit = ((content - width - 260.0) / 9.0).to_u64()
+                    let limit = ((content - width - 146.0) / 9.0).to_u64()
                     wrapped_text(mut v, "description", ui.tokens.fit(item.description, limit * 2, .Right), limit,
                         label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
                 }
             }
             if wide && item.available { icon(mut v, .Play, p.ink) }
         }
-        if item.available { mark_button(p, mut v, index, item, if wide { 158.0 } else { 44.0 }) }
+        if item.available { mark_button(p, mut v, index, item) }
     }
 }
 
@@ -208,9 +202,6 @@ priv fn episodes(m: Model, mut v: ui.View<Msg>, season: u32, content: f32) {
         }
         let title = if season == 0 { "Specials" } else { "Season $season" }
         library_heading(p, mut v, title, 21.0)
-        if content >= 440.0 {
-            v.text("count", episode_count(m.browse.tiles.len()), label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
-        }
         for i in 0..options.len() {
             if options[i] != season { continue }
             if i > 0 { icon_button(p, mut v, "prev", "Previous season", .Left, .Season(options[i - 1]), false) }

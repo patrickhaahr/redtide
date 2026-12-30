@@ -29,12 +29,14 @@ test "numeric and string ratings agree across every tenth despite malformed sibl
         let n = "${tenth / 10}.${tenth % 10}"
         let raw = """
             {"meta":{"id":"tt1234567","type":"series","imdbRating":"$n","cast":[null,"Ada","Ada",0],
+            "genres":["Drama",null," Sci-Fi ","Drama"],"director":null,
             "videos":[null,{"season":-5,"episode":1},{"season":1,"episode":$tenth,"rating":$n,"name":"Part $tenth"}]}}
         """
         let data = std.bytes.of_str(raw)
         assert read_metadata(data.view_of(), "tt2345678", "series") is .Miss
         assert read_metadata(data.view_of(), "tt1234567", "movie") is .Miss
         let .Found(series) = read_metadata(data.view_of(), "tt1234567", "series") else { assert false; return }
+        assert series.genres == "Drama, Sci-Fi" && series.director.is_empty()
         assert series.cast == "Ada" && series.rating == "$n/10" && series.episodes.len() == 1
         let episode = series.episodes[0]
         assert episode.episode == tenth && episode.title == "Part $tenth" && episode.rating == series.rating

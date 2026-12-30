@@ -59,6 +59,8 @@ pub struct OnlineInfo {
     pub rating: str = ""
     pub released: str = ""
     pub year: u32 = 0
+    pub genres: str = ""
+    pub director: str = ""
     pub episodes: Vec<EpisodeInfo> = []
 }
 
@@ -150,10 +152,12 @@ pub fn enrich(mut video: protocol.Video, info: OnlineInfo) {
     if video.description.is_empty() && video.episode == 0 { video.description = info.description.clone() }
     if video.rating.is_empty() { video.rating = info.rating.clone() }
     if video.cast.is_empty() { video.cast = info.cast.clone() }
+    if video.genres.is_empty() { video.genres = info.genres.clone() }
+    if video.director.is_empty() { video.director = info.director.clone() }
 }
 
 priv fn needs_metadata(video: protocol.Video) -> bool {
-    video.cast.is_empty() || video.rating.is_empty() || video.description.is_empty() ||
+    video.cast.is_empty() || video.genres.is_empty() || video.rating.is_empty() || video.description.is_empty() ||
         (video.released.is_empty() && video.year == 0) || (video.episode > 0 && video.title == "Episode ${video.episode}")
 }
 
@@ -258,6 +262,8 @@ priv fn preserve(mut result: OnlineInfo, before: OnlineInfo) {
     if result.description.is_empty() { result.description = before.description.clone() }
     if result.rating.is_empty() { result.rating = before.rating.clone() }
     if result.cast.is_empty() { result.cast = before.cast.clone() }
+    if result.genres.is_empty() { result.genres = before.genres.clone() }
+    if result.director.is_empty() { result.director = before.director.clone() }
     if result.released.is_empty() { result.released = before.released.clone() }
     if result.year == 0 { result.year = before.year }
     let indices = Map.new<u64, u64>()

@@ -168,7 +168,7 @@ priv fn now_playing(m: Model, mut v: ui.View<Msg>, index: u64, width: f32, heigh
     let content = width - 2.0 * pad
     let tall = height >= 420.0
     let columns = (content / 8.6).to_u64()
-    let meta = if item.series.is_empty() { feature_metadata(item, Tile { index }, columns) }
+    let meta = if item.series.is_empty() { feature_metadata(item, columns) }
         else { ui.tokens.fit("${episode_code(item)}   /   ${item.series}", columns, .Right) }
     v.col("transport", ui.Box {
         h: .Fill, justify: .SpaceBetween, pad: ui.Insets.xy(pad, if tall { 36.0 } else { 20.0 })

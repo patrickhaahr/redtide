@@ -96,7 +96,7 @@ test "folders, art, subtitles and progress work with the scanner paused and no s
                 mut player, mut model, 0, true)
             let results = Vec.new_linear<Reply>()
             scope {
-                let task = fork { process(home, jobs, sender, std.sync.Atomic.new(false)) }
+                let task = fork { process(home, jobs, sender, std.sync.Atomic.new(false), std.sync.Atomic.new(false)) }
                 for _ in 0..3u64 {
                     let .Ok(reply) = disk.replies.recv_timeout(10_000_000_000) else { break }
                     results.push(move reply)
@@ -158,7 +158,7 @@ test "a queued hit cannot make the old cast searchable after a scanner commits a
         assert data.items[0].cast.is_empty()
         deliver(sender, .Library { id, folders: move folders, data: move data })
         scope {
-            let task = fork { process("/", scans, sender, std.sync.Atomic.new(false)) }
+            let task = fork { process("/", scans, sender, std.sync.Atomic.new(false), std.sync.Atomic.new(false)) }
             let .Ok(initial) = disk.replies.recv_timeout(5_000_000_000) else { assert false; return }
             let .Ok(result) = disk.replies.recv_timeout(5_000_000_000) else { discard(move initial); assert false; return }
             scans.close()

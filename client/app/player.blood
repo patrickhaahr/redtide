@@ -45,6 +45,8 @@ pub enum Msg {
     Filter(Filter)
     Series(u64)
     Season(u32)
+    Genre(str)
+    Genres
     Detail(u64)
     Shelf { row: u32, page: u64 }
     Mark(u64)
@@ -247,7 +249,7 @@ priv fn transition(mut m: Model, msg: Msg) {
                 .Refresh => transition(mut m, .Refresh)
             }
         }
-        .Home | .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Detail(_) | .Shelf { .. } => if can_browse(m) {
+        .Home | .Page(_) | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Genre(_) | .Genres | .Detail(_) | .Shelf { .. } => if can_browse(m) {
             navigate(mut m.browse, m.library.items, msg)
         }
         .Settings => if can_browse(m) {

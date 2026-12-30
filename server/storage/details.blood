@@ -21,6 +21,9 @@ pub struct Details {
     pub fanart: str = ""
     pub cast: str = ""
     pub rating: str = ""
+    pub genres: str = ""
+    pub director: str = ""
+    pub subtitles: str = ""
 }
 
 priv fn read_details(raw: str) -> Details {

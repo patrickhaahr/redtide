@@ -30,11 +30,11 @@ priv fn date(raw: str) -> str {
     iso.clone()
 }
 
-priv fn actors(entry: std.json.DocNode) -> str {
-    let cast = entry.get("cast") ?? return ""
+priv fn names(entry: std.json.DocNode, key: str) -> str {
+    let list = entry.get(key) ?? return ""
     let credits: Vec<str> = []
-    let names = cast.elems()
-    while names.next(cast) is .Some(name) {
+    let items = list.elems()
+    while items.next(list) is .Some(name) {
         let person = clean(name.as_str() ?? continue, 96)
         if !person.is_empty() && !credits.contains(person) { credits.push(move person) }
         if credits.len() == 6 { break }
@@ -80,7 +80,8 @@ priv fn read_metadata(bytes: [u8], imdb: str, kind: str) -> DetailsResult {
     .Found(storage.OnlineInfo {
         year: if year >= 1888 && year <= 2100 { year } else { 0 }
         released: move released, description: clean(field(entry, "description"), 4096)
-        rating: rating(entry, "imdbRating"), cast: actors(entry)
+        rating: rating(entry, "imdbRating"), cast: names(entry, "cast")
+        genres: names(entry, "genres"), director: names(entry, "director")
         episodes: if kind == "series" { episodes(entry) } else { [] }
     })
 }

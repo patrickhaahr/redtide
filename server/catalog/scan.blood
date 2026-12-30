@@ -133,6 +133,7 @@ priv fn discover(root: str, previous: storage.Snapshot = .{}, desktop: bool = fa
                     index_nfo(mut sidecars, folder, dir, item.name)
                     continue
                 }
+                if index_caption(mut sidecars, dir, item.name) { continue }
                 let title = video_name(item.name) ?? {
                     index_image(mut sidecars, dir, item.name)
                     continue

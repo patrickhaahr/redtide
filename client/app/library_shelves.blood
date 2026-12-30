@@ -125,17 +125,9 @@ priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, filter: Filter, r
                 let size: f32 = if content < 335.0 { 16.0 } else if content < 400.0 { 17.0 } else { 22.0 }
                 v.text_box("heading", name, .Fill, .Hug, label(mut v, size, ui.FACE_BOLD, p.ink))
                 v.describe_heading()
-                if content >= 540.0 {
-                    v.text_box("more", "View all", .Fixed(64.0), .Hug, v.style(ui.Style {
-                        font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Right), color: .Some(p.accent)
-                    }))
-                }
                 if total < 2 { icon(mut v, .Right, p.accent) }
             }
             if total > 1 {
-                if content >= 540.0 {
-                    v.text("page", "${page + 1} / $total", label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
-                }
                 if page > 0 {
                     navigation_icon(p, mut v, "prev", "Previous in $name", .Left, .Shelf { row, page: page - 1 })
                 }
@@ -171,10 +163,6 @@ priv fn single_result(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
                 let text = preview_text(item.description, columns, if narrow { 3u64 } else { 5u64 })
                 wrapped_text(mut v, "description", text, columns, label(mut v, if narrow { 14.0 } else { 16.0 }, ui.FACE_REGULAR, p.muted))
             }
-            v.row("link", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
-                v.text("action", if tile.episodes != 0 { "Episodes" } else { "Details" }, label(mut v, 15.0, ui.FACE_SEMIBOLD, p.accent))
-                icon(mut v, .Arrow, p.accent)
-            }
         }
     }
 }
@@ -186,13 +174,14 @@ priv fn grid(m: Model, mut v: ui.View<Msg>, content: f32) {
     let first = m.browse.page * PAGE_SIZE
     let last = std.num.min(first + PAGE_SIZE, m.browse.tiles.len())
     let rows = (last - first + columns - 1) / columns
-    let key = "videos-${m.browse.filter}-${m.browse.page}-${m.browse.query}"
+    let key = "videos-${m.browse.filter}-${m.browse.page}-${m.browse.query}-${m.browse.genre}"
     v.scroll(key, ui.Box { h: .Fill, gap: if content < 560.0 { 12.0 } else { 20.0 } }) { mut v =>
         v.row("heading", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
             let title = if m.browse.query.trim().is_empty() { collection_name(m.browse.filter) } else { "Search results" }
             library_heading(p, mut v, title, if content < 500.0 { 21.0 } else { 28.0 })
-            v.text("count", "${m.browse.tiles.len()}", label(mut v, 16.0, ui.FACE_MEDIUM, p.muted))
+            genre_button(p, m.browse, mut v)
         }
+        genre_choices(p, m.browse, mut v, content)
         if !landscape && m.browse.tiles.len() == 1 {
             single_result(m, mut v, m.browse.tiles[0], content)
             return

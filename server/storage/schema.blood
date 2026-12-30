@@ -101,6 +101,7 @@ priv fn schema() -> Vec<sql.Migration> {
             name: "lookup_setup"
             up: "${lookup_setup_schema()}\nUPDATE online_settings SET setup = 0 WHERE EXISTS (SELECT 1 FROM users);"
         }
+        sql.Migration { version: 15, name: "media_facts", up: facts_schema() }
     ]
 }
 
