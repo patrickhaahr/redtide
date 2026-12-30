@@ -46,8 +46,8 @@ The desktop player needs Wayland and Vulkan, with PipeWire or PulseAudio for sou
 
 - Select the Redtide logo to return home. The magnifying glass opens search. Escape closes it.
 - On a server, open the profile icon for **Account settings**, **Refresh library** or **Sign out**.
-- Home rotates featured titles every seven seconds. Pick a neighboring poster, use the arrows or swipe. Pause holds your selection. The info icon opens movie details.
-- Choose **Play** on Home or open a title to see its details and mark it watched or unwatched. Episodes offer a next episode button and a countdown when **Settings → Account → Autoplay next episode** is enabled.
+- Home rotates featured titles every seven seconds. Hover to hold a pick, or browse with the arrow keys or a swipe. Click any picture to open its details.
+- Open a title to see its details, play it or mark it watched or unwatched. Episodes offer a next episode button and a countdown when **Settings → Account → Autoplay next episode** is enabled.
 - Open **Playback settings** to choose audio, playback speed and subtitles. The web client also has a quality limit. Redtide remembers language choices, [subtitle rendering](#subtitles), web quality and autoplay per account.
 - Press Space or K to play or pause, J or Left to go back ten seconds, L or Right to go forward ten seconds, Up or Down to change volume, M to mute, C for subtitles and F for fullscreen where available. Escape closes the menu, exits fullscreen or returns to the library.
 - Progress saves about every five seconds, on pause and on exit. Finishing a video clears its resume point. Refresh an already open library on another device to see the latest progress. Android pauses playback when backgrounded.

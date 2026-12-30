@@ -352,15 +352,16 @@ test "all three-episode availability and history combinations select the latest 
     }
 }
 
-test "short landscape phones expose the primary action" {
+test "short landscape phones show the whole featured picture and its title" {
     let m = mixed_library()
-    let play = ui.key("home").child("library").child("home").child("feature").child("copy").child("actions").child("play")
+    let feature = ui.key("home").child("library").child("home").child("feature")
     for width in 600u64..861u64 {
         let w = ui.Scene.open<Msg>(256, width.to_f32(), 320.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
-        let .Some(box) = w.rect_of(play) else { assert false; return }
-        assert box.y + box.h <= 320.0 && box.w >= 44.0 && box.h >= 44.0
+        let .Some(picture) = w.rect_of(feature.child("backdrop").child("preview")) else { assert false; return }
+        let .Some(title) = w.rect_of(feature.child("copy").child("summary")) else { assert false; return }
+        assert picture.y + picture.h <= 320.0 && title.y + title.h <= 320.0 && picture.x + picture.w <= title.x
     }
 }
 

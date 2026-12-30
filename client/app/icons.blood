@@ -1,7 +1,7 @@
 namespace app
 
 @derive(Copy)
-priv enum Icon { Film, Folder, Arrow, Refresh, Search, Clear, Left, Right, First, Last, Fullscreen, Play, Pause, Settings, Check, Unchecked, Info, Episodes, Profile, Logout }
+priv enum Icon { Film, Folder, Arrow, Refresh, Search, Clear, Left, Right, First, Last, Fullscreen, Play, Pause, Settings, Check, Unchecked, Profile, Logout }
 
 priv fn icon(mut v: ui.View<Msg>, kind: Icon, ink: ui.Color) {
     v.canvas_static("icon", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
@@ -75,18 +75,6 @@ priv fn icon(mut v: ui.View<Msg>, kind: Icon, ink: ui.Color) {
                 c.line(pt(8.0, 15.0), pt(17.0, 5.0), line)
             }
             .Unchecked => c.arc(pt(10.0, 10.0), 7.3, 0.0, 6.2832, line)
-            .Info => {
-                c.arc(pt(10.0, 10.0), 8.0, 0.0, 6.2832, line)
-                c.line(pt(10.0, 9.5), pt(10.0, 14.0), line)
-                c.line(pt(10.0, 6.0), pt(10.0, 6.2), line)
-            }
-            .Episodes => {
-                for i in 0..3u64 {
-                    let y = 4.0 + i.to_f32() * 6.0
-                    c.line(pt(2.0, y), pt(3.0, y), line)
-                    c.line(pt(7.0, y), pt(18.0, y), line)
-                }
-            }
             .Left | .Right | .First | .Last => {
                 let d: f32 = if kind is .Left | .First { -3.0 } else { 3.0 }
                 if kind is .First | .Last {

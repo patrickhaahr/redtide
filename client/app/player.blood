@@ -32,7 +32,6 @@ pub enum Msg {
     Folders(FolderAction)
     Tune(f32)
     Spotlight(u64)
-    ToggleRotation
     Username(str)
     Password(ui.FieldChange)
     SwitchAuth
@@ -206,9 +205,6 @@ priv fn transition(mut m: Model, msg: Msg) {
         .Spotlight(at) => if can_browse(m) && home_screen(m.browse) && at < m.browse.tiles.len() {
             reset_rotation(mut m.browse)
             pick(mut m, at)
-        }
-        .ToggleRotation => if can_browse(m) && home_screen(m.browse) {
-            m.browse.rotation = if m.browse.rotation is .Paused { .Ready } else { .Paused }
         }
         .Username(value) => if m.session is .SignIn { m.username = value.clone() }
         .Password(change) => if m.session is .SignIn { password_edit(mut m.password, change) }

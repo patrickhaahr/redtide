@@ -1,18 +1,17 @@
 namespace app
 
-test "Home cycles through films and grouped shows and lets the viewer pause, browse and resume" {
+test "Home cycles through films and grouped shows, holds under the pointer and opens the info page" {
     let s = SettingsScreen { m: mixed_library(), w: ui.Scene.open<Msg>(512, 390.0, 844.0) }
     for i in 1..s.m.library.items.len() { s.m.library.items[i].series = "The Last Lighthouse Beyond the Horizon" }
     update_tiles(mut s.m.browse, s.m.library.items)
     let home = ui.key("home").child("library").child("home")
-    let copy = home.child("feature").child("copy")
-    let controls = copy.child("actions").child("focus")
-    let toggle = controls.child("rotate")
-    let info = copy.child("actions").child("details")
+    let feature = home.child("feature")
+    let summary = feature.child("copy").child("summary")
+    let preview = feature.child("backdrop").child("preview")
     let page: Vec<i64> = []
     let step = 7_000_000_000u64
     settings_frame(mut s)
-    let .Some(first) = s.w.rect_of(toggle) else { assert false; return }
+    let .Some(first) = s.w.rect_of(summary) else { assert false; return }
     assert rotate_feature(mut s.m, mut s.w, 0) == .Some(step)
     thumbnail_page(s.m, s.w.surfaces(), mut page)
     assert page.contains(1_000_000_000_102)
@@ -20,33 +19,25 @@ test "Home cycles through films and grouped shows and lets the viewer pause, bro
     assert s.m.browse.feature.index == 0
     assert rotate_feature(mut s.m, mut s.w, step) == .Some(step * 2)
     settings_frame(mut s)
-    assert s.m.browse.feature.index == 2 && s.w.rect_of(copy.child("actions").child("episodes")).is_some()
-    let .Some(second) = s.w.rect_of(toggle) else { assert false; return }
-    assert first.y == second.y
-    settings_tap(mut s, toggle)
-    assert rotate_feature(mut s.m, mut s.w, step * 3).is_none()
-    thumbnail_page(s.m, s.w.surfaces(), mut page)
-    assert !page.contains(1_000_000_000_100)
-    settings_tap(mut s, controls.child("next"))
-    assert s.m.browse.feature.index == 0
-    assert rotate_feature(mut s.m, mut s.w, step * 4).is_none()
-    let .Some(box) = s.w.rect_of(info) else { assert false; return }
-    assert box.w == 44.0 && box.h == 44.0
-    settings_tap(mut s, info)
-    assert s.m.browse.location is .Detail { index: 0, .. }
+    assert s.m.browse.feature.index == 2
+    let .Some(second) = s.w.rect_of(summary) else { assert false; return }
+    assert first.y == second.y && first.h == second.h
+    settings_tap(mut s, preview)
+    assert s.m.browse.location is .Series { .. } && rotate_feature(mut s.m, mut s.w, step * 3).is_none()
     send(mut s.m, .Back)
     settings_frame(mut s)
-    settings_tap(mut s, toggle)
-    assert rotate_feature(mut s.m, mut s.w, step * 5) == .Some(step * 6)
-    assert rotate_feature(mut s.m, mut s.w, step * 6, target: info) == .Some(step * 7)
-    assert s.m.browse.feature.index == 0
-    assert rotate_feature(mut s.m, mut s.w, step * 7) == .Some(step * 8)
+    assert home_screen(s.m.browse) && s.m.browse.feature.index == 2
+    assert rotate_feature(mut s.m, mut s.w, step * 4) == .Some(step * 5)
+    assert rotate_feature(mut s.m, mut s.w, step * 5, target: preview) == .Some(step * 6)
     assert s.m.browse.feature.index == 2
-    assert rotate_feature(mut s.m, mut s.w, step * 12) == .Some(step * 13)
-    assert s.m.browse.feature.index == 0 && s.m.outbox.is_empty()
+    assert rotate_feature(mut s.m, mut s.w, step * 6) == .Some(step * 7)
+    assert s.m.browse.feature.index == 0
+    settings_frame(mut s)
+    settings_tap(mut s, preview)
+    assert s.m.browse.location is .Detail { index: 0, .. } && s.m.outbox.is_empty()
 }
 
-test "the featured rail selects a neighbor, holds for the profile menu and warms each incoming cover" {
+test "the featured rail opens a neighbor, holds for the profile menu and warms each incoming cover" {
     let s = SettingsScreen { m: signed_in(), w: ui.Scene.open<Msg>(512, 1360.0, 820.0) }
     s.m.library.items.clear()
     for i in 1..36u64 {
@@ -57,6 +48,10 @@ test "the featured rail selects a neighbor, holds for the profile menu and warms
     let row = library.child("home").child("feature").child("backdrop")
     settings_frame(mut s)
     settings_tap(mut s, row.child("pick").index(2))
+    assert s.m.browse.location is .Detail { index: 3, .. } && s.m.outbox.is_empty()
+    send(mut s.m, .Back)
+    send(mut s.m, .Spotlight(3))
+    settings_frame(mut s)
     assert s.m.browse.feature.index == 3 && home_screen(s.m.browse)
     let .Some(due) = rotate_feature(mut s.m, mut s.w, 0) else { assert false; return }
     let _ = open_profile(mut s)
@@ -116,10 +111,9 @@ test "a cold native hero releases the old backdrop as soon as the next title app
 
 test "Home gives a fresh interval after a manual pick or scrolling and respects reduced motion" {
     let s = SettingsScreen { m: mixed_library(), w: ui.Scene.open<Msg>(512, 390.0, 844.0) }
-    let controls = ui.key("home").child("library").child("home").child("feature").child("copy").child("actions").child("focus")
     settings_frame(mut s)
     let .Some(due) = rotate_feature(mut s.m, mut s.w, 0) else { assert false; return }
-    settings_tap(mut s, controls.child("next"))
+    s.w.input_with(mut s.m, .Key { key: .Right }, draw, on)
     assert rotate_feature(mut s.m, mut s.w, due - 1) == .Some(2 * due - 1)
     assert rotate_feature(mut s.m, mut s.w, due) == .Some(2 * due - 1) && s.m.browse.feature.index == 2
     s.w.input_with(mut s.m, .Wheel { x: 150.0, y: 240.0, dy: 260.0 }, draw, on)
@@ -128,16 +122,15 @@ test "Home gives a fresh interval after a manual pick or scrolling and respects 
     assert rotate_feature(mut s.m, mut s.w, due * 4) == .Some(due * 5)
     s.w.prefer(.Reduced)
     settings_frame(mut s)
-    assert s.w.rect_of(controls.child("rotate")).is_none()
     assert rotate_feature(mut s.m, mut s.w, due * 5).is_none()
-    settings_tap(mut s, controls.child("previous"))
+    s.w.input_with(mut s.m, .Key { key: .Left }, draw, on)
     assert s.m.browse.feature.index == 0
     s.w.prefer(.Full)
     send(mut s.m, .Search("Flight"))
     assert rotate_feature(mut s.m, mut s.w, due * 6).is_none()
     s.m = signed_in()
     settings_frame(mut s)
-    assert rotate_feature(mut s.m, mut s.w, due * 7).is_none() && s.w.rect_of(controls.child("rotate")).is_none()
+    assert rotate_feature(mut s.m, mut s.w, due * 7).is_none()
 }
 
 test "swiping and opening a featured film preserves the selection through playback" {

@@ -16,8 +16,8 @@ priv fn frame(mut s: Screen) {
     })
 }
 
-priv fn movies() -> Screen needs { std.r#test.Asserts } {
-    let s = Screen { model: app.start(), w: ui.Scene.open<app.Msg>(256, 390.0, 844.0) }
+priv fn movies(height: f32 = 844.0) -> Screen needs { std.r#test.Asserts } {
+    let s = Screen { model: app.start(), w: ui.Scene.open<app.Msg>(256, 390.0, height) }
     let items = ""
     for i in 1..21 {
         if i > 1 { items.push(",") }
@@ -45,7 +45,7 @@ priv fn drag(mut s: Screen, dy: i32) {
 }
 
 test "featured picks stay put after scrolling down Home and restart on returning to the top" {
-    let s = movies()
+    let s = movies(640.0)
     let library = ui.key("android").child("home").child("library")
     tap(mut s, library.child("header").child("brand"))
     let .Some(due) = rotate_feature(mut s.model, mut s.w, s.clock, s.scroll, false) else { assert false; return }

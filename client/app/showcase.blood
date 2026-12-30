@@ -3,10 +3,10 @@ namespace app
 priv const PICK_INTERVAL_NS: u64 = 7_000_000_000
 
 @derive(Copy)
-enum Rotation { Ready, Waiting { deadline: u64, next: u64 }, Paused }
+enum Rotation { Ready, Waiting { deadline: u64, next: u64 } }
 
 priv fn reset_rotation(mut b: Browse) {
-    if !(b.rotation is .Paused) { b.rotation = .Ready }
+    b.rotation = .Ready
     b.departing = .None
 }
 
@@ -25,9 +25,7 @@ priv fn selecting(feature: ui.Id, id: ui.Id) -> bool {
     for i in 0..3u64 {
         if id == picks.index(i) { return true }
     }
-    let actions = feature.child("copy").child("actions")
-    id == feature.child("backdrop").child("preview") || id == actions.child("play")
-        || id == actions.child("details") || id == actions.child("episodes")
+    id == feature.child("backdrop").child("preview")
 }
 
 pub fn feature_due(m: Model, now_ns: u64) -> bool {
@@ -49,7 +47,6 @@ pub fn rotate_feature(mut m: Model, mut scene: ui.Scene<Msg>, now_ns: u64, input
         m.browse.to_top = false
         if scene.eph.scroll_by(home, -scene.scroll_of(home), 0.0, now_ns) { scene.invalidate() }
     }
-    if m.browse.rotation is .Paused { return .None }
     if input.suspended || !(m.browse.header is .Closed) || !(scene.motion.pref is .Full) || !(m.session is .Library) || !(m.posters.phase is .Closed)
         || !home_screen(m.browse) || m.browse.tiles.len() < 2 || scene.scroll_of(home) > 0.0 {
         reset_rotation(mut m.browse)
@@ -85,9 +82,10 @@ pub fn swipe_pick(m: Model, dx: f32, dy: f32) -> Option<Msg> {
     .Some(.Spotlight((spotlight(b) + if dx < 0.0 { 1 } else { n - 1 }) % n))
 }
 
-priv fn preview_target(m: Model, mut v: ui.View<Msg>, tap: Msg, label: str) {
+priv fn preview_target(m: Model, mut v: ui.View<Msg>, tile: Tile) {
+    let tap: Msg = if tile.episodes != 0 { .Series(tile.index) } else { .Detail(tile.index) }
     v.on_click(tap.clone())
-    v.describe_click_label(label)
+    v.describe_click_label("Open featured ${video_name(m.library.items[tile.index])}")
     if !m.web && m.browse.tiles.len() > 1 {
         v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
             if !(ev.kind is .End) { return .None }
@@ -106,9 +104,7 @@ priv fn featured_art(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32, heig
         radius: p.radius + inset, border: .Some(p.ink), border_w: if framed { 2.0 } else { 0.0 }
     })
     v.row("preview", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(inset), style: frame }) { mut v =>
-        let tap: Msg = if tile.episodes != 0 { .Series(tile.index) } else { .Detail(tile.index) }
-        let title = video_name(m.library.items[tile.index])
-        preview_target(m, mut v, tap, "Open featured $title")
+        preview_target(m, mut v, tile)
         let clip = v.style(ui.Style { clip_children: true })
         v.row("window", ui.Box { w: .Fixed(w), h: .Fixed(h), style: clip }) { mut v =>
             let target = tile.index.to_f32()
@@ -136,12 +132,9 @@ priv fn featured_row(m: Model, mut v: ui.View<Msg>, width: f32) {
     v.row("backdrop", ui.Box { w: .Fixed(width), gap }) { mut v =>
         featured_art(m, mut v, m.browse.feature, available - portrait * n.to_f32(), h, n != 0)
         for i in 0..n {
-            let next = (at + i + 1) % count
-            let tile = m.browse.tiles[next]
+            let tile = m.browse.tiles[(at + i + 1) % count]
             v.row_at("pick", i, ui.Box { w: .Fixed(portrait), h: .Fixed(h) }) { mut v =>
-                let title = video_name(m.library.items[tile.index])
-                v.on_click(.Spotlight(next))
-                v.describe_click_label("Feature $title")
+                preview_target(m, mut v, tile)
                 cover(m, mut v, tile.index, .Poster, portrait, h, true)
             }
         }
@@ -154,22 +147,6 @@ priv fn feature_keys(b: Browse, mut v: ui.View<Msg>) {
     let at = spotlight(b)
     v.key(.Left, ui.Mods {}, .Spotlight((at + count - 1) % count))
     v.key(.Right, ui.Mods {}, .Spotlight((at + 1) % count))
-}
-
-priv fn feature_steps(m: Model, mut v: ui.View<Msg>) {
-    let count = m.browse.tiles.len()
-    if count < 2 { return }
-    let p = palette()
-    let at = spotlight(m.browse)
-    v.row("focus", ui.Box { w: .Hug, align: .Center }) { mut v =>
-        navigation_icon(p, mut v, "previous", "Previous pick", .Left, .Spotlight((at + count - 1) % count))
-        if v.springs.pref is .Full {
-            let paused = m.browse.rotation is .Paused
-            navigation_icon(p, mut v, "rotate", if paused { "Resume featured picks" } else { "Pause featured picks" },
-                if paused { .Play } else { .Pause }, .ToggleRotation)
-        }
-        navigation_icon(p, mut v, "next", "Next pick", .Right, .Spotlight((at + 1) % count))
-    }
 }
 
 priv fn featured_summary(m: Model, mut v: ui.View<Msg>, width: f32, wide: bool) {
@@ -197,24 +174,6 @@ priv fn featured_summary(m: Model, mut v: ui.View<Msg>, width: f32, wide: bool) 
     }
 }
 
-priv fn spotlight_actions(m: Model, mut v: ui.View<Msg>, width: f32, wide: bool) {
-    let p = palette()
-    let tile = m.browse.feature
-    let item = m.library.items[tile.index]
-    let play_width = std.num.min(134.0, width - 200.0)
-    v.row("actions", ui.Box { w: if wide { .Fixed(width) } else { .Fill }, align: .Center, gap: 8.0 }) { mut v =>
-        if item.available {
-            feature_action(p, mut v, "play", play_label(item), .Play, play_width, .Select(tile.index), true)
-        }
-        if tile.episodes != 0 {
-            icon_button(p, mut v, "episodes", "Episodes", .Episodes, .Series(tile.index), false)
-        } else {
-            icon_button(p, mut v, "details", "Details", .Info, .Detail(tile.index), false)
-        }
-        if m.browse.tiles.len() > 1 { v.space(); feature_steps(m, mut v) }
-    }
-}
-
 priv fn video_name(item: protocol.Video) -> str {
     if item.series.is_empty() { item.title.clone() } else { item.series.clone() }
 }
@@ -226,17 +185,9 @@ priv fn showcase(m: Model, mut v: ui.View<Msg>, w: f32) {
     let feature = if split { v.open_row("feature", ui.Box { gap: 16.0, align: .Center }) }
         else { v.open_col("feature", ui.Box { gap: if wide { 16.0 } else { 12.0 } }) }
     featured_row(m, mut v, art)
-    if wide {
-        v.row("copy", ui.Box { align: .Center, gap: 24.0 }) { mut v =>
-            featured_summary(m, mut v, w - 366.0, true)
-            spotlight_actions(m, mut v, 342.0, true)
-        }
-    } else {
-        let width = if split { w - art - 16.0 } else { w }
-        v.col("copy", ui.Box { gap: 12.0 }) { mut v =>
-            featured_summary(m, mut v, width, split && width >= 480.0)
-            spotlight_actions(m, mut v, width, false)
-        }
+    let width = if split { w - art - 16.0 } else { std.num.min(w, 760.0) }
+    v.col("copy", ui.Box { w: .Fixed(width) }) { mut v =>
+        featured_summary(m, mut v, width, wide || width >= 480.0)
     }
     v.end(move feature)
     shelf(m, mut v, m.browse.continuing, .Continue, 0, w)

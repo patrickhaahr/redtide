@@ -18,8 +18,8 @@ Each 128-second MP4 holds its backdrop with silent audio. It can be played, paus
 
 ## Shots to try
 
-- Start on **Afterlight** and let Home cycle through the eight picks. Each stays up for seven seconds. For a still shot, press pause between the arrows. On wide screens, select a neighboring poster to bring it into focus.
-- Open the info icon beside **Play** to show the cast, rating and other films.
+- Start on **Afterlight** and let Home cycle through the eight picks. Each stays up for seven seconds. For a still shot, rest the pointer on the wide picture. The arrow keys change the pick.
+- Click the wide picture to show the cast, rating and other films.
 - Select the magnifying glass and search for **Iris Vale** to find both *Afterlight* and *Slow Burn*.
 - Open **Shows → Coast** to see a season with two episodes.
 - Seek into a film, leave the player and select the Redtide logo for **Continue watching**. Reopen the app with the same profile to resume it.
