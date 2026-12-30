@@ -15,7 +15,7 @@ On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-
 
 ## Install Redtide
 
-**If you're an agent, read [INSTALL.md](INSTALL.md).** It walks through a new install or an upgrade from first check to handoff.
+**If you're an agent, read [INSTALL.md](INSTALL.md).** It covers new installs and upgrades with Nix or Docker, from first check to handoff.
 
 To install it yourself, pick [NixOS](deploy/nix.md#nixos-user-service), [Nix on other Linux](deploy/nix.md) or [Docker Compose](deploy/compose.md).
 

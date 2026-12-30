@@ -6,6 +6,8 @@ For a single Linux desktop, follow [Desktop only](deploy/nix.md#desktop-only) an
 
 Use one server per library on x86-64 Linux. The server includes the browser player, media tools and the optional **Release details** plugin. All commands below and in the two guides use Nushell. Start in a Redtide Git checkout unless you already have the Docker archive and Compose file.
 
+Choose the install style from the host. Use the NixOS module on NixOS, the Nix package where Nix with flakes is installed, and Docker Compose everywhere else. Keep the style of an existing installation unless the owner asks to switch.
+
 | Host | Follow this guide | State directory |
 | --- | --- | --- |
 | NixOS with a user service | [NixOS](deploy/nix.md#nixos-user-service) | `~/.local/share/redtide` for the service owner |
