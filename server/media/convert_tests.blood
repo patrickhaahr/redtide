@@ -12,7 +12,7 @@ priv fn packets(path: str, stream: str) -> str needs { std.sys.Process } fails {
     ffmpeg(["-v", "error", "-i", path.clone(), "-map", stream.clone(), "-c", "copy", "-f", "crc", "pipe:1"])?
 }
 
-priv fn render(input: str, output: str, start_ms: u64, audio: u32, height: u32, move burn: Option<Burn> = .None) -> bool
+priv fn render(input: str, output: str, start_ms: u64, audio: u32, height: u32, move burn: Option<Burn> = .None, container: Container = .Mp4) -> bool
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     defer close_burn(move burn)
     let file = std.sys.Fs.open(input, .ReadNonBlockNoFollow)?
@@ -20,7 +20,7 @@ priv fn render(input: str, output: str, start_ms: u64, audio: u32, height: u32, 
     let data = std.bytes.Bytes.new()
     let probes = previews.ProbeCache.new()
     defer previews.ProbeCache.close(move probes)
-    let result = start(file, probes, "fixture", start_ms, audio, height, burn, mut data)?
+    let result = start(file, probes, "fixture", start_ms, audio, height, burn, container, mut data)?
     let child = move result ?? return false
     defer child.abort()
     while child.read_stdout_within(mut data, 5_000_000_000)? != 0 {
@@ -57,6 +57,30 @@ test "fragmented MP4 copies compatible packets, maps one audio track and seeks i
         assert seek.duration_ms >= 1250 && seek.duration_ms < 1350
         assert !render(source, output, 0, 3, 0)?
         assert !render(source, output, 3000, 0, 0)?
+    }
+}
+
+test "a TV stream copies the video, converts sound and burns subtitles in MPEG-TS" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-ts")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let source = "${temp.path()}/Source.mkv"
+        let output = "${temp.path()}/Playback.ts"
+        let cues = "${temp.path()}/Cues.srt"
+        std.sys.write_text(cues, "1\n00:00:00,000 --> 00:00:03,000\nRising\n")?
+        let _ = ffmpeg(["-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:r=10:d=3", "-f", "lavfi", "-i", "sine=d=3",
+            "-i", cues.clone(), "-map", "0", "-map", "1", "-map", "2", "-threads", "2", "-c:v", "libx264", "-g", "10",
+            "-c:a", "ac3", "-c:s", "srt", source.clone()])?
+        for burned in [false, true] {
+            let burn: Option<Burn> = if burned { .Some(Burn { sid: 1, delay_ms: 0, matroska: true }) } else { .None }
+            assert render(source, output, 0, 0, 0, move burn, .Ts)?
+            let cmd = std.sys.command("ffprobe")
+            cmd.args = ["-v", "error", "-show_entries", "stream=codec_name:format=format_name", "-of", "csv=p=0", output.clone()]
+            cmd.timeout_ns = 5_000_000_000
+            let found = std.sys.Process.run(cmd)?.stdout
+            assert found.starts_with("h264\naac\n") && found.trim().ends_with("mpegts")
+            assert (peak_luma(output, 0)? > 200) == burned
+        }
     }
 }
 

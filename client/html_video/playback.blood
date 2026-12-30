@@ -48,6 +48,19 @@ pub fn Video.pause(mut video: Video, mut js: browser.Scope) needs { browser.Host
     let _ = js.call(video.element, c"pause", [])
 }
 
+pub fn Video.select_audio(video: Video, mut js: browser.Scope, position: u32) needs { browser.Host } {
+    let tracks = js.get(video.element, c"audioTracks")
+    if tracks == browser.UNDEFINED { return }
+    let count = js.read(tracks, c"length").to_u32()
+    if position >= count { return }
+    for i in 0..count {
+        let index = js.number(i.to_f64())
+        let track = js.call(tracks, c"item", [index])
+        let enabled = if i == position { browser.TRUE } else { browser.FALSE }
+        if js.get(track, c"enabled") != enabled { js.set(track, c"enabled", enabled) }
+    }
+}
+
 pub fn Video.needs_reopen(video: Video, mut js: browser.Scope) -> bool needs { browser.Host } {
     if !video.timeline.stale(video.paused_at, browser.Host.now()) { return false }
     if js.get(video.element, c"error") != browser.NULL { return true }

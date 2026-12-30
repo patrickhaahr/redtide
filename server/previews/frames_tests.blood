@@ -151,19 +151,22 @@ test "corrupt files and audio with cover art have no movie metadata or preview" 
     }
 }
 
-test "silent H264 is direct only in MP4 and an AC3 track requires conversion" {
+test "browsers play stereo AAC in MP4 while a TV also plays AC3 and Matroska but not DTS" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("redtide-tracks")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let silent = "${temp.path()}/Silent.mp4"
         let ac3 = "${temp.path()}/Surround.mp4"
         let renamed = "${temp.path()}/Renamed.mp4"
+        let dts = "${temp.path()}/Dts.mkv"
         fixture(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=5", "-f", "lavfi", "-i", "sine",
             "-t", "1", "-threads", "1", "-c:v", "libx264", "-an", silent.clone(),
             "-t", "1", "-threads", "1", "-c:v", "libx264", "-c:a", "ac3", ac3.clone(),
-            "-t", "1", "-threads", "1", "-c:v", "libx264", "-an", "-f", "matroska", renamed.clone()])?
-        assert inspect(silent, true) is .Some(a) && a.direct
-        assert inspect(ac3, true) is .Some(b) && !b.direct
-        assert inspect(renamed, true) is .Some(c) && !c.direct
+            "-t", "1", "-threads", "1", "-c:v", "libx264", "-an", "-f", "matroska", renamed.clone(),
+            "-t", "1", "-threads", "1", "-c:v", "libx264", "-c:a", "dca", "-strict", "-2", dts.clone()])?
+        assert inspect(silent, true) is .Some(a) && a.direct && a.tv
+        assert inspect(ac3, true) is .Some(b) && !b.direct && b.tv
+        assert inspect(renamed, true) is .Some(c) && !c.direct && c.tv
+        assert inspect(dts, false) is .Some(d) && !d.direct && !d.tv
     }
 }

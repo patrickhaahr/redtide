@@ -61,22 +61,23 @@ test "switching track, delay or quality reopens the video exactly when the sourc
             }
         }
     }
-    for compatible in 0..2u32 {
-        let info = protocol.Info { duration_ms: 120000, direct: compatible == 1, height: 720 }
+    for kind in 0..4u32 {
+        let tv = kind >= 2
+        let info = protocol.Info { duration_ms: 120000, direct: kind % 2 == 1, tv: kind == 2, height: 720 }
         for before in choices {
-            let (current, timeline) = source(info, before, 9, 34567)
+            let (current, timeline) = source(info, before, 9, 34567, tv)
             for after in choices {
-                let (next, _) = source(info, after, 9, 34567)
-                let due = reopen_at(info, timeline, before, after, 1000.0, .None)
+                let (next, _) = source(info, after, 9, 34567, tv)
+                let due = reopen_at(info, timeline, before, after, 1000.0, .None, tv)
                 assert due.is_some() == (current != next)
                 if current != next {
                     let adjusted = after
                     adjusted.delay_ms = before.delay_ms
-                    let (without_delay, _) = source(info, adjusted, 9, 34567)
+                    let (without_delay, _) = source(info, adjusted, 9, 34567, tv)
                     assert due == .Some(if without_delay == current { 1500.0 } else { 1000.0 })
                 }
                 if before.burn {
-                    let pending = reopen_at(info, timeline, before, after, 1000.0, .Some(1200.0))
+                    let pending = reopen_at(info, timeline, before, after, 1000.0, .Some(1200.0), tv)
                     assert pending == .Some(due ?? 1200.0)
                 }
             }

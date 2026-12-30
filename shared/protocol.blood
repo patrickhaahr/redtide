@@ -62,6 +62,7 @@ pub struct Info {
     pub duration_ms: u64
     pub stream_ms: u64 = 0
     pub direct: bool
+    pub tv: bool = false
     pub matroska: bool = false
     pub width: u32 = 0
     pub height: u32 = 0

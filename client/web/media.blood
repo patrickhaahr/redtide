@@ -56,17 +56,18 @@ fn set_paused(mut s: State, mut js: browser.Scope, handle: u64, paused: bool) ne
     }
 }
 
-priv fn direct(info: protocol.Info, options: app.Options) -> bool {
-    if !info.direct || options.burn || options.audio > 1 { return false }
-    if options.height != 0 && (info.height == 0 || info.height > options.height) { return false }
+priv fn direct(info: protocol.Info, options: app.Options, tv: bool = false) -> bool {
+    if options.burn || (options.height != 0 && (info.height == 0 || info.height > options.height)) { return false }
+    if tv && info.tv { return true }
+    if !info.direct || options.audio > 1 { return false }
     for track in info.audio {
         if track.preferred { return track.id == 1 }
     }
     true
 }
 
-priv fn source(info: protocol.Info, options: app.Options, id: i64, position_ms: u64) -> (str, html_video.Timeline) {
-    let original = direct(info, options)
+priv fn source(info: protocol.Info, options: app.Options, id: i64, position_ms: u64, tv: bool = false) -> (str, html_video.Timeline) {
+    let original = direct(info, options, tv)
     let duration_ms = if original { info.duration_ms } else { app.stream_duration(info, options.audio) }
     let start_ms = if position_ms < duration_ms { position_ms } else { 0 }
     if original { return ("/api/media/$id", .Direct { start_ms, duration_ms }) }
@@ -74,9 +75,9 @@ priv fn source(info: protocol.Info, options: app.Options, id: i64, position_ms: 
 }
 
 priv fn reopen_at(info: protocol.Info, current: html_video.Timeline, before: app.Options, after: app.Options,
-    now_ms: f64, pending: Option<f64>) -> Option<f64> {
+    now_ms: f64, pending: Option<f64>, tv: bool = false) -> Option<f64> {
     if app.burn_restyled(before, after) { return .Some(now_ms + 500.0) }
-    if !app.stream_changed(before, after) || (current is .Direct { .. } && direct(info, after)) { return pending }
+    if !app.stream_changed(before, after) || (current is .Direct { .. } && direct(info, after, tv)) { return pending }
     .Some(now_ms)
 }
 
@@ -84,6 +85,15 @@ priv fn caption_failed(mut s: State, epoch: u32, mut options: app.Options) {
     options.subtitle = 0
     app.caption_failed(mut s.model, epoch)
     s.surface.win.invalidate()
+}
+
+fn choose_audio(s: State, mut js: browser.Scope) needs { browser.Host } {
+    let .Open { video, options, .. } = s.playback else { return }
+    if !(video.timeline is .Direct { .. }) { return }
+    let id = if options.audio != 0 { options.audio } else {
+        for track in s.model.info.audio { if track.preferred { break track.id } } else { 1u32 }
+    }
+    video.select_audio(mut js, id - 1)
 }
 
 priv fn cue_style(style: protocol.SubtitleStyle) -> str {
@@ -121,6 +131,7 @@ priv fn apply(mut s: State, mut js: browser.Scope, handle: u64, move video: html
         video.delay_subtitles(mut js, previous.delay_ms, options.delay_ms)
     }
     s.playback = .Open { video, id, options, due_ms }
+    choose_audio(s, mut js)
 }
 
 fn subtitle_event(mut s: State, mut js: browser.Scope, event: browser.Value) needs { browser.Host } {
@@ -134,7 +145,7 @@ fn subtitle_event(mut s: State, mut js: browser.Scope, event: browser.Value) nee
 priv fn open_video(mut s: State, mut js: browser.Scope, handle: u64, epoch: u32, id: i64,
     start_ms: u64, options: app.Options, paused: bool) needs { browser.Host } {
     close_video(mut s, mut js)
-    let (url, timeline) = source(s.model.info, options, id, start_ms)
+    let (url, timeline) = source(s.model.info, options, id, start_ms, s.remote_control)
     let container = js.element("surface")
     let video = html_video.Video.open(mut js, container, epoch, url, timeline, s.listener)
     let doc = js.global(c"document")
@@ -166,7 +177,7 @@ fn load_video(mut s: State, mut js: browser.Scope, handle: u64, epoch: u32, path
 fn configure(mut s: State, mut js: browser.Scope, handle: u64, options: app.Options) needs { browser.Host } {
     let .Open { video, id, options: previous, due_ms: pending } = s.playback else { return }
     let now = browser.Host.now()
-    let due_ms = reopen_at(s.model.info, video.timeline, previous, options, now, pending)
+    let due_ms = reopen_at(s.model.info, video.timeline, previous, options, now, pending, s.remote_control)
     if due_ms is .Some(at) && at <= now {
         let position = video.position(mut js)
         let paused = js.get(video.element, c"paused") == browser.TRUE

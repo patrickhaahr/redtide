@@ -313,6 +313,7 @@ priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { b
 priv fn report(mut s: State, mut js: browser.Scope, event: browser.Value) needs { browser.Host } {
     let .Open { video, .. } = s.playback else { return }
     let epoch = video.epoch
+    if js.read_text(event, c"type") == "loadedmetadata" { choose_audio(s, mut js) }
     match video.report(mut js, event) {
         .Waiting => return
         .Playing { position_ms, duration_ms } => app.feedback(mut s.model, epoch, .Playing, position_ms, duration_ms)

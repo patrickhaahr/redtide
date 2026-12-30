@@ -106,6 +106,21 @@ priv fn dynamic_range(track: Stream) -> str {
     }
 }
 
+priv fn tv_video(track: Stream) -> bool {
+    match track.codec_name {
+        "h264" => track.pix_fmt == "yuv420p"
+        "hevc" | "vp9" | "av1" => track.pix_fmt == "yuv420p" || track.pix_fmt == "yuv420p10le"
+        _ => false
+    }
+}
+
+priv fn tv_audio(track: Stream) -> bool {
+    match track.codec_name {
+        "aac" | "ac3" | "eac3" | "opus" | "mp3" => true
+        _ => false
+    }
+}
+
 priv fn movie_info(bytes: [u8], mp4: bool, audio: u32) -> Option<(protocol.Info, Streams)> {
     let probe = std.json.decode_bytes<Probe>(bytes) ?? return .None
     let start = std.num.parse_f64(probe.format.start_time) ?? 0.0
@@ -119,7 +134,7 @@ priv fn movie_info(bytes: [u8], mp4: bool, audio: u32) -> Option<(protocol.Info,
     }
     if !(seconds >= 0.001 && seconds < 1.0e12) { return .None }
     let direct = mp4 && probe.format.format_name.starts_with("mov,mp4,")
-    let info = protocol.Info { duration_ms: 0, direct, matroska: probe.format.format_name.starts_with("matroska") }
+    let info = protocol.Info { duration_ms: 0, direct, tv: true, matroska: probe.format.format_name.starts_with("matroska") }
     let streams = Streams { audio: 0, copy_video: false, copy_audio: false, height: 0 }
     let video_ms = 0u64
     let preferred = false
@@ -137,6 +152,7 @@ priv fn movie_info(bytes: [u8], mp4: bool, audio: u32) -> Option<(protocol.Info,
                 streams.copy_video = web
             }
             info.direct = info.direct && web
+            info.tv = info.tv && tv_video(track)
         } else if track.codec_type == "audio" {
             let web = track.codec_name == "aac" && track.channels >= 1 && track.channels <= 2
             let id = info.audio.len().to_u32() + 1
@@ -148,6 +164,7 @@ priv fn movie_info(bytes: [u8], mp4: bool, audio: u32) -> Option<(protocol.Info,
                 preferred = item.preferred
             }
             info.direct = info.direct && web
+            info.tv = info.tv && tv_audio(track)
             info.audio.push(move item)
         } else if track.codec_type == "subtitle" {
             let web = match track.codec_name {

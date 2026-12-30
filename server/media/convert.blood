@@ -22,6 +22,12 @@ pub fn close_burn(move burn: Option<Burn>) needs { std.sys.Fs } {
 }
 
 @derive(Copy)
+enum Container {
+    Mp4
+    Ts
+}
+
+@derive(Copy)
 priv enum Encoder {
     Copy
     Vaapi
@@ -48,7 +54,7 @@ priv fn video_args(mut args: Vec<str>, encoder: Encoder, height: u32) {
     args.append_move(["-maxrate", "${rate}M", "-bufsize", "${rate * 2}M", "-g", "48"])
 }
 
-priv fn encode(path: str, streams: previews.Streams, start_ms: u64, height: u32, encoder: Encoder) -> std.sys.Command {
+priv fn encode(path: str, streams: previews.Streams, start_ms: u64, height: u32, encoder: Encoder, container: Container) -> std.sys.Command {
     let cmd = std.sys.command("ffmpeg")
     cmd.args = [
         "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska",
@@ -66,12 +72,15 @@ priv fn encode(path: str, streams: previews.Streams, start_ms: u64, height: u32,
             cmd.args.append_move(["-c:a", "aac", "-b:a", "160k", "-ac", "2"])
         }
     }
-    cmd.args.append_move(["-abort_on", "empty_output", "-movflags", "delay_moov+default_base_moof+frag_keyframe",
-        "-frag_duration", "750000", "-f", "mp4", "pipe:1"])
+    cmd.args.append_move(["-abort_on", "empty_output"])
+    cmd.args.append_move(match container {
+        .Mp4 => ["-movflags", "delay_moov+default_base_moof+frag_keyframe", "-frag_duration", "750000", "-f", "mp4", "pipe:1"]
+        .Ts => ["-f", "mpegts", "pipe:1"]
+    })
     move cmd
 }
 
-priv fn burn_in(path: str, streams: previews.Streams, start_ms: u64, height: u32, track: Burn)
+priv fn burn_in(path: str, streams: previews.Streams, start_ms: u64, height: u32, track: Burn, container: Container)
     -> Option<std.sys.Command> needs { std.sys.Process } {
     let cmd = std.sys.command("mpv")
     let rate = bitrate(height)
@@ -87,9 +96,12 @@ priv fn burn_in(path: str, streams: previews.Streams, start_ms: u64, height: u32
         "--sid=${track.sid}", "--sub-delay=$delay",
         "--vf=scale=w=-2:h=${height - height % 2},format=yuv420p", "--ovc=libx264",
         "--ovcopts=threads=4,preset=veryfast,tune=zerolatency,crf=21,g=48,maxrate=${rate}M,bufsize=${rate * 2}M",
-        "--oac=aac", "--oacopts=b=160k", "--audio-channels=stereo", "--of=mp4",
-        "--ofopts=movflags=delay_moov+default_base_moof+frag_keyframe,frag_duration=750000", "--o=-"
+        "--oac=aac", "--oacopts=b=160k", "--audio-channels=stereo", "--o=-"
     ]
+    cmd.args.append_move(match container {
+        .Mp4 => ["--of=mp4", "--ofopts=movflags=delay_moov+default_base_moof+frag_keyframe,frag_duration=750000"]
+        .Ts => ["--of=mpegts"]
+    })
     for rule in track.style { cmd.args.push("--$rule") }
     if track.sidecar is .Some(file) {
         let sidecar = descriptor(file)
@@ -102,7 +114,7 @@ priv fn burn_in(path: str, streams: previews.Streams, start_ms: u64, height: u32
     .Some(move cmd)
 }
 
-priv fn start(file: std.os.Fd, probes: previews.ProbeCache, identity: str, start_ms: u64, audio: u32, height: u32, burn: Option<Burn>, mut block: std.bytes.Bytes)
+priv fn start(file: std.os.Fd, probes: previews.ProbeCache, identity: str, start_ms: u64, audio: u32, height: u32, burn: Option<Burn>, container: Container, mut block: std.bytes.Bytes)
     -> Option<std.sys.IoChild> needs { std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
     let deadline = std.sys.Clock.now().saturating_add(15_000_000_000)
     let path = descriptor(file)
@@ -112,8 +124,8 @@ priv fn start(file: std.os.Fd, probes: previews.ProbeCache, identity: str, start
     let encoder: Encoder = if burn.is_some() { .Software } else if copy { .Copy } else { .Vaapi }
     loop {
         let cmd = match burn {
-            .Some(track) => burn_in(path, streams, start_ms, target, track) ?? return .None
-            .None => encode(path, streams, start_ms, target, encoder)
+            .Some(track) => burn_in(path, streams, start_ms, target, track, container) ?? return .None
+            .None => encode(path, streams, start_ms, target, encoder, container)
         }
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
             stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true
@@ -127,19 +139,19 @@ priv fn start(file: std.os.Fd, probes: previews.ProbeCache, identity: str, start
     }
 }
 
-fn conversion_head(mut wire: std.bytes.Bytes) -> http.ResponseWriter needs { std.sys.Clock } {
+fn conversion_head(mut wire: std.bytes.Bytes, container: Container) -> http.ResponseWriter needs { std.sys.Clock } {
     let writer = http.begin_response(mut wire, 200, http.date_header(std.sys.Clock.wall()))
     let _ = writer.header(mut wire, "Cache-Control", "private, no-store")
-    let _ = writer.header(mut wire, "Content-Type", "video/mp4")
+    let _ = writer.header(mut wire, "Content-Type", if container is .Ts { "video/mp2t" } else { "video/mp4" })
     let _ = writer.header(mut wire, "Accept-Ranges", "none")
     let _ = writer.header(mut wire, "Connection", "close")
     move writer
 }
 
-fn convert(mut peer: http.Socket, file: std.os.Fd, probes: previews.ProbeCache, identity: str, start_ms: u64, audio: u32, height: u32, burn: Option<Burn>)
+fn convert(mut peer: http.Socket, file: std.os.Fd, probes: previews.ProbeCache, identity: str, start_ms: u64, audio: u32, height: u32, burn: Option<Burn>, container: Container)
     needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let block = std.bytes.Bytes.with_capacity(CHUNK_SIZE)
-    let result = start(file, probes, identity, start_ms, audio, height, burn, mut block) ?? {
+    let result = start(file, probes, identity, start_ms, audio, height, burn, container, mut block) ?? {
         return deliver(mut peer, .Reply(http.Response.status(503)), false)
     }
     let child = move result ?? {
@@ -147,7 +159,7 @@ fn convert(mut peer: http.Socket, file: std.os.Fd, probes: previews.ProbeCache, 
     }
     defer child.abort()
     let wire = std.bytes.Bytes.with_capacity(CHUNK_SIZE + 512)
-    let writer = conversion_head(mut wire)
+    let writer = conversion_head(mut wire, container)
     let chunks = writer.begin_chunks(mut wire)
     let complete = loop {
         http.write_chunk(mut wire, chunks, block.view_of())
