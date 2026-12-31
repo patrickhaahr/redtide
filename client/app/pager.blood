@@ -3,8 +3,11 @@ namespace app
 enum Pager {
     Still
     Between { shift: f32, beside: Option<Browse> }
-    Reeling { row: u32, shift: f32 }
+    Reeling { track: Track, shift: f32 }
 }
+
+@derive(Copy, Eq)
+pub enum Track { Pages, Shelf(u32), Feature }
 
 priv fn neighbour(filter: Filter, shift: f32) -> Option<Filter> {
     match filter {
@@ -26,7 +29,7 @@ pub fn page_shift(m: Model) -> f32 {
 
 @derive(Copy)
 pub struct Lane {
-    pub row: Option<u32> = .None
+    pub track: Track = .Pages
     pub pitch: f32 = 0.0
     pages: u64 = 1
 }
@@ -48,13 +51,18 @@ priv fn shelf_gap(content: f32) -> f32 {
     if content < 560.0 { 12.0 } else { 18.0 }
 }
 
-pub fn lane_at(m: Model, scene: ui.Scene<Msg>, root: ui.Id, y: f32) -> Lane {
+pub fn lane_at(m: Model, scene: ui.Scene<Msg>, root: ui.Id, x: f32, y: f32) -> Lane {
     if !paging(m) { return Lane {} }
     let library = root.child(m.viewer_root).child("library")
     let pages = scene.rect_of(library.child("pages")) ?? return Lane {}
     let frame = scene.rect_of(library) ?? return Lane {}
     if y < pages.y || y > pages.y + pages.h { return Lane {} }
     let home = home_screen(m.browse)
+    let backdrop = library.child("pages").child("home").child("feature").child("backdrop")
+    if home && m.touch && m.browse.tiles.len() > 1 && scene.rect_of(backdrop) is .Some(area) && area.contains(x, y) {
+        let cover = scene.rect_of(backdrop.child("preview")) ?? area
+        return Lane { track: .Feature, pitch: cover.w + FEATURE_GAP }
+    }
     let list = library.child("pages").child(if home { "home" } else { list_key(m.browse) })
     for row in 0..std.num.max(3u64, m.browse.groups.len()) {
         let (_, count) = shelf_at(m.browse, row.to_u32()) ?? break
@@ -63,7 +71,7 @@ pub fn lane_at(m: Model, scene: ui.Scene<Msg>, root: ui.Id, y: f32) -> Lane {
         if y <= section.y + section.h || y > area.y + area.h { continue }
         let columns = columns_for(area.w, home && row == 0)
         if count <= columns { break }
-        return Lane { row: .Some(row.to_u32()), pitch: area.w + shelf_gap(area.w), pages: (count + columns - 1) / columns }
+        return Lane { track: .Shelf(row.to_u32()), pitch: area.w + shelf_gap(area.w), pages: (count + columns - 1) / columns }
     }
     Lane { pitch: frame.w }
 }
@@ -78,7 +86,7 @@ pub fn drag_page(mut m: Model, delta: f32, lane: Lane) {
         return
     }
     let from = page_shift(m)
-    if lane.row is .Some(row) {
+    if lane.track is .Shelf(row) {
         let (page, _) = shelf_at(m.browse, row) ?? return
         let at = std.num.min(page, lane.pages - 1)
         let most = at.to_f32() * lane.pitch
@@ -90,12 +98,16 @@ pub fn drag_page(mut m: Model, delta: f32, lane: Lane) {
             else if free < least && from >= least { least + resist(0.0, free - least, lane.pitch * 0.35) }
             else { free }
         }
-        m.pager = if to == 0.0 { .Still } else { .Reeling { row, shift: to } }
+        m.pager = if to == 0.0 { .Still } else { .Reeling { track: lane.track, shift: to } }
         return
     }
     let to = std.num.clamp(from + delta, -lane.pitch, lane.pitch)
     if to == 0.0 {
         m.pager = .Still
+        return
+    }
+    if lane.track is .Feature {
+        m.pager = .Reeling { track: .Feature, shift: to }
         return
     }
     if neighbour(m.browse.filter, to) is .Some(filter) {
@@ -116,7 +128,7 @@ pub fn place_page(mut m: Model, to: f32) {
     if to == 0.0 { return }
     match move was {
         .Between { beside, .. } => m.pager = .Between { shift: to, beside: move beside }
-        .Reeling { row, .. } => m.pager = .Reeling { row, shift: to }
+        .Reeling { track, .. } => m.pager = .Reeling { track, shift: to }
         .Still => {}
     }
 }
@@ -125,12 +137,18 @@ priv const FLICK: f32 = 300.0
 
 pub fn land_page(mut m: Model, speed: f32, lane: Lane) {
     if lane.pitch <= 0.0 { return }
-    if m.pager is .Reeling { row, shift } {
+    if m.pager is .Reeling { track: .Shelf(row), shift } {
         land_reel(mut m, row, shift, speed, lane)
         return
     }
     let shift = page_shift(m)
     let onward = if speed.abs() >= FLICK { speed * shift > 0.0 } else { shift.abs() > lane.pitch * 0.5 }
+    if onward && m.pager is .Reeling { track: .Feature, .. } {
+        pick(mut m, beside_feature(m.browse, shift))
+        reset_rotation(mut m.browse)
+        place_page(mut m, if shift < 0.0 { shift + lane.pitch } else { shift - lane.pitch })
+        return
+    }
     if !onward || m.pager is .Between { beside: .None, .. } { return }
     let was = std.mem.replace(mut m.pager, .Still)
     if move was is .Between { beside: .Some(next), .. } {
@@ -150,6 +168,34 @@ priv fn land_reel(mut m: Model, row: u32, shift: f32, speed: f32, lane: Lane) {
     let next = std.num.clamp(target, 0.0, last)
     navigate(mut m.browse, m.library.items, .Shelf { row, page: next.to_u64() })
     place_page(mut m, shift + (next - from) * lane.pitch)
+}
+
+@derive(Copy)
+struct Slide { part: f32, tile: Tile }
+
+priv fn beside_feature(b: Browse, shift: f32) -> u64 {
+    let count = b.tiles.len()
+    (spotlight(b) + if shift < 0.0 { 1 } else { count - 1 }) % count
+}
+
+priv fn feature_slide(m: Model, b: Browse, width: f32) -> Option<Slide> {
+    let .Reeling { track: .Feature, shift } = m.pager else { return .None }
+    .Some(Slide { part: shift / (width + FEATURE_GAP), tile: b.tiles[beside_feature(b, shift)] })
+}
+
+priv fn sliding(mut v: ui.View<Msg>, slide: Option<Slide>, tile: Tile, width: f32, body: (mut ui.View<Msg>, Tile) -> ()) {
+    let .Some(s) = slide else { body(mut v, tile); return }
+    let pitch = width + FEATURE_GAP
+    let skew = s.part * pitch * 2.0 + if s.part < 0.0 { pitch } else { -pitch }
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("sliding", ui.Box { w: .Fixed(width), justify: .Center, style: clip }) { mut v =>
+        if skew > 0.0 { v.spacer("before", .Fixed(skew), .Hug) }
+        let (left, right) = if s.part < 0.0 { (tile, s.tile) } else { (s.tile, tile) }
+        v.col("left", ui.Box { w: .Fixed(width) }) { mut v => body(mut v, left) }
+        v.spacer("between", .Fixed(FEATURE_GAP), .Hug)
+        v.col("right", ui.Box { w: .Fixed(width) }) { mut v => body(mut v, right) }
+        if skew < 0.0 { v.spacer("after", .Fixed(-skew), .Hug) }
+    }
 }
 
 priv fn reel(m: Model, mut v: ui.View<Msg>, tiles: Vec<Tile>, at: f32, columns: u64, content: f32, landscape: bool) {

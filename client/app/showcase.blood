@@ -91,7 +91,7 @@ priv fn preview_target(m: Model, b: Browse, mut v: ui.View<Msg>, tile: Tile) {
     let tap: Msg = if tile.episodes != 0 { .Series(tile.index) } else { .Detail(tile.index) }
     v.on_click(tap.clone())
     v.describe_click_label("Open featured ${video_name(m.library.items[tile.index])}")
-    if !m.web && b.tiles.len() > 1 {
+    if !m.web && !m.touch && b.tiles.len() > 1 {
         v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
             if !(ev.kind is .End) { return .None }
             if ev.dx.abs() < 9.0 && ev.dy.abs() < 9.0 && ev.rect.contains(ev.x, ev.y) { return .Some(tap.clone()) }
@@ -120,7 +120,7 @@ priv fn featured_art(m: Model, b: Browse, mut v: ui.View<Msg>, tile: Tile, width
                     cover(m, mut v, previous, .Backdrop, w, h)
                 }
             }
-            cover(m, mut v, tile.index, .Backdrop, w, h)
+            sliding(mut v, feature_slide(m, b, width), tile, w) { mut v, shown => cover(m, mut v, shown.index, .Backdrop, w, h) }
         }
     }
 }
@@ -181,9 +181,8 @@ priv fn feature_keys(b: Browse, mut v: ui.View<Msg>) {
     v.key(.Right, ui.Mods {}, .Spotlight((at + 1) % count))
 }
 
-priv fn featured_summary(m: Model, b: Browse, mut v: ui.View<Msg>, width: f32, wide: bool) {
+priv fn featured_summary(m: Model, tile: Tile, mut v: ui.View<Msg>, width: f32, wide: bool) {
     let p = palette()
-    let tile = b.feature
     let item = about(m, tile.index)
     let size: f32 = if wide { 38.0 } else { 30.0 }
     let status = feature_status(item)
@@ -219,10 +218,16 @@ priv fn showcase(m: Model, b: Browse, mut v: ui.View<Msg>, w: f32) {
     featured_row(m, b, mut v, art)
     let width = if split { w - art - 16.0 } else { std.num.min(w, 760.0) }
     v.col("copy", ui.Box { w: .Fixed(width) }) { mut v =>
-        featured_summary(m, b, mut v, width, wide || width >= 480.0)
+        let (n, h) = feature_split(art, b.tiles.len() - 1)
+        let slide = feature_slide(m, b, art - (FEATURE_GAP + h * 2.0 / 3.0) * n.to_f32())
+        sliding(mut v, slide, b.feature, width) { mut v, shown => featured_summary(m, shown, mut v, width, wide || width >= 480.0) }
     }
     v.end(move feature)
     shelf(m, mut v, b.continuing, "Continue watching", .Filter(.Continue), 0, w, true)
     shelf(m, mut v, b.movies, "Movies", .Filter(.Movies), 1, w)
     shelf(m, mut v, b.shows, "Shows", .Filter(.Shows), 2, w)
+}
+
+pub fn featured_id(m: Model) -> Option<i64> {
+    if m.browse.tiles.is_empty() { .None } else { .Some(m.library.items[m.browse.feature.index].id) }
 }

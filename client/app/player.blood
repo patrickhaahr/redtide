@@ -112,6 +112,7 @@ pub struct Model {
     warning: str = ""
     pub device: str = ""
     pub web: bool = false
+    pub touch: bool = false
     pub remote: bool = false
     pub info: protocol.Info = protocol.Info { duration_ms: 0, direct: false }
     pub options: Options = Options {}

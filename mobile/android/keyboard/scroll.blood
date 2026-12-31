@@ -93,9 +93,9 @@ priv fn lane_of(scroll: Scroll) -> app.Lane {
 
 priv fn lift(mut model: app.Model, id: ui.Id, since: u64, lane: app.Lane, held: app.Lane, a: f32, b: f32, now: u64, still: bool) -> Scroll {
     let pace = Pace { last: since }
-    if held.pitch > 0.0 && held.row.is_none() { return .Paging { pace, lane: held } }
+    if held.pitch > 0.0 && held.track is .Pages { return .Paging { pace, lane: held } }
     if lane.pitch > 0.0 && a.abs() > b.abs() {
-        if lane.row != held.row { app.place_page(mut model, 0.0) }
+        if lane.track != held.track { app.place_page(mut model, 0.0) }
         return .Paging { pace, lane }
     }
     let tail = settle(mut model, held, 0.0, now, still)
@@ -114,7 +114,7 @@ fn scroll_event(mut scroll: Scroll, mut w: ui.Scene<app.Msg>, mut model: app.Mod
         let id = if w.scroll_range(x, y) is .Some(range) && range.most > 0.0 { ui.Id { bits: range.key } } else { ui.Id.none() }
         let held = if before != 0.0 { lane_of(previous) } else { app.Lane {} }
         let caught = before != 0.0 || (previous is .Gliding { id: old, .. } && old == id)
-        scroll = .Pressed { id, since: now, caught, lane: app.lane_at(model, w, ui.key("android"), y), held }
+        scroll = .Pressed { id, since: now, caught, lane: app.lane_at(model, w, ui.key("android"), x, y), held }
         if caught { next = .Some(ui.engine.HostEvent { kind: ui.engine.EV_MOVE, ..ev }) }
     } else if ev.kind == ui.engine.EV_BLUR {
         if ev.a == 0 && ev.b == 0 {

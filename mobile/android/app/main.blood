@@ -29,6 +29,7 @@ pub fn open(_snapshot: [u8]) -> u64 {
         let cache = art.start(network.origin(client), .Android)
         let model = app.start()
         model.device = "Android"
+        model.touch = true
         model.fullscreen_available = true
         let state = State {
             model: move model

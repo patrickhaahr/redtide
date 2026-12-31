@@ -146,7 +146,7 @@ priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, name: str, open: 
                 }
             }
         }
-        if m.pager is .Reeling { row: moving, shift } && moving == row {
+        if m.pager is .Reeling { track: .Shelf(moving), shift } && moving == row {
             let at = page.to_f32() - shift / (content + shelf_gap(content))
             reel(m, mut v, row_items.tiles, at, columns, content, landscape)
         } else { card_row(m, mut v, row_items.tiles, page * columns, count, content, landscape, true) }

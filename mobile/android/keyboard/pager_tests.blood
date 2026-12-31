@@ -9,6 +9,7 @@ priv fn page_key(name: app.Filter) -> ui.Id {
 
 priv fn shelves() -> Screen {
     let s = Screen { model: app.start(), w: ui.Scene.open<app.Msg>(256, 390.0, 844.0) }
+    s.model.touch = true
     let items = ""
     for i in 1..61 {
         if i > 1 { items.push(",") }
@@ -312,5 +313,47 @@ test "scrolling down straight after a shelf flick keeps the new pair and never s
             wait(mut s, 2000)
             assert showing(s, .All) && turned(s, 1).is_some()
         }
+    }
+}
+
+priv fn hero() -> ui.Id { page_key(.All).child("feature").child("backdrop").child("preview").child("window") }
+
+test "the featured cover follows the finger, lands on a neighbour and wraps around" {
+    for step in 2..39i32 {
+        for forward in [false, true] {
+            let s = shelves()
+            let start = app.featured_id(s.model)
+            let area = s.w.rect_of(hero()) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+            assert area.w > 0.0
+            grab(mut s, 250)
+            pull(mut s, if forward { -step } else { step }, 8)
+            input(mut s, ui.engine.EV_TICK, 8)
+            let moved = (if forward { -step } else { step } * 8).to_f32()
+            assert (app.page_shift(s.model) - moved).abs() < 0.1 && app.featured_id(s.model) == start
+            let shown = s.w.rect_of(hero().child("sliding").child(if forward { "left" } else { "right" })) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+            assert (shown.x - area.x - moved).abs() < 0.1 && shown.w == area.w
+            input(mut s, ui.engine.EV_TICK, 200)
+            input(mut s, ui.engine.EV_UP, 4, 100, 250)
+            wait(mut s)
+            assert showing(s, .All) && (app.featured_id(s.model) != start) == (step * 8 > 186)
+            grab(mut s, 250)
+            pull(mut s, if forward { 30 } else { -30 }, 5)
+            input(mut s, ui.engine.EV_UP, 4, 100, 250)
+            wait(mut s)
+            assert showing(s, .All) && (app.featured_id(s.model) == start) == (step * 8 > 186)
+        }
+    }
+}
+
+test "tapping the featured cover still opens it and a vertical drag on it scrolls Home" {
+    for y in [180i32, 220, 260, 300] {
+        let s = shelves()
+        grab(mut s, y)
+        for _ in 0..5 { input(mut s, ui.engine.EV_SCROLL, 16, 1, -20) }
+        assert app.page_shift(s.model) == 0.0 && s.w.scroll_of(page_key(.All)) > 60.0
+        let t = shelves()
+        input(mut t, ui.engine.EV_DOWN, 10, 200, y)
+        input(mut t, ui.engine.EV_UP, 40, 200, y)
+        assert app.announcement(t.model) != "Library"
     }
 }
