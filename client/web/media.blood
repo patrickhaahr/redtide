@@ -41,8 +41,8 @@ priv fn start_playback(mut s: State, mut js: browser.Scope, handle: u64) needs {
 
 fn set_paused(mut s: State, mut js: browser.Scope, handle: u64, paused: bool) needs { browser.Host } {
     if s.playback is .Seeking { video, .. } {
-        let status: app.Status = if paused { .Paused } else { .Playing }
-        app.feedback(mut s.model, video.epoch, status, s.model.position_ms, s.model.duration_ms)
+        let signal: app.Signal = if paused { .Paused } else { .Playing }
+        app.feedback(mut s.model, video.epoch, signal, s.model.position_ms, s.model.duration_ms)
         s.surface.win.invalidate()
         return
     }

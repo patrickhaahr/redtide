@@ -2,7 +2,7 @@ namespace app
 
 priv fn send(mut m: Model, move msg: Msg) {
     let _ = on(mut m, move msg, ui.Cmds.new<Msg>())
-    if m.inspection is .Some(id) {
+    if m.status is .Inspecting(id) {
         let .Request { id: pending, purpose: .Inspection, path, .. } = m.outbox.pop() ?? { assert false; return } else { assert false; return }
         assert pending == id && path.starts_with("/api/info/")
         response(mut m, id, 200, std.json.encode(protocol.Info { duration_ms: 90000, direct: true }))
@@ -21,7 +21,7 @@ test "play and pause follow decoder feedback, replay restarts at zero" {
     send(mut m, .Toggle)
     assert m.outbox[3] is .Pause { paused: false }
     feedback(mut m, 1, .Ended, 90000, 90000)
-    assert m.status is .Ended
+    assert m.status is .Ended { .. }
     assert m.outbox[5] is .Close
     send(mut m, .Toggle)
     assert m.outbox[6] is .Load { epoch: 2, start_ms: 0, .. }

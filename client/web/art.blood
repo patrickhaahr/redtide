@@ -143,7 +143,7 @@ fn artwork(mut s: State, mut js: browser.Scope, delta: f32) needs { browser.Host
         if img != browser.NULL { js.set(img, c"hidden", browser.TRUE) }
     }
     let parent = js.element("art")
-    let style_name = if s.model.status is .Loading { "featured loading" } else if app.plain_backdrop(s.model) { "featured" } else { "" }
+    let style_name = if app.loading(s.model) { "featured loading" } else if app.plain_backdrop(s.model) { "featured" } else { "" }
     if js.read_text(parent, c"className") != style_name { js.set_text(parent, c"className", style_name) }
     if s.art_epoch != s.model.art_epoch {
         for (id, turn) in s.repeated_art { remove_copy(mut js, id, turn) }

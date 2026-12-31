@@ -19,7 +19,7 @@ priv fn preferred(m: Model, tracks: Vec<protocol.Track>, language: str, subtitle
 
 priv fn open_movie(mut m: Model, move info: protocol.Info) {
     let .Watching(index) = m.session else { return }
-    if !(m.status is .Loading) { return }
+    if !advance_status(mut m, .Open) { return }
     choose_tracks(mut m, m.library.items[index].id, move info)
     m.options.height = if m.web { m.library.preferences.height } else { 0 }
     open_source(mut m, index)
@@ -172,7 +172,7 @@ priv fn next_episode(m: Model) -> Option<u64> {
 priv fn advance(mut m: Model) {
     let index = next_episode(m) ?? return
     if active(m.status) { persist(mut m, false, false) }
-    close(mut m, .Idle)
+    close(mut m, .Stop)
     m.session = .Library
     select_video(mut m, index)
 }

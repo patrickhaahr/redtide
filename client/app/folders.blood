@@ -152,10 +152,7 @@ pub fn local_info(mut m: Model, id: u32, move info: protocol.Info) {
     if !local(m) { return }
     match waiter(m, id) {
         .Some(.Tracks) => tracks_loaded(mut m, .Some(move info))
-        .Some(.Opening) => {
-            m.inspection = .None
-            open_movie(mut m, move info)
-        }
+        .Some(.Opening) => open_movie(mut m, move info)
         _ => {}
     }
 }

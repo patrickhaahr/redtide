@@ -115,12 +115,12 @@ pub fn announcement(m: Model) -> str {
             .Library => "${m.browse.tiles.len()} results"
         }
         .Watching(index) => match m.status {
-            .Loading => "Loading video…"
+            .Inspecting(_) | .Loading => "Loading video…"
             .Failed => "Could not play this video"
-            .Ended => {
+            .Ended { countdown: left } => {
                 let next = next_episode(m) ?? return "Playback finished"
                 let item = m.library.items[next]
-                let action = if m.countdown > 0 { "Autoplay starts soon" } else { "Up next" }
+                let action = if left > 0 { "Autoplay starts soon" } else { "Up next" }
                 "$action, ${episode_code(item)}, ${item.title}"
             }
             _ if !m.warning.is_empty() => m.warning.clone()
@@ -204,8 +204,9 @@ priv fn finished(m: Model, mut v: ui.View<Msg>) {
         return
     }
     let item = m.library.items[index]
-    let waiting = m.countdown > 0
-    let heading = if waiting { "Up next in ${m.countdown} s" } else { "Up next" }
+    let seconds = countdown(m)
+    let waiting = seconds > 0
+    let heading = if waiting { "Up next in $seconds s" } else { "Up next" }
     v.text_box("up-next", heading, .Fill, .Hug, v.style(ui.Style {
         font: ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center), color: .Some(p.accent)
     }))
@@ -229,7 +230,7 @@ priv fn prompt(m: Model, mut v: ui.View<Msg>) {
                 notice(mut v, announcement(m))
                 button(p, mut v, "retry", "Retry", 132.0, .Toggle, true)
             }
-            .Ended => finished(m, mut v)
+            .Ended { .. } => finished(m, mut v)
             _ => {}
         }
     }
@@ -328,7 +329,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         return
     }
     v.col("player", ui.Box { h: .Fill, style: base }) { mut v =>
-        if m.status is .Loading && m.fullscreen {
+        if loading(m) && m.fullscreen {
             preview(m, mut v, index, width, height)
             return
         }
@@ -339,7 +340,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         if portrait {
             stage(m, mut v, width, available, true)
             now_playing(m, mut v, index, width, available - 64.0 - width * 0.5625)
-        } else if m.status is .Loading {
+        } else if loading(m) {
             preview(m, mut v, index, width, if tall { width * 0.5625 } else if available >= 420.0 { available - 228.0 } else { available - 64.0 })
         } else {
             prompt(m, mut v)

@@ -1,0 +1,36 @@
+namespace app
+
+priv const EVENTS: [Event; 10] = [
+    .Inspect(7), .Open, .Signal(.Playing), .Signal(.Paused), .Signal(.Ended), .Signal(.Failed), .Autoplay, .Count, .CancelNext, .Stop
+]
+
+test "no sequence of events starts a video that was not inspected and opened, and stopping always works" {
+    let states: Vec<(Status, bool, bool)> = [(.Idle, false, false)]
+    let at = 0u64
+    while at < states.len() && states.len() < 200 {
+        let (status, inspected, opened) = states[at]
+        at += 1
+        if status is .Playing | .Paused | .Ended { .. } { assert inspected && opened }
+        if status is .Loading { assert inspected }
+        assert next_status(status, .Stop) == .Some(.Idle)
+        for event in EVENTS {
+            let next = next_status(status, event) ?? continue
+            if next is .Ended { countdown: left } { assert left <= AUTOPLAY_SECONDS }
+            let fresh = event is .Stop | .Inspect(_)
+            let seen = (next, event is .Inspect(_) || (inspected && !fresh), event is .Open || (opened && !fresh))
+            if !states.contains(seen) { states.push(seen) }
+        }
+    }
+    assert at == states.len() && at < 200
+}
+
+test "a decoder report for a video still being inspected never changes what the viewer sees" {
+    for signal in [Signal.Playing, .Paused, .Ended, .Failed] {
+        let m = signed_in()
+        let _ = on(mut m, .Select(0), ui.Cmds.new<Msg>())
+        let before = m.status
+        assert before is .Inspecting(_)
+        feedback(mut m, m.epoch, signal, 5000, 9000)
+        assert m.status == before && m.position_ms == 41000 && m.outbox.len() == 1
+    }
+}

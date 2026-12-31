@@ -275,10 +275,10 @@ test "autoplay counts six seconds from the end of the episode at every tenth of 
         for i in 1..7u64 {
             let due = end + i * 1_000_000_000
             w.input_with(mut m, .Tick { now_ns: due - 1 }, draw, on)
-            assert m.status is .Ended && m.countdown.to_u64() == 7 - i
+            assert countdown(m).to_u64() == 7 - i
             w.input_with(mut m, .Tick { now_ns: due }, draw, on)
         }
-        assert m.status is .Loading && m.session is .Watching(1)
+        assert m.status is .Inspecting(_) && m.session is .Watching(1)
     }
 }
 
@@ -290,12 +290,12 @@ test "player end actions cancel autoplay then allow the next episode or replay" 
         feedback(mut m, m.epoch, .Ended, m.duration_ms, m.duration_ms)
         let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
         let actions = ui.key("player").child("prompt").child("actions")
-        assert m.countdown > 0
+        assert countdown(m) > 0
         w.input_with(mut m, .Focus { id: actions.child("cancel") }, draw, on)
         w.input_with(mut m, .Key { key: .Space }, draw, on)
         let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
-        assert m.countdown == 0 && m.status is .Ended
+        assert m.status == .Ended { countdown: 0 }
         press_player(mut w, mut m, actions.child(if replay { "replay" } else { "next" }))
-        assert m.status is .Loading && m.session is .Watching(index) && index == (if replay { 0 } else { 1 })
+        assert m.status is .Inspecting(_) && m.session is .Watching(index) && index == (if replay { 0 } else { 1 })
     }
 }

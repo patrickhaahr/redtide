@@ -42,7 +42,7 @@ priv fn wait_ready(mut player: Player, mut model: app.Model, mut scene: ui.Scene
     let deadline = std.perf.now_ns() + 5_000_000_000
     loop {
         let _ = update(mut player, mut model, 0, mut scene, token)
-        if model.status is .Failed | .Ended { return }
+        if model.status is .Failed | .Ended { .. } { return }
         if player.current is .Some(active) && active.phase is .Ready
             && (!(model.status is .Paused) || active.decoder.settled()) { return }
         assert std.perf.now_ns() < deadline
@@ -217,6 +217,6 @@ test "authenticated burn-in coalesces seeks and timing changes and preserves the
         app.seek(mut model, model.duration_ms)
         command(mut player, .Seek { position_ms: model.duration_ms }, mut model, 0, "", TOKEN)
         assert update(mut player, mut model, 0, mut scene, TOKEN)
-        assert model.status is .Ended && !pending(player)
+        assert model.status is .Ended { .. } && !pending(player)
     }
 }

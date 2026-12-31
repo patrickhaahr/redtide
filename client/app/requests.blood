@@ -47,7 +47,7 @@ pub fn wanted(m: Model) -> Option<u32> {
     if m.tracks is .Loading { id, .. } { return .Some(id) }
     if m.session is .Scanning(id) | .Fetching { id, .. } { return .Some(id) }
     if m.session is .Library && m.posters.phase is .Pending { id, job } && (job is .Search | .Inspect { .. }) { return .Some(id) }
-    m.inspection
+    if m.status is .Inspecting(id) { .Some(id) } else { .None }
 }
 
 @derive(Copy)
@@ -69,7 +69,7 @@ priv enum Waiter {
 priv fn waiter(m: Model, id: u32) -> Option<Waiter> {
     if m.signup is .Checking(pending) && pending == id { return .Some(.Entrance) }
     if m.tracks is .Loading { id: pending, .. } && pending == id { return .Some(.Tracks) }
-    if m.inspection == .Some(id) { return .Some(.Opening) }
+    if m.status == .Inspecting(id) { return .Some(.Opening) }
     if m.probe == .Some(id) { return .Some(.Probe) }
     if m.session is .Setup(.Saving { id: pending, .. }) && pending == id { return .Some(.Setup) }
     if local(m) && m.session is .Settings && m.folders.screen is .Saving { id: pending, .. } && pending == id { return .Some(.Lookup) }
@@ -103,10 +103,9 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
         .Entrance => entrance_response(mut m, status, body)
         .Tracks => tracks_loaded(mut m, if status == 200 { try std.json.decode<protocol.Info>(body) } else { .None })
         .Opening => {
-            m.inspection = .None
             if status == 200 && (try std.json.decode<protocol.Info>(body)) is .Ok(info) && info.duration_ms > 0 {
                 open_movie(mut m, move info)
-            } else { close(mut m, .Failed) }
+            } else { close(mut m, .Signal(.Failed)) }
         }
         .Probe => m.probe = .None
         .Setup => setup_response(mut m, status)

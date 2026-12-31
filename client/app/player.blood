@@ -1,9 +1,6 @@
 namespace app
 
 @derive(Copy, Eq)
-pub enum Status { Idle, Loading, Playing, Paused, Ended, Failed }
-
-@derive(Copy, Eq)
 pub struct Options {
     pub volume: u32 = 100
     pub muted: bool = false
@@ -86,7 +83,7 @@ pub enum Msg {
     Seek(u64)
     Back
     Timeout(u32)
-    Report { epoch: u32, status: Status, position_ms: u64, duration_ms: u64 }
+    Report { epoch: u32, signal: Signal, position_ms: u64, duration_ms: u64 }
 }
 
 @derive(Copy)
@@ -109,7 +106,6 @@ pub struct Model {
     rest_at: Option<u64> = .None
     settings: SettingsState = SettingsState {}
     menu: Menu = .Closed
-    countdown: u32 = 0
     warning: str = ""
     pub device: str = ""
     pub web: bool = false
@@ -131,7 +127,6 @@ pub struct Model {
     saves: Vec<Checkpoint> = []
     reported_playing: bool = false
     probe: Option<u32> = .None
-    pub inspection: Option<u32> = .None
     tracks: Tracks = .Closed
     picks: Picks = Picks {}
     preferences_requests: Vec<PreferenceSave> = []
@@ -153,23 +148,11 @@ pub struct Model {
     pub image: ui.ImageId = ui.ImageId.none()
 }
 
-priv fn active(status: Status) -> bool {
-    status is .Playing || status is .Paused
-}
-
-pub fn viewing(m: Model) -> bool {
-    active(m.status) || m.status is .Loading || m.countdown > 0
-}
-
-priv fn close(mut m: Model, next: Status) {
-    if active(m.status) || m.status is .Loading {
-        m.outbox.push(.Close)
-    }
-    m.inspection = .None
-    m.status = next
+priv fn close(mut m: Model, event: Event) {
+    if active(m.status) || loading(m) { m.outbox.push(.Close) }
+    let _ = advance_status(mut m, event)
     m.menu = .Closed
-    m.countdown = 0
-    if !local(m) && next is .Failed && m.session is .Watching(_) {
+    if !local(m) && m.status is .Failed && m.session is .Watching(_) {
         m.probe = .Some(request(mut m, .Read, "/api/session"))
     }
 }
@@ -178,15 +161,14 @@ priv fn load(mut m: Model) {
     let .Watching(index) = m.session else { return }
     if !(tapping(m) && m.fullscreen) { m.controls = .Visible }
     m.warning = ""
-    m.countdown = 0
     m.epoch += 1
-    m.status = .Loading
-    let id = m.library.items[index].id
-    m.inspection = .Some(if local(m) { enqueue(mut m, .Inspect(id)) } else { request(mut m, .Inspection, "/api/info/$id") })
+    let media = m.library.items[index].id
+    let id = if local(m) { enqueue(mut m, .Inspect(media)) } else { request(mut m, .Inspection, "/api/info/$media") }
+    let _ = advance_status(mut m, .Inspect(id))
 }
 
 priv fn stream_failed(mut m: Model, timeout: bool) {
-    if m.options.burn && m.inspection.is_none() && m.session is .Watching(index) {
+    if m.options.burn && !(m.status is .Inspecting(_)) && m.session is .Watching(index) {
         caption_failed(mut m, m.epoch)
         if timeout { m.epoch += 1 }
         open_source(mut m, index)
@@ -194,7 +176,7 @@ priv fn stream_failed(mut m: Model, timeout: bool) {
         return
     }
     if active(m.status) { persist(mut m, false, false) }
-    close(mut m, .Failed)
+    close(mut m, .Signal(.Failed))
 }
 
 pub fn seek(mut m: Model, position_ms: u64) {
@@ -282,7 +264,7 @@ priv fn transition(mut m: Model, msg: Msg) {
         .Mark(index) => mark(mut m, index)
         .Autoplay => if m.session is .Settings | .Watching(_) {
             m.library.preferences.autoplay = !m.library.preferences.autoplay
-            if !m.library.preferences.autoplay { m.countdown = 0 }
+            if !m.library.preferences.autoplay { let _ = advance_status(mut m, .CancelNext) }
             save_preferences(mut m, "autoplay")
         }
         .Menu(menu) => if active(m.status) {
@@ -293,11 +275,8 @@ priv fn transition(mut m: Model, msg: Msg) {
             if active(m.status) || (m.session is .Settings && msg is .Rendering(_) | .Look(_)) || m.tracks is .Open { .. } { configure(mut m, msg) }
         }
         .Next => advance(mut m)
-        .CancelNext => m.countdown = 0
-        .Countdown(epoch) => if epoch == m.epoch && m.countdown > 0 && m.status is .Ended {
-            m.countdown -= 1
-            if m.countdown == 0 { advance(mut m) }
-        }
+        .CancelNext => { let _ = advance_status(mut m, .CancelNext) }
+        .Countdown(epoch) => if epoch == m.epoch && advance_status(mut m, .Count) && countdown(m) == 0 { advance(mut m) }
         .Fullscreen => if m.fullscreen_available && active(m.status) {
             m.controls = if tapping(m) && !m.fullscreen { .Hidden } else { .Visible }
             m.outbox.push(.Fullscreen)
@@ -316,9 +295,9 @@ priv fn transition(mut m: Model, msg: Msg) {
         }
         .Tick(epoch) => if epoch == m.epoch && active(m.status) { persist(mut m, false) }
         .Toggle => match m.status {
-            .Failed | .Ended => load(mut m)
+            .Failed | .Ended { .. } => load(mut m)
             .Playing | .Paused => m.outbox.push(.Pause { paused: m.status is .Playing })
-            .Idle | .Loading => {}
+            .Idle | .Inspecting(_) | .Loading => {}
         }
         .Escape | .Back if m.session is .SignIn && m.signup is .Creating => transition(mut m, .SwitchAuth)
         .Escape | .Back if local(m) && m.session is .Settings => leave_folders(mut m)
@@ -331,24 +310,24 @@ priv fn transition(mut m: Model, msg: Msg) {
         .Escape if m.fullscreen => m.outbox.push(.Fullscreen)
         .Escape | .Back => {
             if active(m.status) { persist(mut m, false, false) }
-            close(mut m, .Idle)
+            close(mut m, .Stop)
             if m.session is .Watching(_) {
                 return_to_library(mut m)
                 refresh_tiles(mut m)
             }
         }
         .Timeout(epoch) => {
-            if m.status is .Loading && epoch == m.epoch { stream_failed(mut m, true) }
+            if loading(m) && epoch == m.epoch { stream_failed(mut m, true) }
         }
         .Seek(position_ms) => seek(mut m, position_ms)
         .Rewind => seek(mut m, m.position_ms.saturating_sub(10000))
         .Forward => seek(mut m, m.position_ms.saturating_add(10000))
-        .Report { epoch, status, position_ms, duration_ms } => {
+        .Report { epoch, signal, position_ms, duration_ms } => {
             if epoch != m.epoch || !(active(m.status) || m.status is .Loading) { return }
-            match status {
+            match signal {
                 .Playing | .Paused => {
-                    let paused = status is .Paused && !(m.status is .Paused)
-                    m.status = status
+                    let paused = signal is .Paused && !(m.status is .Paused)
+                    let _ = advance_status(mut m, .Signal(signal))
                     if duration_ms > 0 { m.duration_ms = duration_ms }
                     m.position_ms = if m.duration_ms == 0 { position_ms } else { std.num.min(position_ms, m.duration_ms) }
                     if paused { persist(mut m, false, false) }
@@ -357,27 +336,26 @@ priv fn transition(mut m: Model, msg: Msg) {
                     m.position_ms = 0
                     if m.session is .Watching(index) { m.library.items[index].watched = true }
                     persist(mut m, true, false)
-                    close(mut m, .Ended)
-                    if m.library.preferences.autoplay && next_episode(m) is .Some(_) { m.countdown = 6 }
+                    close(mut m, .Signal(.Ended))
+                    if m.library.preferences.autoplay && next_episode(m) is .Some(_) { let _ = advance_status(mut m, .Autoplay) }
                 }
                 .Failed => stream_failed(mut m, false)
-                .Idle | .Loading => {}
             }
         }
     }
 }
 
-pub fn feedback(mut m: Model, epoch: u32, status: Status, position_ms: u64, duration_ms: u64) {
-    transition(mut m, .Report { epoch, status, position_ms, duration_ms })
+pub fn feedback(mut m: Model, epoch: u32, signal: Signal, position_ms: u64, duration_ms: u64) {
+    transition(mut m, .Report { epoch, signal, position_ms, duration_ms })
 }
 
 pub fn playback_ended(mut m: Model, mut scene: ui.Scene<Msg>, epoch: u32) {
-    ui.dispatch_with(mut scene, mut m, .Report { epoch, status: .Ended, position_ms: 0, duration_ms: 0 }, draw, on)
+    ui.dispatch_with(mut scene, mut m, .Report { epoch, signal: .Ended, position_ms: 0, duration_ms: 0 }, draw, on)
 }
 
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let epoch = m.epoch
-    let remaining = m.countdown
+    let remaining = countdown(m)
     let opener = match m.tracks {
         .Loading { from, .. } | .Open { from, .. } | .Failed { from, .. } => from
         .Closed => ui.Id.none()
@@ -386,10 +364,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if m.tracks is .Closed && !opener.is_none() { cmds.focus(opener) }
     if msg is .Header { focus, .. } { cmds.focus(focus) }
     if m.epoch != epoch { cmds.after(std.time.millis(15000), .Timeout(m.epoch)) }
-    if m.countdown > 0 && m.countdown != remaining {
+    if countdown(m) > 0 && countdown(m) != remaining {
         cmds.after(std.time.millis(1000), .Countdown(m.epoch))
     }
-    if m.session is .Watching(_) && (m.epoch != epoch || (msg is .Tick(t) && t == m.epoch && (active(m.status) || m.status is .Loading))) {
+    if m.session is .Watching(_) && (m.epoch != epoch || (msg is .Tick(t) && t == m.epoch && (active(m.status) || loading(m)))) {
         cmds.after(std.time.millis(5000), .Tick(m.epoch))
     }
     move cmds

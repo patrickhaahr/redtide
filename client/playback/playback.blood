@@ -158,8 +158,8 @@ priv fn control(mut active: Active, action: app.Action, mut model: app.Model) ne
                 restart(mut active, model.position_ms)?
             }
             if active.phase is .Reopening { .. } {
-                let status: app.Status = if paused { .Paused } else { .Playing }
-                app.feedback(mut model, active.epoch, status, model.position_ms, model.duration_ms)
+                let signal: app.Signal = if paused { .Paused } else { .Playing }
+                app.feedback(mut model, active.epoch, signal, model.position_ms, model.duration_ms)
             } else { active.decoder.pause(paused)? }
             if !paused { active.paused_ns = .None }
             else if active.paused_ns.is_none() { active.paused_ns = .Some(now) }
@@ -221,7 +221,7 @@ pub fn command(mut player: Player, action: app.Action, mut model: app.Model, han
 
 priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Platform, mut scene: ui.Scene<app.Msg>)
     -> bool needs { mpv.Host, ui.WindowHost } fails { mpv.Error } {
-    let status: app.Status = match active.decoder.poll() {
+    let signal: app.Signal = match active.decoder.poll() {
         .Loading { .. } => {
             if active.phase is .Opening(since) && std.perf.now_ns() - since >= 15_000_000_000 { fail mpv.Error.Init }
             return false
@@ -236,12 +236,12 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
     }
     let position = active.offset_ms.saturating_add(active.decoder.position_ms())
     let duration = active.offset_ms.saturating_add(active.decoder.duration_ms())
-    if platform is .Android && !active.options.burn && active.phase is .Opening(_) && status is .Paused && position == 0 {
+    if platform is .Android && !active.options.burn && active.phase is .Opening(_) && signal is .Paused && position == 0 {
         active.decoder.seek(0)?
     }
     active.phase = .Ready
-    let changed = status != model.status || position != model.position_ms || duration != model.duration_ms
-    if platform is .Desktop && model.status is .Loading && status is .Playing | .Paused && active.decoder.silent_output() {
+    let changed = !app.shows(model, signal) || position != model.position_ms || duration != model.duration_ms
+    if platform is .Desktop && model.status is .Loading && signal is .Playing | .Paused && active.decoder.silent_output() {
         app.silent_output(mut model, active.epoch)
     }
     if active.decoder.caption_failed() {
@@ -261,7 +261,7 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
         }
         changed = true
     }
-    if handle != 0 && (status is .Playing || status is .Paused) && scene.rect_of(root.child("stage")) is .Some(rect) {
+    if handle != 0 && signal is .Playing | .Paused && scene.rect_of(root.child("stage")) is .Some(rect) {
         let metrics: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
         let density = if ui.WindowHost.window_display(handle, mut metrics) == 1 { metrics[0].scale } else { 0.0 }
         let (w, h) = active.decoder.dimensions()
@@ -276,7 +276,7 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
             changed = true
         }
     }
-    if changed { app.feedback(mut model, active.epoch, status, position, duration) }
+    if changed { app.feedback(mut model, active.epoch, signal, position, duration) }
     changed
 }
 

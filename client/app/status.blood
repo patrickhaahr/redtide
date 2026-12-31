@@ -1,0 +1,69 @@
+namespace app
+
+@derive(Copy, Eq)
+pub enum Status {
+    Idle
+    Inspecting(u32)
+    Loading
+    Playing
+    Paused
+    Ended { countdown: u32 }
+    Failed
+}
+
+@derive(Copy, Eq)
+pub enum Signal { Playing, Paused, Ended, Failed }
+
+@derive(Copy)
+priv enum Event {
+    Inspect(u32)
+    Open
+    Signal(Signal)
+    Autoplay
+    Count
+    CancelNext
+    Stop
+}
+
+priv const AUTOPLAY_SECONDS: u32 = 6
+
+priv fn next_status(status: Status, event: Event) -> Option<Status> {
+    let opened = status is .Loading | .Playing | .Paused
+    match event {
+        .Stop => .Some(.Idle)
+        .Inspect(id) if status is .Idle | .Ended { .. } | .Failed => .Some(.Inspecting(id))
+        .Open if status is .Inspecting(_) => .Some(.Loading)
+        .Signal(.Playing) if opened => .Some(.Playing)
+        .Signal(.Paused) if opened => .Some(.Paused)
+        .Signal(.Ended) if opened => .Some(.Ended { countdown: 0 })
+        .Signal(.Failed) if opened || status is .Inspecting(_) => .Some(.Failed)
+        .Autoplay if status is .Ended { .. } => .Some(.Ended { countdown: AUTOPLAY_SECONDS })
+        .Count => if status is .Ended { countdown: left } && left > 0 { .Some(.Ended { countdown: left - 1 }) } else { .None }
+        .CancelNext if status is .Ended { .. } => .Some(.Ended { countdown: 0 })
+        _ => .None
+    }
+}
+
+priv fn advance_status(mut m: Model, event: Event) -> bool {
+    m.status = next_status(m.status, event) ?? return false
+    true
+}
+
+priv fn active(status: Status) -> bool { status is .Playing | .Paused }
+
+pub fn loading(m: Model) -> bool { m.status is .Inspecting(_) | .Loading }
+
+priv fn countdown(m: Model) -> u32 {
+    if m.status is .Ended { countdown: left } { left } else { 0 }
+}
+
+pub fn viewing(m: Model) -> bool { active(m.status) || loading(m) || countdown(m) > 0 }
+
+pub fn shows(m: Model, signal: Signal) -> bool {
+    match signal {
+        .Playing => m.status is .Playing
+        .Paused => m.status is .Paused
+        .Ended => m.status is .Ended { .. }
+        .Failed => m.status is .Failed
+    }
+}
