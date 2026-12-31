@@ -53,14 +53,17 @@ priv fn settings_inputs(p: Palette, s: SettingsState, change: Change, mut v: ui.
     if change is .Add {
         if !compact { settings_text(p, mut v, "name", "Username") }
         v.field("user", "Username", s.username, field) { move value => .Manage(.Username(move value)) }
+        describe_part(mut v, v.scope_id().child("user"), .Username)
     } else if change is .Password {
         if !compact { settings_text(p, mut v, "old", "Current password") }
         let current = mask(s.current)
         v.text_field("current", "Current password", current, field) { move edit => .Manage(.Current(move edit)) }
+        describe_part(mut v, v.scope_id().child("current"), .Password)
     }
     if !compact { settings_text(p, mut v, "new", "New password") }
     let dots = mask(s.password)
     v.text_field("password", "New password", dots, field) { move edit => .Manage(.Password(move edit)) }
+    describe_part(mut v, v.scope_id().child("password"), .NewPassword)
     v.on_key(.Enter, ui.Mods {}, .Manage(.Submit))
 }
 

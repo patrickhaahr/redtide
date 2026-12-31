@@ -91,6 +91,7 @@ priv fn preview_target(m: Model, b: Browse, mut v: ui.View<Msg>, tile: Tile) {
     let tap: Msg = if tile.episodes != 0 { .Series(tile.index) } else { .Detail(tile.index) }
     v.on_click(tap.clone())
     v.describe_click_label("Open featured ${video_name(m.library.items[tile.index])}")
+    describe_part(mut v, v.scope_id(), .Featured)
     if !m.web && !m.touch && b.tiles.len() > 1 {
         v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
             if !(ev.kind is .End) { return .None }

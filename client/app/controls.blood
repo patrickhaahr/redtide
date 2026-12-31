@@ -94,6 +94,7 @@ priv fn mute_button(m: Model, mut v: ui.View<Msg>) {
 priv fn volume_slider(m: Model, mut v: ui.View<Msg>, width: f32) {
     let spec = ui.kit.SliderSpec { max: 100.0, step: 1.0, width }
     ui.kit.slider(mut v, "volume", "Volume", m.options.volume.to_f32(), spec, .Dark) { t => .Volume(t.to_u32()) }
+    describe_part(mut v, v.scope_id().child("volume").child("action"), .Volume)
 }
 
 priv fn cc_button(m: Model, mut v: ui.View<Msg>) {

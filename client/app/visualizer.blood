@@ -3,6 +3,7 @@ namespace app
 priv fn tune_control(m: Model, mut v: ui.View<Msg>) {
     v.on_click(.Tune(if m.tuning > 0.7 { 0.08 } else { m.tuning + 0.26 }))
     v.describe_click_label("Move the tide")
+    describe_part(mut v, v.scope_id(), .Tide)
     if !m.web {
         v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
             if ev.kind is .Cancel { .None } else { .Some(.Tune(ev.ratio_x())) }

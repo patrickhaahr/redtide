@@ -117,13 +117,16 @@ priv fn credentials(m: Model, mut v: ui.View<Msg>, w: f32, small: bool) {
         v.col("fields", ui.Box { gap: if compact { 6.0 } else { 8.0 } }) { mut v =>
             if !compact { v.text_box("username", "Username", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.ink)) }
             v.field("user", "Username", m.username, field) { move value => .Username(move value) }
+            describe_part(mut v, v.scope_id().child("user"), .Username)
             v.on_key(.Enter, ui.Mods {}, .Login)
             if !compact {
                 if !small { v.spacer("air", .Fixed(1.0), .Fixed(4.0)) }
                 v.text_box("secret", secret, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.ink))
             }
             let dots = mask(m.password)
-            v.text_field(if creating { "new-password" } else { "password" }, secret, dots, field) { move change => .Password(move change) }
+            let key = if creating { "new-password" } else { "password" }
+            v.text_field(key, secret, dots, field) { move change => .Password(move change) }
+            describe_part(mut v, v.scope_id().child(key), if creating { .NewPassword } else { .Password })
             v.on_key(.Enter, ui.Mods {}, .Login)
             if !m.notice.is_empty() {
                 wrapped_text(mut v, "error", m.notice, (w / 8.0).to_u64(), label(mut v, 14.0, ui.FACE_MEDIUM, p.accent))

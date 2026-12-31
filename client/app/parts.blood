@@ -1,0 +1,48 @@
+namespace app
+
+@derive(Copy, Eq)
+pub enum Part {
+    Username
+    Password
+    NewPassword
+    LibrarySearch
+    PosterSearch
+    Volume
+    Timeline
+    Featured
+    PreviousPage
+    NextPage
+    LeavePlayer
+    Film
+    Tide
+    Backdrop
+}
+
+priv const PARTS: [Part; 14] = [
+    .Username, .Password, .NewPassword, .LibrarySearch, .PosterSearch, .Volume, .Timeline
+    .Featured, .PreviousPage, .NextPage, .LeavePlayer, .Film, .Tide, .Backdrop
+]
+
+priv const PART_MARK: u8 = 200
+
+priv fn describe_part(mut v: ui.View<Msg>, id: ui.Id, part: Part) {
+    let node = v.decl.len()
+    while node > 0 {
+        node -= 1
+        if v.decl.id[node] != id { continue }
+        let code = PARTS.find_index({ known => known == part }) ?? return
+        ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark {
+            node: node.to_u32(), extra: PART_MARK, flags: 0, value_at: 0, value_len: 0, aux0: code.to_u32()
+        })
+        v.memo_edit(node)
+        return
+    }
+}
+
+pub fn part_of(scene: ui.Scene<Msg>, id: u64) -> Option<Part> {
+    let decl = scene.slab.v.decl
+    for mark in decl.marks {
+        if mark.extra == PART_MARK && decl.id[mark.node.to_u64()].bits == id { return .Some(PARTS[mark.aux0.to_u64()]) }
+    }
+    .None
+}

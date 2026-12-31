@@ -141,9 +141,11 @@ priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, name: str, open: 
             if total > 1 {
                 if page > 0 {
                     navigation_icon(p, mut v, "prev", "Previous in $name", .Left, .Shelf { row, page: page - 1 })
+                    describe_part(mut v, v.scope_id().child("prev"), .PreviousPage)
                 }
                 if page + 1 < total {
                     navigation_icon(p, mut v, "next", "Next in $name", .Right, .Shelf { row, page: page + 1 })
+                    describe_part(mut v, v.scope_id().child("next"), .NextPage)
                 }
             }
         }

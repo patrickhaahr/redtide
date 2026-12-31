@@ -48,6 +48,7 @@ priv fn timeline(m: Model, mut v: ui.View<Msg>, width: f32) {
         ui.kit.slider(mut v, "timeline", "Playback position", m.position_ms.to_f32(), spec, .Dark) { t =>
             .Seek(t.to_u64())
         }
+        describe_part(mut v, v.scope_id().child("timeline").child("action"), .Timeline)
         v.text_box("duration", timestamp(m.duration_ms), .Fixed(clock_w), .Hug, v.style(ui.Style {
             text_align: .Some(.Right), ..time
         }))
@@ -69,6 +70,7 @@ priv fn stage(m: Model, mut v: ui.View<Msg>, width: f32, height: f32, fit: bool 
             v.on_click(.Toggle)
             v.describe_click_label(if m.status is .Playing { "Pause video" } else { "Play video" })
         }
+        describe_part(mut v, v.scope_id(), .Film)
         if m.image.is_none() {
             v.surface("film", 1, .Fixed(frame_w), .Fixed(frame_h))
         } else {
@@ -240,6 +242,7 @@ priv fn player_header(m: Model, mut v: ui.View<Msg>, index: u64, width: f32, pad
     let p = palette()
     v.row("header", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), gap: 16.0 }) { mut v =>
         navigation_icon(p, mut v, "back", "Back", .Left, .Back)
+        describe_part(mut v, v.scope_id().child("back"), .LeavePlayer)
         let item = m.library.items[index]
         let show = !item.series.is_empty()
         let branded = !active(m.status) && width >= 480.0

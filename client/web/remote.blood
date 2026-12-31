@@ -39,9 +39,6 @@ priv const BACK: i32 = 461
 priv const STOP: i32 = 413
 priv const LEFT: i32 = 63234
 priv const RIGHT: i32 = 63235
-priv const FEATURED: str = "Open featured "
-priv const NEXT: str = "Next in "
-priv const PREVIOUS: str = "Previous in "
 
 priv fn gap(from: f32, size: f32, other: f32, other_size: f32) -> f32 {
     std.num.max(0.0, std.num.max(other - from - size, from - other - other_size))
@@ -85,13 +82,6 @@ fn neighbor(from: Spot, spots: [Spot], toward: Direction) -> Option<Spot> {
     if best is .Some((_, spot)) { .Some(spot) } else { .None }
 }
 
-priv fn backdrop(label: str) -> bool {
-    match label {
-        "Dismiss" | "Show controls" | "Hide controls" | "Play video" | "Pause video" | "Close playback settings" | "Move the tide" => true
-        _ => false
-    }
-}
-
 priv fn spots(s: State) -> Vec<Spot> {
     let out: Vec<Spot> = []
     let dialog = app.dialog_open(s.model)
@@ -99,11 +89,14 @@ priv fn spots(s: State) -> Vec<Spot> {
     let watching = !(s.playback is .Idle)
     for node in s.surface.controls {
         if !operable(node, dialog) { continue }
-        let label = name(s.surface, node)
-        if (watching && label == "Back") || backdrop(label) || label.starts_with(NEXT) || label.starts_with(PREVIOUS) { continue }
-        if label.starts_with(FEATURED) {
-            if featured { continue }
-            featured = true
+        match part(s, node.id) {
+            .Some(.Backdrop | .Film | .Tide | .NextPage | .PreviousPage) => continue
+            .Some(.LeavePlayer) if watching => continue
+            .Some(.Featured) => {
+                if featured { continue }
+                featured = true
+            }
+            _ => {}
         }
         out.push(Spot { id: node.id, x: node.x, y: node.y, w: node.w, h: node.h })
     }
@@ -147,7 +140,7 @@ fn walk(mut s: State, mut js: browser.Scope) needs { browser.Host } {
         .Toward(direction) => neighbor(s.remote.last, all, direction)
         .Nearest => nearest(s.remote.last, all)
         .Timeline => for node in s.surface.controls {
-            if name(s.surface, node) == "Playback position" { break Option.Some(Spot { id: node.id, x: node.x, y: node.y, w: node.w, h: node.h }) }
+            if part(s, node.id) is .Some(.Timeline) { break Option.Some(Spot { id: node.id, x: node.x, y: node.y, w: node.w, h: node.h }) }
         } else { .None }
     }
     if step is .Timeline && target.is_none() && !(s.playback is .Idle) && !app.controls_hidden(s.model) { s.remote.walk = .Timeline }
@@ -195,9 +188,10 @@ priv fn back(mut s: State, mut js: browser.Scope) needs { browser.Host } {
 
 priv fn turn_shelf(mut s: State, from: Spot, toward: Direction) -> bool needs { browser.Host } {
     let forward = toward is .Right
+    let arrow = if forward { app.Part.NextPage } else { app.Part.PreviousPage }
     for node in s.surface.controls {
         let above = from.y - node.y
-        if above <= 0.0 || above > 80.0 || !name(s.surface, node).starts_with(if forward { NEXT } else { PREVIOUS }) { continue }
+        if above <= 0.0 || above > 80.0 || part(s, node.id) != .Some(arrow) { continue }
         let _ = step(mut s, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_PRESS, node.id.to_i32(), (node.id >> 32).to_i32())
         s.remote.last = Spot { x: if forward { 0.0 } else { s.width.to_f32() }, y: from.y, h: from.h }
         s.remote.walk = .Nearest
@@ -246,7 +240,8 @@ fn remote_key(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool
     let target = js.get(event, c"target")
     let kind = js.read_text(target, c"type")
     let field = js.read_text(target, c"tagName") == "INPUT" && kind != "range"
-    let seeking = kind == "range" && js.read_text(target, c"ariaLabel") == "Playback position"
+    let focused = part(s, target_id(mut js, target))
+    let seeking = focused is .Some(.Timeline)
     if code == 13 {
         if field && js.get(target, c"readOnly") == browser.TRUE {
             let _ = js.call(event, c"preventDefault", [])
@@ -281,7 +276,7 @@ fn remote_key(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool
         s.remote.walk = .Nearest
         return true
     }
-    if sideways && js.read_text(target, c"ariaLabel").starts_with(FEATURED) {
+    if sideways && focused is .Some(.Featured) {
         let _ = step(mut s, ui.engine.EV_KEY, 0, if toward is .Left { LEFT } else { RIGHT }, 0)
         return true
     }

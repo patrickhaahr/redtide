@@ -1,0 +1,60 @@
+namespace app
+
+priv fn described(w: ui.Scene<Msg>, id: ui.Id, part: Part) needs { std.r#test.Asserts } {
+    assert w.rect_of(id).is_some()
+    assert part_of(w, id.bits) == .Some(part)
+}
+
+priv fn drawn(m: Model, width: f32, height: f32) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(256, width, height)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    move w
+}
+
+test "the browser learns what every special control is at every size, whatever its label says" {
+    for (width, height) in [(320.0f32, 568.0f32), (740.0, 360.0), (1440.0, 900.0)] {
+        for creating in [false, true] {
+            let m = start(false)
+            if creating { m.signup = .Creating }
+            let w = drawn(m, width, height)
+            let fields = ui.key("home").child("welcome").child("login").child("fields")
+            described(w, fields.child("user"), .Username)
+            described(w, fields.child(if creating { "new-password" } else { "password" }), if creating { .NewPassword } else { .Password })
+        }
+        let m = signed_in()
+        send(mut m, .Select(0))
+        feedback(mut m, m.epoch, .Playing, 5000, 90000)
+        for tapped in [false, true] {
+            for paused in [false, true] {
+                m.tapped = tapped
+                feedback(mut m, m.epoch, if paused { .Paused } else { .Playing }, 5000, 90000)
+                let w = drawn(m, width, height)
+                let player = ui.key("player")
+                described(w, player.child("stage"), .Film)
+                let seen = 0u32
+                for node in w.slab.v.decl.id { if part_of(w, node.bits) is .Some(.Timeline | .LeavePlayer) { seen += 1 } }
+                assert seen == 2
+            }
+        }
+    }
+}
+
+test "a long Home names its shelf arrows, featured covers and search field for the remote" {
+    for width in [390.0f32, 900.0, 1440.0] {
+        let m = signed_in()
+        let items: Vec<protocol.Video> = []
+        for i in 0..40i64 { items.push(protocol.Video { id: i + 1, title: "Movie $i", position_ms: 0, added: i }) }
+        install_library(mut m, protocol.Library { username: "Ava", items: move items })
+        send(mut m, .Header { action: .Search, focus: ui.Id.none() })
+        for page in 0..2u64 {
+            if page > 0 { send(mut m, .Shelf { row: 1, page }) }
+            let w = drawn(m, width, 2400.0)
+            let found: Vec<Part> = []
+            for node in w.slab.v.decl.id { if part_of(w, node.bits) is .Some(part) && !found.contains(part) { found.push(part) } }
+            assert found.contains(.Featured) && found.contains(.NextPage) && found.contains(.LibrarySearch)
+            assert found.contains(.PreviousPage) == (page > 0)
+        }
+    }
+}

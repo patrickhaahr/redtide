@@ -27,8 +27,7 @@ fn pointer(mut s: State, mut js: browser.Scope, event: browser.Value, kind: str)
     if kind == "pointerdown" {
         let target = js.get(event, c"target")
         if js.read_text(target, c"tagName") != "BUTTON" || js.read(event, c"button") != 0.0 { return false }
-        let label = js.read_text(target, c"ariaLabel")
-        if label.starts_with("Open featured ") {
+        if part(s, target_id(mut js, target)) is .Some(.Featured) {
             s.swipe = .Tracking { id: point, x: js.read(event, c"clientX"), y: js.read(event, c"clientY") }
         }
         return false
@@ -75,8 +74,7 @@ priv fn tune(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool 
     if !s.reactive || s.width < 1.0 { return false }
     if js.read_text(event, c"pointerType") == "touch" {
         let target = js.get(event, c"target")
-        let label = js.read_text(target, c"ariaLabel")
-        if label != "Move the tide" { return false }
+        if !(part(s, target_id(mut js, target)) is .Some(.Tide)) { return false }
     }
     let x = std.num.clamp(js.read(event, c"clientX") / s.width, 0.0, 1.0)
     let step = (x * 100.0).to_u32()

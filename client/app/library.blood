@@ -58,11 +58,13 @@ priv fn search(p: Palette, query: str, mut v: ui.View<Msg>, width: f32, posters:
         if posters {
             icon(mut v, .Search, p.muted)
             v.field("query", "Poster search", query, spec) { move value => .Posters(.Query(move value)) }
+            describe_part(mut v, v.scope_id().child("query"), .PosterSearch)
             v.on_key(.Enter, ui.Mods {}, .Posters(.Search))
             if !query.is_empty() { icon_button(p, mut v, "clear", "Clear search", .Clear, .Posters(.Query("")), false) }
             return
         }
         v.field("query", "Search library", query, spec) { move value => .Search(move value) }
+        describe_part(mut v, v.scope_id().child("query"), .LibrarySearch)
         if !query.is_empty() && width >= 160.0 {
             let clear = Msg.Header { action: .Clear, focus: v.scope_id().child("query") }
             icon_button(p, mut v, "clear", "Clear search", .Clear, clear, false)
