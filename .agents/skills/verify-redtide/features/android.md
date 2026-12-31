@@ -16,6 +16,10 @@ Pause and resume, check [both subtitle renderers](playback.md#subtitle-rendering
 
 Start Orbit at zero. Press Home immediately while the decoder opens. Return without pressing Play. If opening reached the player, expect the paused first frame of the test pattern at 0:00. Repeat at a saved position and confirm the clock and frame match that position.
 
+## Fullscreen
+
+Start an episode in portrait and press **Fullscreen**. Expect landscape and hidden status and navigation bars in `dumpsys window`, even with rotation locked. Tap the picture to hide the controls and check that the video reaches the top and bottom edges. Check that the next episode stays fullscreen, and that Android Back, the button and the end of the last episode each restore portrait and the bars. Go Home and return, then exit. `mobile/android/native_activity.patch` implements the pinned host's empty fullscreen call. Dismiss Android's one-time hint on a fresh emulator. It pauses playback.
+
 ## Touch scrolling
 
 Open Movies with at least 20 distinct fixtures. Record an upward swipe over a poster and follow a row in the recording. The row should follow the finger, coast beyond the drag and decelerate. The header should stay fixed.

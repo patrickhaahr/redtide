@@ -390,3 +390,30 @@ test "system bars stay outside library actions and keyboard keys across phone he
         assert button.y + button.h <= h.to_f32() - 24.0
     }
 }
+
+test "fullscreen video fills the screen behind the hidden system bars at every phone width" {
+    let s = Screen { model: app.start(), w: ui.Scene.open<app.Msg>(256, 914.0, 411.0) }
+    s.w.prefer(.Instant)
+    app.response(mut s.model, 1, 200, "{\"username\":\"a\",\"items\":[{\"id\":8,\"title\":\"Film\",\"position_ms\":0}]}")
+    let _ = app.on(mut s.model, .Select(0), ui.Cmds.new<app.Msg>())
+    app.feedback(mut s.model, s.model.epoch, .Playing, 1000, 90000)
+    s.model.fullscreen_available = true
+    s.model.fullscreen = true
+    s.w.invalidate()
+    frame(mut s)
+    let player = ui.key("android").child("player")
+    let film = player.child("stage").child("film")
+    tap(mut s, film)
+    for w in 640..1000u32 {
+        let width = w.to_f32()
+        s.w.input_with(mut s.model, .Resize { width, height: 411.0 }, app.draw, app.on)
+        s.w.invalidate()
+        frame(mut s)
+        let .Some(video) = s.w.rect_of(film) else { assert false; return }
+        assert (video.w - std.num.min(width, 411.0 * 16.0 / 9.0)).abs() < 0.1
+        assert (video.x + video.w * 0.5 - width * 0.5).abs() < 0.1 && (video.y + video.h * 0.5 - 205.5).abs() < 0.1
+    }
+    assert app.viewing(s.model)
+    app.feedback(mut s.model, s.model.epoch, .Ended, 90000, 90000)
+    assert !app.viewing(s.model)
+}

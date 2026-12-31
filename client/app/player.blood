@@ -155,6 +155,10 @@ priv fn active(status: Status) -> bool {
     status is .Playing || status is .Paused
 }
 
+pub fn viewing(m: Model) -> bool {
+    active(m.status) || m.status is .Loading || m.countdown > 0
+}
+
 priv fn close(mut m: Model, next: Status) {
     if active(m.status) || m.status is .Loading {
         m.outbox.push(.Close)

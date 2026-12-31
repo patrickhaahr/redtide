@@ -37,11 +37,12 @@ pub fn draw(m: app.Model, mut v: ui.View<app.Msg>, keys: Keyboard) {
     let height = v.height()
     let side: f32 = if width > height && width >= 600.0 { 32.0 } else { 0.0 }
     let top: f32 = if height >= 600.0 { 44.0 } else { 28.0 }
-    let bars = ui.Insets { top, bottom: 24.0, left: side, right: side }
-    v.vw = width - side * 2.0
-    v.vh = std.num.max(0.0, height - top - bars.bottom)
+    let spare = std.num.clamp((width - height * 16.0 / 9.0) / 2.0, 0.0, 32.0)
+    let bars = if m.fullscreen { ui.Insets.xy(spare, 0.0) } else { ui.Insets { top, bottom: 24.0, left: side, right: side } }
+    v.vw = width - bars.left - bars.right
+    v.vh = std.num.max(0.0, height - bars.top - bars.bottom)
     let p = app.palette()
-    let style = v.style(ui.Style { bg: .Some(p.bg) })
+    let style = v.style(ui.Style { bg: .Some(if m.fullscreen { ui.Color.srgb(0, 0, 0, 1.0) } else { p.bg }) })
     v.col("android", ui.Box { h: .Fill, style, pad: bars }) { mut v =>
         let .Visible { page, pressed } = keys else { app.draw(m, mut v); return }
         let height = v.height()

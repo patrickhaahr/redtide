@@ -49,6 +49,12 @@ pub fn open(_snapshot: [u8]) -> u64 {
     } }
 }
 
+priv fn toggle_fullscreen(mut s: State, handle: u64) needs { ui.WindowHost } {
+    if handle == 0 || ui.WindowHost.toggle_fullscreen(handle) == 0 { return }
+    s.model.fullscreen = !s.model.fullscreen
+    s.surface.inner.window.invalidate()
+}
+
 priv fn perform(mut s: State, handle: u64, final_save: bool)
     needs { mpv.Host, ui.WindowHost, std.sys.Fs } {
     let actions = std.mem.take(mut s.model.outbox)
@@ -57,16 +63,16 @@ priv fn perform(mut s: State, handle: u64, final_save: bool)
             .Request { id, method, path, body } => {
                 network.submit(mut s.client, mut s.model, id, method, path, move body, final_save)
             }
-            .Fullscreen => s.model.fullscreen = !s.model.fullscreen
+            .Fullscreen => toggle_fullscreen(mut s, handle)
             event => {
                 if handle == 0 { continue }
-                if event is .Close { s.model.fullscreen = false }
                 let source = if event is .Load { path, .. } { network.media_url(s.client, path) } else { "" }
                 playback.command(mut s.player, event, mut s.model, handle, source, s.client.token)
             }
         }
         s.surface.inner.window.invalidate()
     }
+    if s.model.fullscreen && !app.viewing(s.model) { toggle_fullscreen(mut s, handle) }
 }
 
 @export("blood_android_close")

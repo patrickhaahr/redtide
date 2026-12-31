@@ -1,6 +1,14 @@
 --- a/native_activity.c
 +++ b/native_activity.c
-@@ -116,6 +116,7 @@
+@@ -31,6 +31,7 @@
+ #include <android/log.h>
+ #include <android/looper.h>
+ #include <android/native_activity.h>
++#include <android/window.h>
+ #include <android/native_window.h>
+ 
+ #include "../AndroidApp.h"
+@@ -116,6 +117,7 @@
      int32_t                     active_pointer_id;
      float                       origin_x_dp;
      float                       origin_y_dp;
@@ -8,7 +16,79 @@
      float                       previous_y_dp;
      AndroidImages               images;
      BloodAndroidFonts           fonts;
-@@ -1653,11 +1654,13 @@
+@@ -159,6 +161,7 @@
+     bool                        key_handled;
+     // The app used the current Back press, so its repeats and UP stay away from Android too.
+     bool                        back_captured;
++    bool                        fullscreen;
+ #ifdef BLOOD_ANDROID_VIEW
+     bool                        encoded, translucent;
+     bool                        view_presented;
+@@ -1423,9 +1426,61 @@
+ #endif
+ }
+ 
++static bool blood_android_jni_fullscreen(ANativeActivity *activity, JNIEnv *env, bool on) {
++    enum { SENSOR_LANDSCAPE = 6, UNSPECIFIED = -1, SYSTEM_BARS = 7, TRANSIENT_BARS_BY_SWIPE = 2 };
++    bool ok = false;
++    jobject window = NULL;
++    jobject insets = NULL;
++    jmethodID method = blood_android_jni_method(
++        env, activity->clazz, "getWindow", "()Landroid/view/Window;");
++    if (method == NULL) goto done;
++    window = (*env)->CallObjectMethod(env, activity->clazz, method);
++    if (blood_android_jni_clear_exception(env) || window == NULL) goto done;
++    method = blood_android_jni_method(
++        env, window, "getInsetsController", "()Landroid/view/WindowInsetsController;");
++    if (method == NULL) goto done;
++    insets = (*env)->CallObjectMethod(env, window, method);
++    if (blood_android_jni_clear_exception(env) || insets == NULL) goto done;
++    method = blood_android_jni_method(env, insets, "setSystemBarsBehavior", "(I)V");
++    if (method == NULL) goto done;
++    (*env)->CallVoidMethod(env, insets, method, (jint)TRANSIENT_BARS_BY_SWIPE);
++    if (blood_android_jni_clear_exception(env)) goto done;
++    method = blood_android_jni_method(env, insets, on ? "hide" : "show", "(I)V");
++    if (method == NULL) goto done;
++    (*env)->CallVoidMethod(env, insets, method, (jint)SYSTEM_BARS);
++    if (blood_android_jni_clear_exception(env)) goto done;
++    method = blood_android_jni_method(env, activity->clazz, "setRequestedOrientation", "(I)V");
++    if (method == NULL) goto done;
++    (*env)->CallVoidMethod(
++        env, activity->clazz, method, (jint)(on ? SENSOR_LANDSCAPE : UNSPECIFIED));
++    ok = !blood_android_jni_clear_exception(env);
++
++done:
++    blood_android_jni_delete_local(env, insets);
++    blood_android_jni_delete_local(env, window);
++    return ok;
++}
++
+ BLOOD_ANDROID_EXPORT uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
+-    (void)host;
+-    return 0uLL;
++    BloodAndroidHost *s = blood_android_borrow_lookup_pinned(host);
++    if (s == NULL) return 0uLL;
++    ANativeActivity *activity = s->activity;
++    bool attached = false;
++    bool changed = false;
++    JNIEnv *env = !s->destroyed && activity != NULL && activity->clazz != NULL
++        ? blood_android_jni_env(activity, &attached) : NULL;
++    if (env != NULL) {
++        changed = blood_android_jni_fullscreen(activity, env, !s->fullscreen);
++        if (changed) {
++            s->fullscreen = !s->fullscreen;
++            uint32_t awake = AWINDOW_FLAG_KEEP_SCREEN_ON;
++            ANativeActivity_setWindowFlags(
++                activity, s->fullscreen ? awake : 0u, s->fullscreen ? 0u : awake);
++        }
++        if (attached) (void)(*activity->vm)->DetachCurrentThread(activity->vm);
++    }
++    (void)blood_android_unpin(s);
++    return changed ? 1uLL : 0uLL;
+ }
+ 
+ BLOOD_ANDROID_EXPORT uint64_t blood_ui_present_frame(
+@@ -1653,11 +1708,13 @@
      }
      if (host->dragging) {
          // EV_SCROLL uses content-motion sign (+b moves content down, matching BloodViewController.m).
@@ -24,7 +104,7 @@
                  return false;
              }
          }
-@@ -1742,6 +1745,7 @@
+@@ -1742,6 +1799,7 @@
              host->active_pointer_id = AMotionEvent_getPointerId(ev, 0);
              host->origin_x_dp = x_dp;
              host->origin_y_dp = y_dp;
@@ -32,7 +112,7 @@
              host->previous_y_dp = y_dp;
              host->dragging = false;
              host->grabbed = false;
-@@ -1805,10 +1809,9 @@
+@@ -1805,10 +1863,9 @@
                  host->active_pointer_id != ptr_id || host->window_gen != wgen) {
                  return 1;
              }
