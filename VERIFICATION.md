@@ -1,6 +1,8 @@
 # Redtide release verification
 
-See the [release checks](PLAN.md#release-checks) for the scope of each client and the [verification guide](.agents/skills/verify-redtide/SKILL.md) for reproduction with generated media.
+Use the [verification guide](.agents/skills/verify-redtide/SKILL.md) to reproduce these checks with generated media.
+
+Remaining manual checks include reviewing the clients with the owner, listening on physical speakers, and testing playback over private HTTPS and interruptions from calls on the final Android build.
 
 ## Pulse and local desktop on 2026-12-29
 

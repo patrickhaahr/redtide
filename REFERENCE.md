@@ -166,7 +166,7 @@ On success, deploy the new version, or start it with the full list of folders. I
 
 The server, clients and browser bindings are written in [Blood](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). All clients share the `pkg/ui` screens and player state. The WebAssembly build uses Emscripten's generated JavaScript runtime and Blood's upstream renderer. Native clients use libmpv. Redtide has no handwritten JavaScript, Java, Kotlin or C.
 
-`devenv shell -- just check` fetches the pinned dependencies, checks and lints Blood, runs the tests and builds the server, Linux client and web bundle. The Android workspace has its own checks in `just android`. Use the [verification guide](.agents/skills/verify-redtide/SKILL.md) with a disposable library for end-to-end checks. The [release plan](PLAN.md) lists the household features and remaining work. The [verification record](VERIFICATION.md) covers builds, devices, recovery and performance.
+`devenv shell -- just check` fetches the pinned dependencies, checks and lints Blood, runs the tests and builds the server, Linux client and web bundle. The Android workspace has its own checks in `just android`. Use the [verification guide](.agents/skills/verify-redtide/SKILL.md) with a disposable library for end-to-end checks. The [verification record](VERIFICATION.md) covers builds, devices, recovery and performance.
 
 ## License
 
