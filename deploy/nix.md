@@ -16,11 +16,22 @@ Select **Choose folder**, open a media directory, then select **Add this folder*
 nix run $"git+file://(pwd)" -- --local ($env.HOME | path join Videos) "/mnt/Films and TV"
 ```
 
-For a development build, run `devenv shell -- just desktop` followed by `devenv shell -- ./out/redtide --local`. Both versions use the same [local profile](../README.md#watch-local-folders). To install the launcher declaratively, add the flake's `packages.x86_64-linux.redtide` to your user packages. Leave the service disabled for standalone use.
+For a development build, run `devenv shell -- just desktop` followed by `devenv shell -- ./out/redtide --local`. Both versions use the same [local profile](../README.md#watch-local-folders). Use [Home Manager](#home-manager) to install and configure the launcher, or add `packages.x86_64-linux.redtide` to your user packages for the launcher alone. Standalone playback needs no service.
+
+### Flake input
+
+Add the following input to the flake that manages the desktop or server. Point at a committed Redtide checkout accessible to the machine evaluating the configuration. Use the absolute path and preserve the host’s existing inputs.
+
+```nix
+inputs.redtide.url = "git+file:///home/alex/dev/redtide";
+inputs.redtide.inputs.nixpkgs.follows = "nixpkgs";
+```
+
+Both modules can share this input. The examples below assume `outputs = inputs@{ nixpkgs, ... }: ...` so that `inputs.redtide` is in scope. If an existing lock predates desktop support, run `nix flake update redtide` in the configuration repository and review the lockfile.
 
 ### Home Manager
 
-Use the same [Redtide flake input](#configure-the-host) as the server. Import the desktop module in the Home Manager configuration for the user who watches media. It installs the launcher independently of the NixOS service.
+With [the input](#flake-input) in place, add the following module to the existing `homeManagerConfiguration.modules` list, or use it as the value of `home-manager.users.alex` on NixOS. Replace the example path. This installs the launcher independently of `services.redtide`.
 
 ```nix
 {
@@ -39,13 +50,26 @@ Use the same [Redtide flake input](#configure-the-host) as the server. Import th
 }
 ```
 
-To start on a shared library, use `mode = "server";` and `serverUrl = "https://media.example.net";`. Supply an HTTPS DNS origin or an HTTP loopback origin such as `http://127.0.0.1:8787`, without a trailing slash, path or credentials. Sign in through the app. Home Manager files are visible in the Nix store.
+For a shared library, use the [server client settings](#connect-to-an-existing-server) instead. To support both modes, leave `mode` unset and specify `serverUrl` alongside your local preferences.
 
-Only `enable` is required. Omit a setting or set it to `null` to leave it under app control. Restart the desktop after changing the configuration.
+Check for an existing manual `redtide/config.json` before activation. Preserve its settings in the module and move the original aside if Home Manager will manage that file. Apply your usual Home Manager or NixOS configuration. For a standalone Home Manager flake with a profile named `alex`, run these commands from its configuration repository.
+
+```nu
+home-manager switch --flake $"git+file://(pwd)#alex"
+redtide
+```
+
+Verify the [desktop installation](../INSTALL.md#desktop-installation). With only `enable = true;`, Home Manager installs the player and leaves the configuration file alone.
+
+### Desktop settings
+
+Omit a playback or source setting or set it to `null` to leave it under app control. Reopen Redtide after changing the configuration.
 
 - A fixed mode hides the source switch. Without it, Redtide remembers the in-app choice. Explicit `--local` or a numeric port overrides the launch mode and allows switching for that run. A port selects loopback even with a configured URL.
 - `mediaDirectories` replaces the active local folder list in order. Supply non-overlapping absolute paths as strings. Removing a folder preserves history. Unsetting this option unlocks the last applied list. While managed, add and remove controls are hidden and command-line folder arguments are rejected.
 - Online lookup, autoplay and subtitles only affect standalone playback. Removing these overrides restores the saved preferences. [Online lookup](../INSTALL.md#online-posters) sends title information to TMDB. Subtitle size accepts 75, 100, 130 or 170 percent. Language accepts a track language code or `"-"` for off. You can still pick another track for a movie.
+
+### Manual configuration
 
 Without Home Manager, the same desktop settings can be written to `$XDG_CONFIG_HOME/redtide/config.json` (normally `~/.config/redtide/config.json`). For example,
 
@@ -56,10 +80,31 @@ Without Home Manager, the same desktop settings can be written to `$XDG_CONFIG_H
   "auto_posters": false,
   "autoplay": true,
   "subtitle_language": "da",
-  "subtitle_size": 100,
-  "server_url": "https://media.example.net"
+  "subtitle_size": 100
 }
 ```
+
+### Connect to an existing server
+
+On the server machine, launch `redtide 8787` with the actual port. For another computer, use the server’s [private HTTPS proxy](../INSTALL.md#signup-policy). The desktop needs the origin only, with a lowercase DNS name and optional port. Omit any path, trailing slash or credentials. Keep passwords out of the Nix store and sign in through Redtide.
+
+In the [Home Manager module](#home-manager), replace the `programs.redtide` block with the following.
+
+```nix
+programs.redtide = {
+  enable = true;
+  mode = "server";
+  serverUrl = "https://media.example.net";
+};
+```
+
+For [manual configuration](#manual-configuration), use this JSON instead.
+
+```json
+{"mode": "server", "server_url": "https://media.example.net"}
+```
+
+Apply the configuration and run `redtide` without arguments. Confirm the expected account and library. For a local server you can also set the origin explicitly to `http://127.0.0.1:8787`.
 
 ## Shared library
 
@@ -115,14 +160,7 @@ Use the [NixOS module](../nix/module.nix) to start Redtide at boot. Build the pa
 
 ### Configure the host
 
-Add the following input to the host flake. Point at a committed Redtide checkout accessible to the machine evaluating the configuration. Use the absolute path and preserve the host’s existing inputs.
-
-```nix
-inputs.redtide.url = "git+file:///home/alex/dev/redtide";
-inputs.redtide.inputs.nixpkgs.follows = "nixpkgs";
-```
-
-In the host's `nixpkgs.lib.nixosSystem` call, append both entries below to the existing `modules` list. Here `inputs` is the attribute set bound by `outputs = inputs@{ nixpkgs, ... }: ...`.
+Add the [flake input](#flake-input) if needed. In the host's `nixpkgs.lib.nixosSystem` call, append both entries below to the existing `modules` list.
 
 ```nix
 modules = [

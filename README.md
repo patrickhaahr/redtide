@@ -15,9 +15,10 @@ On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-
 
 ## Install Redtide
 
-**If you're an agent, read [INSTALL.md](INSTALL.md).** It covers new installs and upgrades with Nix or Docker, from first check to handoff.
+Agents should start with [INSTALL.md](INSTALL.md).
 
-To install it yourself, pick [NixOS](deploy/nix.md#nixos-user-service), [Nix on other Linux](deploy/nix.md) or [Docker Compose](deploy/compose.md).
+- **Linux player** — [Launch directly](deploy/nix.md#desktop-only) or [configure with Home Manager](deploy/nix.md#home-manager).
+- **Shared server** — [NixOS](deploy/nix.md#nixos-user-service), [Nix](deploy/nix.md#foreground-server) or [Docker Compose](deploy/compose.md).
 
 Keep the server private. It listens on [127.0.0.1:8787](http://127.0.0.1:8787/) by default. **Viewer signup starts open** and gives access to the full shared library. [Choose a signup policy](INSTALL.md#signup-policy) before connecting other devices.
 
@@ -56,8 +57,8 @@ The desktop player needs Wayland and Vulkan, with PipeWire or PulseAudio for sou
 - Add viewers under **Settings → Users**. The administrator can disable accounts and reset passwords. A viewer can change their own password. To add an account from the terminal, stop the server and use `user-add` with the same database. Usernames are case-insensitive and accept 1–64 ASCII letters, digits, periods, underscores or hyphens. Passwords accept 1–1024 bytes of UTF-8 without control characters or line separators.
 - **Settings → Account → Profiles** keeps up to eight accounts signed in on a device. Switching needs no password, so anyone using that device can open them. Signing out removes only the current one.
 - Sign in separately on each device. Sessions last 30 days unless revoked. **Settings → Devices** shows active playback and lets you sign out a device. Administrators can manage all sessions. Tabs share the active profile, so use separate browser profiles for simultaneous accounts. The Linux client saves its session in a private file under `$XDG_STATE_HOME/redtide`, defaulting to `~/.local/state/redtide`.
-- The packaged server includes the web player. A development build reads `out/web` from the working directory. When changing the server port, use the same port in your browser and pass it to the Linux player as `redtide PORT`.
-- The Linux client connects to loopback. For a phone or another computer, use a trusted HTTPS proxy such as Tailscale Serve on the server machine. Forward to `http://127.0.0.1:8787`, preserve the original Host header and restrict access to your private network. Keep the service off the public internet.
+- The packaged server includes the web player. Development builds read `out/web` from the working directory. Use `redtide PORT` for a server on this computer.
+- For other devices, put a private HTTPS proxy such as Tailscale Serve in front of `http://127.0.0.1:8787`. Preserve the Host header. Set the Linux player’s [serverUrl](deploy/nix.md#connect-to-an-existing-server) to the HTTPS origin.
 - Open the private HTTPS address on your phone. The web client has a home screen icon, swipe scrolling, touch seeking and landscape playback. Playback requires a connection to the server.
 
 ## Media and data
@@ -85,7 +86,7 @@ Redtide reads local NFO fields including title, plot, date, season, episode, cas
 
 ### Posters
 
-[Online lookup](INSTALL.md#online-posters) starts off. Desktop and new servers each ask once during setup. Change it under the folder icon on desktop or in **Settings → Server** as an administrator.
+[Online lookup](INSTALL.md#online-posters) starts off. Unless managed, choose it under the desktop folder icon or in **Settings → Server** as an administrator.
 
 When enabled, Redtide fills missing posters, backdrops, plots, cast, genres, directors, TMDB user scores and dates from TMDB, and shows cast photos. Local files and edits take priority. With lookup off, saved results last [up to six months](INSTALL.md#online-posters).
 

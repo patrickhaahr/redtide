@@ -1,8 +1,20 @@
 # Install Redtide: agent guide
 
-You are setting up Redtide for someone. Work from top to bottom. Ask the owner for anything you cannot find on the machine: media paths, administrator name, signup policy and whether online lookup is allowed.
+First identify what the owner wants to install. Check existing configuration and state before asking for missing details.
 
-For a single Linux desktop, follow [Desktop only](deploy/nix.md#desktop-only) and stop there. The player can read folders directly. The rest of this guide covers shared libraries.
+| Goal | Installation path |
+| --- | --- |
+| Play local folders on Linux | [Launch the desktop player](deploy/nix.md#desktop-only) or [manage it with Home Manager](deploy/nix.md#home-manager). No account or service is required. |
+| Connect a Linux player to an existing server | [Configure the server address](deploy/nix.md#connect-to-an-existing-server) and sign in with an existing account. |
+| Host a shared library | Follow [Server installation](#server-installation) below. |
+
+## Desktop installation
+
+Check the user’s existing Home Manager settings, `$XDG_CONFIG_HOME/redtide/config.json` (normally `~/.config/redtide/config.json`) and local profile under `$XDG_STATE_HOME/redtide` (normally `~/.local/state/redtide`). Keep `player.sqlite` and its sidecars private. Before managing folders, check the full ordered list against the existing library. The configured list replaces the active one. Check the owner’s [online lookup](#online-posters) preference for local folders separately from the server policy.
+
+Launch Redtide as the desktop user without arguments to check the configured startup mode. For local folders, check the folder list, scan results and lookup setting. For a server connection, check the expected library after sign-in. Reopen the app to verify the choice persists. Avoid changing existing watch history. Report which settings are managed. Stop here for a desktop-only install.
+
+## Server installation
 
 Use one server per library on x86-64 Linux. The server includes the browser player, media tools and the optional **Release details** plugin. All commands below and in the two guides use Nushell. Start in a Redtide Git checkout unless you already have the Docker archive and Compose file.
 
@@ -48,7 +60,7 @@ Explicit settings lock the in-app control. Removing the override restores the sa
 
 **Posters and metadata** starts off. Choose **Enable automatic lookup** to fill missing details in the background or **Keep everything local** to use the files you have. If you close setup without answering, the question returns next time. Redtide remembers either answer across restarts.
 
-- **Desktop** asks after you select your first folder, including folders supplied at launch. Select the folder icon to change it. It applies to this local profile.
+- **Desktop** asks after the first folder is added. Select the folder icon to change the local choice. Home Manager’s `programs.redtide.autoPosters` or JSON `auto_posters` locks it when explicitly set to `true` or `false`. Remove the override and reopen the player to restore the saved choice or prompt.
 - **Server** asks an administrator on first sign-in. Viewers skip the question. Change the shared choice in **Settings → Server**. Refresh there to see new matches.
 
 Existing server accounts and desktop libraries with folders keep their prior settings when upgraded. For an unattended install, set an explicit server policy if the owner has specified one. Leave lookup off for private libraries unless the owner opts in.
