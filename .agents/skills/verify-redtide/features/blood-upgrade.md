@@ -3,7 +3,7 @@
 ## What to change
 
 1. Set `version` and both hashes in `devenv.nix`, then set `toolchain` in `workspace.blood` and `mobile/android/workspace.blood`.
-2. Run `blood pkg lock` in the root. Build the emulator APK, regenerate the lock in `out/android` if it is stale and copy it to `mobile/android/package.lock`.
+2. Drop `client/desktop/side_buttons.patch` and the `source` wrapper in `devenv.nix` if the new Linux host reports the side buttons itself. The wrapper commits the patch on top of the release, so both locks name that commit. Run `blood pkg lock` in the root. Build the emulator APK, regenerate the lock in `out/android` if it is stale and copy it to `mobile/android/package.lock`.
 3. Compare the AWS-LC archive in Blood's `pkg/tls/awslc/package.blood` with `nix/package.nix`. The sandbox cannot download it, so the package seeds Blood's cache by hash. Both builds copy the license and notice from the archive.
 4. Update the version in `AGENTS.md`, `client/PLAYBACK.md` and [Android](android.md#touch-scrolling).
 

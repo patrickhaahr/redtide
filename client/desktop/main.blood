@@ -1,5 +1,8 @@
 namespace desktop
 
+priv const FORWARD_BUTTON: u32 = 0x115
+priv const BACK_BUTTON: u32 = 0x116
+
 fn web_asset(name: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
     let exe = std.sys.Fs.read_link("/proc/self/exe") ?? return .None
     let bin = std.path.parent(exe) ?? return .None
@@ -69,8 +72,10 @@ fn run<C: ?Discard>(mut window: ui.Window, mut viewport: ui.Size, mut model: app
     let ticking = false
     let pointer: (i32, i32) = (0, 0)
     let stirred = false
+    let trail = app.Trail {}
     loop {
         if receive_updates(mut client, mut model, mut token) { scene.invalidate() }
+        let _ = app.record(mut trail, model)
         if !running { app.exit(mut model) }
         let actions = std.mem.take(mut model.outbox)
         for action in move actions {
@@ -121,6 +126,11 @@ fn run<C: ?Discard>(mut window: ui.Window, mut viewport: ui.Size, mut model: app
                     pointer = (ev.a, ev.b)
                 }
                 ui.engine.EV_DOWN | ui.engine.EV_UP | ui.engine.EV_SCROLL | ui.engine.EV_KEY => stirred = true
+                BACK_BUTTON | FORWARD_BUTTON => {
+                    let _ = app.record(mut trail, model)
+                    app.retrace(mut trail, mut model, ev.kind == FORWARD_BUTTON)
+                    scene.invalidate()
+                }
                 _ => {}
             }
         }

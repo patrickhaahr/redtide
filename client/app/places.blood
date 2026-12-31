@@ -81,3 +81,48 @@ pub fn return_to(mut m: Model, to: Place) {
         transition(mut m, .Select(index))
     }
 }
+
+pub struct Trail {
+    pub places: Vec<Place> = [Place {}]
+    pub at: u64 = 0
+}
+
+pub fn record(mut trail: Trail, m: Model) -> Travel {
+    if signed_out(m) {
+        for i in 0..trail.places.len() { trail.places[i] = Place {} }
+        return .Stay
+    }
+    let at = place(m) ?? return .Stay
+    let step = travel(trail.places[trail.at], at)
+    let returning = trail.at > 0 && (step is .Leave || (step is .Enter && trail.places[trail.at - 1] == at))
+    if returning {
+        trail.at -= 1
+        trail.places[trail.at] = move at
+        return .Leave
+    }
+    if step is .Enter && trail.at < 1000 {
+        trail.at += 1
+        trail.places.truncate(trail.at)
+        trail.places.push(move at)
+        return .Enter
+    }
+    trail.places[trail.at] = move at
+    .Stay
+}
+
+pub fn follow(mut trail: Trail, mut m: Model) {
+    return_to(mut m, trail.places[trail.at])
+    if place(m) is .Some(at) { trail.places[trail.at] = move at }
+}
+
+pub fn retrace(mut trail: Trail, mut m: Model, forward: bool) {
+    if place(m).is_none() { return }
+    if forward {
+        if trail.at + 1 >= trail.places.len() { return }
+        trail.at += 1
+    } else {
+        if trail.at == 0 { return }
+        trail.at -= 1
+    }
+    follow(mut trail, mut m)
+}

@@ -30,7 +30,7 @@ let
       ln -s "$out/libexec/blood/blood" "$out/bin/blood"
     '';
   };
-  source = pkgs.fetchgit {
+  upstream = pkgs.fetchgit {
     url = "https://github.com/anomalyco/blood.git";
     tag = "v${version}";
     leaveDotGit = true;
@@ -38,6 +38,15 @@ let
     postFetch = ''git -C "$out" tag v${version}'';
     hash = "sha256-QCmYIP+xn94BVc9xEU7naNEfVIFPOfeNVVBajUGxex4=";
   };
+  source = pkgs.runCommand "blood-source" { nativeBuildInputs = [ pkgs.git ]; } ''
+    cp -r --no-preserve=mode ${upstream} "$out"
+    cd "$out"
+    git reset -q --hard
+    git apply --index ${./client/desktop/side_buttons.patch}
+    export GIT_{AUTHOR,COMMITTER}_{NAME,EMAIL}=redtide GIT_{AUTHOR,COMMITTER}_DATE=2000-01-01T00:00:00Z
+    git commit -qm "Forward mouse side buttons"
+    git tag -f v${version}
+  '';
   libraries = with pkgs; [
     wgpu-native
     wayland

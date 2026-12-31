@@ -7,10 +7,10 @@ priv fn position(mut js: browser.Scope) -> u64 needs { browser.Host } {
 }
 
 fn restore_history(mut s: State, mut js: browser.Scope) needs { browser.Host } {
-    s.at = std.num.min(position(mut js), 1000)
-    s.trail.clear()
-    for _ in 0..s.at + 1 { s.trail.push(app.Place {}) }
-    mark(mut js, c"replaceState", s.at)
+    s.trail.at = std.num.min(position(mut js), 1000)
+    s.trail.places.clear()
+    for _ in 0..s.trail.at + 1 { s.trail.places.push(app.Place {}) }
+    mark(mut js, c"replaceState", s.trail.at)
 }
 
 priv fn mark(mut js: browser.Scope, method: std.ffi.CStr, at: u64) needs { browser.Host } {
@@ -21,38 +21,19 @@ priv fn mark(mut js: browser.Scope, method: std.ffi.CStr, at: u64) needs { brows
 }
 
 fn follow_history(mut s: State, mut js: browser.Scope) needs { browser.Host } {
-    s.at = std.num.min(position(mut js), 1000)
-    for _ in s.trail.len()..std.num.max(s.trail.len(), s.at + 1) { s.trail.push(app.Place {}) }
-    app.return_to(mut s.model, s.trail[s.at])
+    s.trail.at = std.num.min(position(mut js), 1000)
+    while s.trail.places.len() <= s.trail.at { s.trail.places.push(app.Place {}) }
+    app.follow(mut s.trail, mut s.model)
     s.surface.win.invalidate()
-    if app.place(s.model) is .Some(place) { s.trail[s.at] = place }
-}
-
-priv fn step_back(mut s: State, mut js: browser.Scope) needs { browser.Host } {
-    s.at -= 1
-    let history = js.global(c"history")
-    let _ = js.call(history, c"back", [])
 }
 
 fn record_history(mut s: State, mut js: browser.Scope) needs { browser.Host } {
-    if app.signed_out(s.model) {
-        for i in 0..s.trail.len() { s.trail[i] = app.Place {} }
-        return
-    }
-    let place = app.place(s.model) ?? return
-    match app.travel(s.trail[s.at], place) {
-        .Stay => {}
-        .Leave if s.at > 0 => {
-            step_back(mut s, mut js)
-            s.trail[s.at] = move place
+    match app.record(mut s.trail, s.model) {
+        .Enter => mark(mut js, c"pushState", s.trail.at)
+        .Leave => {
+            let history = js.global(c"history")
+            let _ = js.call(history, c"back", [])
         }
-        .Enter if s.at > 0 && s.trail[s.at - 1] == place => step_back(mut s, mut js)
-        .Enter if s.at < 1000 => {
-            s.at += 1
-            s.trail.truncate(s.at)
-            s.trail.push(move place)
-            mark(mut js, c"pushState", s.at)
-        }
-        _ => s.trail[s.at] = move place
+        _ => {}
     }
 }

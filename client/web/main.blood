@@ -44,7 +44,7 @@ struct State {
     reduced: bool = false
     reactive: bool = false
     tuning: u32 = 0
-    trail: Vec<app.Place> = []
+    trail: app.Trail = app.Trail {}
     at: u64 = 0
     remote_control: bool = false
     remote: Remote = Remote {}
