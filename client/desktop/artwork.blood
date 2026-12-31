@@ -23,10 +23,10 @@ priv fn rendered(root: str, kind: app.ArtworkKind, file: std.os.Fd, identity: st
     .Some(move bytes)
 }
 
-fn picture(root: str, id: i64) -> Option<Vec<u8>> needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn picture(root: str, id: i64, forced: Option<bool> = .None) -> Option<Vec<u8>> needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let (kind, key) = app.art_key(id)
     if kind is .Portrait {
-        if key != 0 { return online.portrait(key, .None) }
+        if key != 0 { return online.portrait(key, forced) }
         return .Some(std.bytes.Bytes.into_vec(web_asset("tmdb.webp") ?? return .None))
     }
     let .Some(item) = storage.find(key) ?? return .None else { return .None }

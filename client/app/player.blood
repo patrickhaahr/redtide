@@ -257,7 +257,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.pager = .Still
             navigate(mut m.browse, m.library.items, msg)
         }
-        .Settings => if can_browse(m) || m.session is .Unavailable {
+        .Settings => if can_browse(m) || (!local(m) && m.session is .Unavailable) {
             if local(m) { m.session = .Settings } else { open_settings(mut m) }
         }
         .Manage(change) => if !local(m) && m.session is .Settings { manage(mut m, change) }

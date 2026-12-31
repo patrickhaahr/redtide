@@ -43,7 +43,7 @@ To start on a shared library, use `mode = "server";` and `serverUrl = "https://m
 
 Only `enable` is required. Omit a setting or set it to `null` to leave it under app control. Restart the desktop after changing the configuration.
 
-- A fixed mode hides the source switch. Without it, Redtide remembers the in-app choice. Explicit `--local` or a numeric port overrides the launch mode for that run. A port selects loopback even with a configured URL.
+- A fixed mode hides the source switch. Without it, Redtide remembers the in-app choice. Explicit `--local` or a numeric port overrides the launch mode and allows switching for that run. A port selects loopback even with a configured URL.
 - `mediaDirectories` replaces the active local folder list in order. Supply non-overlapping absolute paths as strings. Removing a folder preserves history. Unsetting this option unlocks the last applied list. While managed, add and remove controls are hidden and command-line folder arguments are rejected.
 - Online lookup, autoplay and subtitles only affect standalone playback. Removing these overrides restores the saved preferences. [Online lookup](../INSTALL.md#online-posters) sends title information to TMDB. Subtitle size accepts 75, 100, 130 or 170 percent. Language accepts a track language code or `"-"` for off. You can still pick another track for a movie.
 

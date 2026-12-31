@@ -220,5 +220,7 @@ test "linked desktop configuration controls local scans and leaves stored prefer
         assert saved.preferences.style.size == .Medium && saved.preferences.style.color == .Yellow
         std.sys.write_text("$home/settings", "{\"server_url\":\"http://library.test\"}")?
         assert read_config(path).is_none()
+        std.sys.write_text("$home/settings", "{\"media_directories\":[\"/films\",\"/films/movies\"]}")?
+        assert read_config(path).is_none()
     }
 }

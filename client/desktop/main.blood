@@ -192,7 +192,7 @@ priv fn standalone(mut window: ui.Window, mut viewport: ui.Size, move paths: Vec
             let loader = fork {
                 if workers.try_recv() is .Ok(worker) {
                     defer art.release(move worker)
-                    art.read_files(worker) { id => picture(root, id) }
+                    art.read_files(worker) { id => picture(root, id, forced) }
                 }
             }
             loaders.push(move loader)
@@ -243,6 +243,7 @@ pub fn main() -> u8 {
         if cfg.mode is .Some(mode) { source.server = mode == "server" }
         let url = cfg.server_url.clone()
         if !paths.is_empty() {
+            cfg.mode = .None
             let parsed: Option<u16> = try std.num.parse_u16(paths[0])
             source.server = false
             if paths[0] == "--local" {

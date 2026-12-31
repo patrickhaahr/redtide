@@ -36,13 +36,33 @@ in
       "standalone"
       "server"
     ]) "Pin the desktop source. Null remembers the in-app choice.";
-    serverUrl = optional (lib.types.strMatching "(https://[a-zA-Z0-9.-]+|http://127[.]0[.]0[.]1)(:[0-9]+)?") "HTTPS server origin or HTTP loopback origin.";
-    mediaDirectories = optional (lib.types.nonEmptyListOf (
-      lib.types.pathWith {
-        absolute = true;
-        inStore = false;
-      }
-    )) "Ordered standalone media directories. Null allows folder edits in the app.";
+    serverUrl = optional (lib.types.addCheck lib.types.str (
+      url:
+      let
+        label = "([a-z0-9-]{0,61}[a-z0-9])?";
+        dns = "([a-z0-9]${label}[.])+[a-z]${label}";
+        origin = builtins.match "(https://${dns}|http://127[.]0[.]0[.]1)(:([1-9][0-9]{0,4}))?" url;
+        port = lib.last origin;
+      in
+      origin != null && (port == null || lib.toInt port <= 65535)
+    )) "HTTPS server origin or HTTP loopback origin.";
+    mediaDirectories = optional (lib.types.addCheck
+      (lib.types.nonEmptyListOf (
+        lib.types.pathWith {
+          absolute = true;
+          inStore = false;
+        }
+      ))
+      (
+        roots:
+        lib.all (
+          root:
+          root != "/"
+          && !(lib.elem ".." (lib.splitString "/" root))
+          && lib.count (other: lib.hasPrefix "${other}/" "${root}/") roots == 1
+        ) roots
+      )
+    ) "Ordered standalone media directories. Null allows folder edits in the app.";
     autoPosters = optional lib.types.bool "Enable online metadata lookup for local media.";
     autoplay = optional lib.types.bool "Play the next local episode automatically.";
     subtitles = {

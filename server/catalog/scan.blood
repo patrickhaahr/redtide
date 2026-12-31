@@ -174,9 +174,8 @@ priv fn discover(root: str, previous: storage.Snapshot = .{}, desktop: bool = fa
     Scan { files: move files, marked, mount: move key }
 }
 
-pub fn prepare_folders(roots: [str], mode: ScanMode = .Server) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
+pub fn folder_paths(roots: [str], cwd: str) -> Vec<str> fails { std.sys.IoError } {
     if roots.len == 0 { fail std.sys.IoError { kind: .Invalid, path: "" } }
-    let cwd = std.sys.Fs.resolve(".")?
     let paths: Vec<str> = []
     for root in roots {
         if root.is_empty() { fail std.sys.IoError { kind: .Invalid, path: "" } }
@@ -191,6 +190,11 @@ pub fn prepare_folders(roots: [str], mode: ScanMode = .Server) needs { std.sys.F
         }
         paths.push(move path)
     }
+    move paths
+}
+
+pub fn prepare_folders(roots: [str], mode: ScanMode = .Server) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error } {
+    let paths = folder_paths(roots, std.sys.Fs.resolve(".")?)?
     storage.configure_folders(paths.view_of(), mode is .Desktop)?
 }
 

@@ -19,7 +19,7 @@ fn read_config(path: str) -> Option<Config> needs { std.sys.Fs } {
     if cfg.mode is .Some(mode) && mode != "standalone" && mode != "server" { return .None }
     if cfg.server_url is .Some(url) && network.checked_origin(url).is_empty() { return .None }
     if cfg.media_directories is .Some(roots) {
-        if roots.is_empty() { return .None }
+        let _ = catalog.folder_paths(roots.view_of(), "/") ?? return .None
         for root in roots {
             if !std.path.is_abs(root) || std.path.normalize(root) == "/" { return .None }
         }

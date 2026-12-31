@@ -159,7 +159,7 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
                 if centered { v.spacer("balance", .Fixed(104.0), .Hug) }
             }
         }
-        profile_button(m, mut v)
+        if !local(m) || can_browse(m) { profile_button(m, mut v) }
     }
     if available && search_escapes(m.browse) { v.key(.Escape, ui.Mods {}, cancel.clone()) }
     if available && !inline {
@@ -193,6 +193,7 @@ priv fn empty_library(m: Model, b: Browse, mut v: ui.View<Msg>, content: f32) {
         if m.session is .Unavailable {
             v.text("offline", "Library offline", label(mut v, 22.0, ui.FACE_BOLD, p.ink))
             v.describe_heading()
+            if !m.managed.source && local(m) { button(p, mut v, "connect", "Connect to server", 170.0, .SwitchSource, false) }
             if !m.managed.source && m.desktop == .Some(.Server) { button(p, mut v, "local", "Local folders", 140.0, .SwitchSource, false) }
         }
         notice(mut v, if b.filter == m.browse.filter { announcement(m) } else { empty_text(b) })
