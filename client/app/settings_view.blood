@@ -222,6 +222,7 @@ priv fn settings_failure(m: Model, mut v: ui.View<Msg>) {
     v.col("failure", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
         notice(mut v, announcement(m))
         button(p, mut v, "retry", "Retry", 132.0, .Manage(.Refresh), true)
+        if m.server.configurable { button(p, mut v, "server", "Change server", 144.0, .OpenServer, false) }
         button(p, mut v, "logout", "Sign out", 132.0, .Logout, false)
     }
 }
@@ -243,6 +244,13 @@ priv fn settings_section(m: Model, data: protocol.Settings, tab: SettingsTab, mu
                 }
                 subtitle_settings(m, mut v, width)
                 account_settings(m, mut v, width)
+                if m.server.configurable {
+                    v.col("server", settings_panel(p, mut v)) { mut v =>
+                        card_title(p, mut v, .Server, "Server")
+                        wrapped_text(mut v, "address", m.server.origin, ((width - CARD_PAD * 2.0) / 8.5).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+                        button(p, mut v, "change", "Change server", 144.0, .OpenServer, false)
+                    }
+                }
             }
             .Devices | .Users if waiting => {
                 settings_heading(p, mut v, "title", settings_name(tab))

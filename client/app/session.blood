@@ -2,6 +2,7 @@ namespace app
 
 @derive(Copy)
 enum Session {
+    Server(ServerPhase)
     SignIn
     Setup(Setup)
     Settings
@@ -133,6 +134,7 @@ priv fn without_viewer(move m: Model) -> Model {
         session: .SignIn
         desktop: m.desktop
         managed: move m.managed
+        server: move m.server
         tuning: m.tuning
         logo: m.logo
         viewer_root: if m.library.username.is_empty() { move m.viewer_root } else { "home-${m.next_id}" }

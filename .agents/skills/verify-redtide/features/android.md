@@ -16,6 +16,10 @@ Pause and resume, check [both subtitle renderers](playback.md#subtitle-rendering
 
 Start Orbit at zero. Press Home immediately while the decoder opens. Return without pressing Play. If opening reached the player, expect the paused first frame of the test pattern at 0:00. Repeat at a saved position and confirm the clock and frame match that position.
 
+## Public release
+
+Install [the release build](../../../../deploy/releases.md) separately as `io.redtide.player`. Check the signing certificate against the previous release, verify APK alignment and check that a clean launch offers server setup. Test a malformed address, a failed connection, recovery, sign-in and restart against a disposable HTTPS server. Confirm you can change servers without sending the first session to the new host.
+
 ## Fullscreen
 
 Start an episode in portrait and press **Fullscreen**. Expect landscape and hidden status and navigation bars in `dumpsys window`, even with rotation locked. The video should reach the top and bottom edges at once with the controls hidden. Tap the picture to show and hide them. They also hide after three seconds without a touch. Playback must continue through the rotation in both directions, although Android briefly takes the window focus away. After Home and a return the video stays paused with its controls showing. Check that the next episode stays fullscreen, and that Android Back, the button and the end of the last episode each restore portrait and the bars. Go Home and return, then exit. `mobile/android/native_activity.patch` implements the pinned host's empty fullscreen call. Dismiss Android's one-time hint on a fresh emulator. It pauses playback.

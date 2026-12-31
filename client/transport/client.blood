@@ -114,6 +114,14 @@ pub fn checked_origin(origin: str) -> str {
     ""
 }
 
+pub fn normalize_origin(raw: str) -> str {
+    let text = raw.trim().ascii_lower_str()
+    if text.is_empty() { return "" }
+    if text.ends_with("/") { text = text[0..text.len - 1].clone() }
+    if !text.contains("://") { text = "https://$text" }
+    checked_origin(text)
+}
+
 pub fn start(origin: str, directory: str = "") -> Client
     needs { std.sys.Fs, std.sys.Threads, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.awslc.Sys } {
     let requests = std.sync.Channel.new<Request>(ORDINARY_LIMIT + 1)
@@ -208,6 +216,26 @@ pub fn poll(mut client: Client, mut model: app.Model) -> bool needs { std.sys.Fs
         changed = true
     }
     changed
+}
+
+pub fn probe(mut client: Client, id: u32, device: str) -> bool {
+    let built: Option<Request> = try request(client.origin, client.jar, id, .Entrance, "/api/signup", "", .Some(device.clone()))
+    if move built is .Some(req) {
+        match client.jobs.try_send(move req) {
+            .Ok(_) => {
+                client.outstanding += 1
+                return true
+            }
+            .Err(.Full { item }) | .Err(.Closed { item }) => http.internal.zeroize_client_request(mut item.http)
+        }
+    }
+    false
+}
+
+pub fn poll_probe(mut client: Client) -> Option<(u16, str)> {
+    let .Ok(reply) = client.replies.try_recv() else { return .None }
+    client.outstanding -= 1
+    .Some((reply.status, move reply.body))
 }
 
 pub fn close(move client: Client) {

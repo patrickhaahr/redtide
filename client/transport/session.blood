@@ -17,6 +17,38 @@ fn read_session(path: str) -> str needs { std.sys.Fs } {
     checked_jar(std.bytes.Bytes.into_str(move bytes) ?? "")
 }
 
+const ORIGIN_MAX: u64 = 270
+
+priv fn origin_path(directory: str) -> str {
+    if !directory.starts_with("/") { return "" }
+    std.path.join(directory, "origin")
+}
+
+pub fn read_origin(directory: str) -> str needs { std.sys.Fs } {
+    let path = origin_path(directory)
+    if path.is_empty() { return "" }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return ""
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd) ?? return ""
+    if !(info.kind is .File) || info.mode & 0o7777 != 0o600 || info.nlink != 1 || info.len > ORIGIN_MAX { return "" }
+    let bytes = std.bytes.Bytes.new()
+    if (std.sys.Fs.read_at(fd, 0, ORIGIN_MAX + 1, mut bytes) ?? 0) != info.len { return "" }
+    checked_origin(std.bytes.Bytes.into_str(move bytes) ?? "")
+}
+
+pub fn write_origin(directory: str, origin: str) -> bool needs { std.sys.Fs } {
+    let path = origin_path(directory)
+    let trusted = checked_origin(origin)
+    if path.is_empty() || trusted.is_empty() { return false }
+    let file = std.sys.AtomicFile.create(path, 0o600) ?? return false
+    std.sys.AtomicFile.write_all(file, trusted) ?? {
+        std.sys.AtomicFile.abort(move file)
+        return false
+    }
+    std.sys.AtomicFile.commit(move file) ?? return false
+    true
+}
+
 fn write_session(path: str, jar: str) needs { std.sys.Fs } {
     if path.is_empty() { return }
     let file = std.sys.AtomicFile.create(path, 0o600) ?? return

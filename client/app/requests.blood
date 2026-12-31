@@ -67,6 +67,7 @@ priv enum Waiter {
 }
 
 priv fn waiter(m: Model, id: u32) -> Option<Waiter> {
+    if m.session is .Server(_) { return .None }
     if m.signup is .Checking(pending) && pending == id { return .Some(.Entrance) }
     if m.tracks is .Loading { id: pending, .. } && pending == id { return .Some(.Tracks) }
     if m.status == .Inspecting(id) { return .Some(.Opening) }

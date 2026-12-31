@@ -47,6 +47,11 @@ priv fn sign_in_heading(m: Model, mut v: ui.View<Msg>, w: f32, compact: bool) {
             v.text_box("line", if creating { "Create a viewer account" } else { "Sign in to your library" }, .Fill, .Hug, v.style(ui.Style {
                 font: ui.Font.aligned(16.0, ui.FACE_REGULAR, .Center), color: .Some(p.muted)
             }))
+            if m.server.configurable && !m.server.origin.is_empty() {
+                v.text_box("server", ui.tokens.fit(server_display(m.server.origin), (w / 8.0).to_u64(), .Right), .Fill, .Hug, v.style(ui.Style {
+                    font: ui.Font.aligned(13.0, ui.FACE_MONO, .Center), color: .Some(p.muted)
+                }))
+            }
         }
         return
     }
@@ -152,6 +157,10 @@ priv fn sign_in(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
         if !m.managed.source && m.desktop == .Some(.Server) {
             v.row("source", ui.Box { h: .Fixed(if small { 48.0 } else { 84.0 }), align: .Center, justify: .End, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
                 button(palette(), mut v, "local", "Local folders", 126.0, .SwitchSource, false)
+            }
+        } else if m.server.configurable {
+            v.row("source", ui.Box { h: .Fixed(if small { 48.0 } else { 84.0 }), align: .Center, justify: .End, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                button(palette(), mut v, "server", "Change server", 126.0, .OpenServer, false)
             }
         }
         if small || returning {

@@ -1,0 +1,218 @@
+namespace app
+
+@derive(Copy, Eq)
+enum ServerReturn { None, SignIn, Unavailable, Settings, SetupFailed }
+
+@derive(Copy, Eq)
+enum ServerPhase { Editing, Connecting(u32) }
+
+struct ServerState {
+    configurable: bool = false
+    origin: str = ""
+    draft: str = ""
+    error: str = ""
+    previous: ServerReturn = .None
+}
+
+pub fn start_configurable(origin: str) -> Model {
+    let configured = !origin.is_empty()
+    let m = start(configured)
+    m.server = ServerState { configurable: true, origin: origin.clone(), draft: origin.clone() }
+    if !configured { m.session = .Server(.Editing) }
+    move m
+}
+
+pub fn pending_server(m: Model) -> Option<(u32, str)> {
+    let .Server(.Connecting(id)) = m.session else { return .None }
+    .Some((id, m.server.draft.trim().clone()))
+}
+
+pub fn valid_entrance(status: u16, body: str) -> bool {
+    status == 200 && body.contains("\"allow_signups\"") && (try std.json.decode<protocol.Entrance>(body)) is .Ok(_)
+}
+
+pub fn server_connected(mut m: Model, id: u32, origin: str) {
+    if !(m.session is .Server(.Connecting(pending)) && pending == id) { return }
+    close(mut m, .Stop)
+    reset_art(mut m)
+    m = without_viewer(std.mem.replace(mut m, Model { session: .SignIn }))
+    m.server = ServerState { configurable: true, origin: origin.clone(), draft: origin.clone() }
+    refresh(mut m)
+}
+
+pub fn server_rejected(mut m: Model, id: u32, message: str) {
+    if !(m.session is .Server(.Connecting(pending)) && pending == id) { return }
+    m.server.error = message.clone()
+    m.session = .Server(.Editing)
+}
+
+priv fn open_server(mut m: Model) {
+    if !m.server.configurable { return }
+    let back: ServerReturn = match m.session {
+        .SignIn => .SignIn
+        .Unavailable => .Unavailable
+        .Settings if !(m.settings.phase is .Saving { .. }) => .Settings
+        .Setup(.Failed) => .SetupFailed
+        _ => return
+    }
+    m.server.draft = m.server.origin.clone()
+    m.server.error = ""
+    m.server.previous = back
+    m.session = .Server(.Editing)
+}
+
+priv fn cancel_server(mut m: Model) {
+    if m.session is .Server(.Connecting(_)) {
+        m.session = .Server(.Editing)
+        return
+    }
+    if !(m.session is .Server(.Editing)) || m.server.origin.is_empty() { return }
+    let back = m.server.previous
+    m.server.previous = .None
+    m.server.error = ""
+    match back {
+        .None => {}
+        .SignIn => {
+            m.session = .SignIn
+            if m.signup is .Checking(_) { m.signup = .Checking(request(mut m, .Entrance, "/api/signup")) }
+        }
+        .Unavailable => m.session = .Unavailable
+        .Settings => {
+            m.session = .Settings
+            if m.settings.phase is .Loading { part, .. } { load_settings(mut m, part) }
+        }
+        .SetupFailed => m.session = .Setup(.Failed)
+    }
+}
+
+priv fn connect_server(mut m: Model) {
+    if !(m.session is .Server(.Editing)) { return }
+    if m.server.draft.trim().is_empty() {
+        m.server.error = "Enter your server address."
+        return
+    }
+    m.server.error = ""
+    m.next_id += 1
+    m.session = .Server(.Connecting(m.next_id))
+}
+
+priv fn server_display(origin: str) -> str {
+    origin.strip_prefix("https://") ?? origin.clone()
+}
+
+priv fn server_heading(m: Model, mut v: ui.View<Msg>, w: f32, compact: bool, returning: bool) {
+    let p = palette()
+    if !compact {
+        v.col("identity", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+            logo(m, mut v, 68.0)
+            v.text_box("name", "Redtide", .Fill, .Hug, v.style(ui.Style {
+                font: ui.Font.aligned(36.0, ui.FACE_BOLD, .Center), color: .Some(p.ink)
+            }))
+            v.describe_heading()
+            let subtitle = if returning { "Change your Redtide server" } else { "Connect to your Redtide server" }
+            v.text_box("line", subtitle, .Fill, .Hug, v.style(ui.Style {
+                font: ui.Font.aligned(16.0, ui.FACE_REGULAR, .Center), color: .Some(p.muted)
+            }))
+        }
+        return
+    }
+    let heading = if returning { "Change server" } else { "Connect to server" }
+    let point = std.num.min(25.0, w / (heading.len().to_f32() * 0.59))
+    v.text_box("heading", heading, .Fill, .Hug, label(mut v, point, ui.FACE_BOLD, p.ink))
+    v.describe_heading()
+}
+
+priv fn server_actions(mut v: ui.View<Msg>, w: f32, compact: bool, returning: bool) {
+    let p = palette()
+    if compact {
+        if !returning {
+            button(p, mut v, "connect", "Connect", w, .ConnectServer, true)
+            return
+        }
+        let half = (w - 8.0) / 2.0
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            button(p, mut v, "connect", "Connect", half, .ConnectServer, true)
+            button(p, mut v, "cancel", "Cancel", half, .Back, false)
+        }
+        return
+    }
+    v.col("actions", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("connect", ui.Box {
+            h: .Fixed(52.0), justify: .Center, align: .Center, gap: 8.0, style: button_style(p, mut v, true)
+        }) { mut v =>
+            v.on_click(.ConnectServer)
+            v.describe_click_label("Connect")
+            v.text("label", "Connect", label(mut v, 16.0, ui.FACE_SEMIBOLD, p.on_action))
+            icon(mut v, .Arrow, p.on_action)
+        }
+        if returning { button(p, mut v, "cancel", "Cancel", w, .Back, false) }
+    }
+}
+
+priv fn server_form(m: Model, mut v: ui.View<Msg>, w: f32, small: bool, compact: bool, returning: bool) {
+    let p = palette()
+    let h = v.height()
+    let field = ui.FieldSpec {
+        h: .Fixed(if compact { 44.0 } else { 50.0 })
+        style: v.style(ui.Style {
+            bg: .Some(p.field), color: .Some(p.ink), caret_ink: .Some(p.accent)
+            font: ui.Font.sized(16.0, ui.FACE_REGULAR), radius: p.radius
+            border: .Some(p.edge), border_w: 1.0
+            pad: ui.Insets.xy(14.0, if compact { 10.0 } else { 14.0 })
+        })
+    }
+    let inset = (v.width() - w) * 0.5
+    v.col("server", ui.Box {
+        h: .Fill, pad: ui.Insets { left: inset, right: inset, top: if small { 44.0 } else { 0.0 }, bottom: 0.0 }, justify: .Center
+        gap: if compact { 10.0 } else if small { 14.0 } else { 26.0 }
+    }) { mut v =>
+        if h >= 320.0 { server_heading(m, mut v, w, small, returning) }
+        v.col("fields", ui.Box { gap: if compact { 6.0 } else { 8.0 } }) { mut v =>
+            if !compact { v.text_box("address-label", "Server address", .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.ink)) }
+            v.field("address", "https://media.example.net", m.server.draft, field) { move value => .ServerAddress(move value) }
+            v.on_key(.Enter, ui.Mods {}, .ConnectServer)
+            if !m.server.error.is_empty() {
+                wrapped_text(mut v, "error", m.server.error, (w / 8.0).to_u64(), label(mut v, 14.0, ui.FACE_MEDIUM, p.accent))
+                v.describe_live_polite()
+            } else if !compact {
+                wrapped_text(mut v, "hint", "Use your server’s HTTPS address.", (w / 8.0).to_u64(), label(mut v, 14.0, ui.FACE_REGULAR, p.muted))
+            }
+        }
+        server_actions(mut v, w, compact, returning)
+    }
+}
+
+priv fn server_view(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
+    let p = palette()
+    let h = v.height()
+    let small = h < 660.0
+    let compact = h < COMPACT_LOGIN
+    let form = std.num.min(360.0, width - 2.0 * std.num.max(pad, width * 0.065))
+    let returning = !m.server.origin.is_empty() && !(m.server.previous is .None)
+    let connecting = m.session is .Server(.Connecting(_))
+    if connecting || returning { v.key(.Escape, ui.Mods {}, .Back) }
+    v.stack("welcome", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
+        if h >= 580.0 { pulse(m, mut v, width, h) }
+        if connecting {
+            let inset = (width - form) * 0.5
+            v.col("server", ui.Box {
+                h: .Fill, pad: ui.Insets { left: inset, right: inset, top: if small { 44.0 } else { 0.0 }, bottom: 0.0 }
+                justify: .Center, align: .Center, gap: 16.0
+            }) { mut v =>
+                notice(mut v, "Connecting to ${m.server.draft.trim()}…")
+                button(p, mut v, "cancel", "Cancel", 132.0, .Back, false)
+            }
+        } else {
+            server_form(m, mut v, form, small, compact, returning)
+        }
+        if small || returning {
+            v.row("identity", ui.Box {
+                h: .Fixed(if small { 48.0 } else { 84.0 }), align: .Center, gap: 8.0
+                pad: ui.Insets.xy(if width < 600.0 { 14.0 } else { 28.0 }, 0.0)
+            }) { mut v =>
+                if returning && !connecting { navigation_icon(p, mut v, "back", "Back", .Left, .Back) }
+                if small { brand(m, mut v) }
+            }
+        }
+    }
+}

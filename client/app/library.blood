@@ -195,6 +195,7 @@ priv fn empty_library(m: Model, b: Browse, mut v: ui.View<Msg>, content: f32) {
             v.describe_heading()
             if !m.managed.source && local(m) { button(p, mut v, "connect", "Connect to server", 170.0, .SwitchSource, false) }
             if !m.managed.source && m.desktop == .Some(.Server) { button(p, mut v, "local", "Local folders", 140.0, .SwitchSource, false) }
+            if m.server.configurable { button(p, mut v, "server", "Change server", 144.0, .OpenServer, false) }
         }
         notice(mut v, if b.filter == m.browse.filter { announcement(m) } else { empty_text(b) })
         if m.session is .Unavailable || m.library.items.is_empty() {

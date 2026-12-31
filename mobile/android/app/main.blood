@@ -4,7 +4,14 @@ priv layer Native = { mpv.Host, ui.WindowHost, std.os.Libc, Directory, ArmFiles,
 
 priv const FOCUS_BLINK_NS: u64 = 2_000_000_000
 
+priv linear struct Probe {
+    id: u32
+    origin: str
+    client: network.Client
+}
+
 priv linear struct State {
+    directory: str
     model: app.Model
     pending_logo: Vec<u8>
     keys: keyboard.Keyboard = .Hidden
@@ -13,12 +20,60 @@ priv linear struct State {
     interrupted_ns: Option<u64> = .None
     surface: ui.android.Surface<app.Msg>
     client: network.Client
+    probe: Option<Probe> = .None
     player: playback.Player
     cache: art.Cache
 }
 
+priv fn drop_probe(move probe: Probe) {
+    let Probe { client, .. } = move probe
+    network.close(move client)
+}
+
+priv fn put_probe(mut s: State, move probe: Option<Probe>) {
+    if std.mem.replace(mut s.probe, move probe) is .Some(old) { drop_probe(move old) }
+}
+
+priv fn close_probe(mut s: State) {
+    put_probe(mut s, .None)
+}
+
+priv fn restore_logo(mut s: State, handle: u64) needs { ui.WindowHost } {
+    let bytes = std.enc.base64_decode_vec(LOGO, .Standard) ?? []
+    if handle != 0 && !bytes.is_empty() { s.model.logo = art.logo(handle, bytes.view_of()) }
+    else { s.pending_logo = move bytes }
+}
+
+priv fn poll_probe(mut s: State) -> Option<(u32, str, network.Client)> {
+    let .Some(probe) = std.mem.replace(mut s.probe, .None) else { return .None }
+    let .Some((status, body)) = network.poll_probe(mut probe.client) else {
+        put_probe(mut s, .Some(move probe))
+        return .None
+    }
+    let Probe { id, origin, client } = move probe
+    if !app.valid_entrance(status, body) {
+        network.close(move client)
+        let message = if status == 0 {
+            "Cannot reach that server. Check the address and try again."
+        } else {
+            "That address is not a Redtide server."
+        }
+        app.server_rejected(mut s.model, id, message)
+        return .None
+    }
+    .Some((id, move origin, move client))
+}
+
+priv fn same_probe(probe: Option<Probe>, id: u32) -> bool {
+    match probe {
+        .Some(p) => p.id == id
+        .None => false
+    }
+}
+
 priv fn destroy(move state: State) needs { mpv.Host, ui.WindowHost } {
-    let State { client, player, cache, model, .. } = move state
+    let State { client, probe, player, cache, model, .. } = move state
+    if move probe is .Some(p) { drop_probe(move p) }
     art.close(move cache, mut model, 0)
     playback.destroy(move player)
     network.close(move client)
@@ -28,13 +83,16 @@ priv fn destroy(move state: State) needs { mpv.Host, ui.WindowHost } {
 pub fn open(_snapshot: [u8]) -> u64 {
     provide { network.Live } { provide { Native } {
         let directory = files_directory()
-        let client = network.start(ORIGIN, directory)
+        let configurable = ORIGIN.is_empty()
+        let initial = if configurable { network.read_origin(directory) } else { ORIGIN.clone() }
+        let client = network.start(initial, directory)
         let cache = art.start(network.origin(client), .Android)
-        let model = app.start()
+        let model = if configurable { app.start_configurable(network.origin(client)) } else { app.start() }
         model.device = "Android"
         model.touch = true
         model.fullscreen_available = true
         let state = State {
+            directory: directory.clone()
             model: move model
             pending_logo: std.enc.base64_decode_vec(LOGO, .Standard) ?? []
             surface: ui.android.Surface.new<app.Msg>(256, .Dark)
@@ -103,8 +161,44 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
     keyboard.route(mut s.keys, mut s.scroll, mut s.surface.inner.window, mut s.model, ev, reduce_motion)
     let needs_frame = true
     let rotation: Option<u64> = .None
-    provide { std.sys.SystemFs } { provide { Native } {
+    provide { network.Live } { provide { Native } {
         if network.poll(mut s.client, mut s.model) { s.surface.inner.window.invalidate() }
+        match app.pending_server(s.model) {
+            .None => close_probe(mut s)
+            .Some((id, address)) => {
+                if !same_probe(s.probe, id) {
+                    close_probe(mut s)
+                    let origin = network.normalize_origin(address)
+                    if origin.is_empty() {
+                        app.server_rejected(mut s.model, id, "Enter an HTTPS server address, such as https://media.example.net.")
+                    } else {
+                        let client = network.start(origin, s.directory)
+                        if network.probe(mut client, id, s.model.device) {
+                            put_probe(mut s, .Some(Probe { id, origin, client: move client }))
+                        } else {
+                            network.close(move client)
+                            app.server_rejected(mut s.model, id, "Cannot reach that server. Check the address and try again.")
+                        }
+                    }
+                    s.surface.inner.window.invalidate()
+                } else {
+                    let had_probe = s.probe is .Some(_)
+                    if poll_probe(mut s) is .Some((done_id, origin, client)) {
+                        let _ = network.write_origin(s.directory, origin)
+                        playback.close(mut s.player, mut s.model, handle)
+                        let old_client = std.mem.replace(mut s.client, move client)
+                        network.close(move old_client)
+                        let old_cache = std.mem.replace(mut s.cache, art.start(origin, .Android))
+                        art.close(move old_cache, mut s.model, handle)
+                        restore_logo(mut s, handle)
+                        app.server_connected(mut s.model, done_id, origin)
+                        s.surface.inner.window.invalidate()
+                    } else if had_probe && s.probe is .None {
+                        s.surface.inner.window.invalidate()
+                    }
+                }
+            }
+        }
         let background = kind == ui.engine.EV_BLUR && a == 0 && b == 0
         if background {
             s.interrupted_ns = if s.model.status is .Playing { .Some(now_ns) } else { .None }
@@ -134,7 +228,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         }
     } }
     let flags = s.surface.requests(0, false)
-    if keyboard.moving(s.scroll) || network.pending(s.client) || playback.pending(s.player) || art.pending(s.cache) || !s.model.outbox.is_empty() {
+    if keyboard.moving(s.scroll) || network.pending(s.client) || s.probe is .Some(_) || playback.pending(s.player) || art.pending(s.cache) || !s.model.outbox.is_empty() {
         flags | ui.android.REQ_WANTS_FRAME
     } else if rotation is .Some(due) {
         if flags & ui.android.REQ_WANTS_FRAME == 0 { s.idle_until_ns = due }

@@ -26,6 +26,9 @@ pub enum Action {
 
 pub enum Msg {
     SwitchSource
+    OpenServer
+    ServerAddress(str)
+    ConnectServer
     SetupLookup(bool)
     Folders(FolderAction)
     Tune(f32)
@@ -100,6 +103,7 @@ enum Controls { Visible, Hidden }
 pub struct Model {
     pub managed: Managed = Managed {}
     pub desktop: Option<Desktop> = .None
+    server: ServerState = ServerState {}
     folders: FolderState = FolderState {}
     tuning: f32 = 0.42
     pub logo: ui.ImageId = ui.ImageId.none()
@@ -204,6 +208,12 @@ priv fn transition(mut m: Model, msg: Msg) {
         .SwitchSource => if !m.managed.source && m.desktop is .Some(mode) && m.session is .Library | .Settings | .SignIn | .Unavailable | .Setup(.Failed) {
             m.desktop = if mode is .Local { .Some(.Server) } else { .Some(.Local) }
         }
+        .OpenServer => open_server(mut m)
+        .ServerAddress(value) => if m.session is .Server(.Editing) {
+            m.server.draft = value.clone()
+            m.server.error = ""
+        }
+        .ConnectServer => connect_server(mut m)
         .SetupLookup(enabled) => choose_lookup(mut m, enabled)
         .Folders(action) => folder_action(mut m, action)
         .Tune(value) => if visualizer(m) { m.tuning = value }
@@ -300,6 +310,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             .Playing | .Paused => m.outbox.push(.Pause { paused: m.status is .Playing })
             .Idle | .Inspecting(_) | .Loading => {}
         }
+        .Escape | .Back if m.session is .Server(_) => cancel_server(mut m)
         .Escape | .Back if m.session is .SignIn && m.signup is .Creating => transition(mut m, .SwitchAuth)
         .Escape | .Back if local(m) && m.session is .Settings => leave_folders(mut m)
         .Back if m.session is .Settings => manage(mut m, .Back)

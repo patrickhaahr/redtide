@@ -1,4 +1,8 @@
-# Build the Android APK
+# Android
+
+[Download the signed ARM64 APK](https://github.com/patrickhaahr/redtide/releases/latest/download/Redtide-arm64.apk) for Android 11 or later with Vulkan 1.1. Enter your server’s HTTPS address on first launch. Choose **Change server** at sign-in or under **Settings → Account** to switch. Each server keeps its own session. The public player installs separately from private builds.
+
+## Build a private APK
 
 Use the Android SDK in `ANDROID_HOME` with platform 35, build tools 37.0.0 and the Linux x86-64 NDK. Set the private server's HTTPS origin using a fully qualified DNS name with no trailing slash. This example uses NDK r27b.
 

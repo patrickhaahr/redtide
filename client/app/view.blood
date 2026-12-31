@@ -81,6 +81,8 @@ priv fn stage(m: Model, mut v: ui.View<Msg>, width: f32, height: f32, fit: bool 
 
 pub fn announcement(m: Model) -> str {
     match m.session {
+        .Server(.Editing) => if m.server.error.is_empty() { "Connect to your server" } else { m.server.error.clone() }
+        .Server(.Connecting(_)) => "Connecting to server…"
         .SignIn if m.signup is .Creating && m.notice.is_empty() => "Create a viewer account"
         .SignIn if choosing_profile(m) && m.notice.is_empty() => "Who's watching?"
         .SignIn => m.notice.clone()
@@ -313,6 +315,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         }
         v.col(m.viewer_root, ui.Box { h: .Fill, align: .Center, justify: .Center, style: base }) { mut v =>
             match m.session {
+                .Server(_) => server_view(m, mut v, width, pad)
                 .SignIn => sign_in(m, mut v, width, pad)
                 .Setup(phase) => lookup_setup(m, mut v, phase)
                 .Library if first_local => welcome(m, mut v, width, height)
