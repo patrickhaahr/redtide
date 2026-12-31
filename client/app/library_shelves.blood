@@ -46,7 +46,7 @@ priv fn card(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32, landscape: b
     let show = tile.episodes != 0
     let resume = landscape && !show && item.available && resumable(item)
     let action = if resume { "Resume" } else { "Open" }
-    v.col_ix(tile.index, ui.Box { w: .Fixed(width), gap: 8.0, style: navigation_style(p, mut v) }) { mut v =>
+    v.col_ix(tile.index, ui.Box { w: .Fixed(width), gap: 8.0, style: navigation_style(p, mut v, true) }) { mut v =>
         v.on_click(if show { .Series(tile.index) } else if resume { .Select(tile.index) } else { .Detail(tile.index) })
         v.describe_click_label("$action $name, $detail")
         if landscape {
@@ -164,7 +164,7 @@ priv fn single_result(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
     let cover_w = std.num.min(328.0, content * 0.42)
     let width = std.num.min(564.0, content - cover_w - gap)
     v.row("result", ui.Box {
-        w: .Fixed(cover_w + gap + width), gap, align: .Center, style: navigation_style(p, mut v)
+        w: .Fixed(cover_w + gap + width), gap, align: .Center, style: navigation_style(p, mut v, true)
     }) { mut v =>
         v.on_click(if tile.episodes != 0 { .Series(tile.index) } else { .Detail(tile.index) })
         v.describe_click_label("Open $title, $detail")
@@ -186,7 +186,7 @@ priv fn grid(m: Model, b: Browse, mut v: ui.View<Msg>, content: f32) {
     let landscape = b.filter is .Continue
     let columns = columns_for(content, landscape)
     let last = loaded_tiles(b)
-    v.scroll(list_key(b), ui.Box { w: .Fixed(content), h: .Fill, gap: if content < 560.0 { 12.0 } else { 20.0 } }) { mut v =>
+    v.scroll(list_key(b), scroller(m, content, if content < 560.0 { 12.0 } else { 20.0 })) { mut v =>
         v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             if by_genre(b) { view_title(p, b, mut v, content) }
             else {

@@ -228,7 +228,7 @@ priv fn page(m: Model, b: Browse, mut v: ui.View<Msg>, content: f32) {
     if b.tiles.is_empty() {
         empty_library(m, b, mut v, content)
     } else if home_screen(b) {
-        v.scroll("home", ui.Box { w: .Fixed(content), h: .Fill, gap: if content >= 700.0 { 24.0 } else { 16.0 } }) { mut v =>
+        v.scroll("home", scroller(m, content, if content >= 700.0 { 24.0 } else { 16.0 })) { mut v =>
             showcase(m, b, mut v, content)
         }
     } else { grid(m, b, mut v, content) }
@@ -244,11 +244,11 @@ priv fn pages(m: Model, mut v: ui.View<Msg>, content: f32, pitch: f32) {
         if skew > 0.0 { v.spacer("before", .Fixed(skew), .Fill) }
         if beside is .Some(b) && shift > 0.0 {
             page(m, b, mut v, content)
-            v.spacer("between", .Fixed(pitch - content), .Fill)
+            v.spacer("between", .Fixed(pitch - content - lift_room(m) * 2.0), .Fill)
         }
         page(m, m.browse, mut v, content)
         if beside is .Some(b) && shift < 0.0 {
-            v.spacer("between", .Fixed(pitch - content), .Fill)
+            v.spacer("between", .Fixed(pitch - content - lift_room(m) * 2.0), .Fill)
             page(m, b, mut v, content)
         }
         if skew < 0.0 { v.spacer("after", .Fixed(-skew), .Fill) }

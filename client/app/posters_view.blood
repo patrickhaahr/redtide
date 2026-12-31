@@ -85,7 +85,7 @@ priv fn poster_grid(m: Model, mut v: ui.View<Msg>, width: f32) {
                 if index >= editor.matches.len() { break }
                 let item = editor.matches[index]
                 let date = if item.year == 0 { "Year unknown" } else { "${item.year}" }
-                v.col_ix(index, ui.Box { w: .Fixed(w), gap: 6.0, style: navigation_style(p, mut v) }) { mut v =>
+                v.col_ix(index, ui.Box { w: .Fixed(w), gap: 6.0, style: navigation_style(p, mut v, true) }) { mut v =>
                     v.on_click(.Posters(.Choose(index)))
                     v.describe_click_label("Use poster for ${item.title}, $date")
                     cover(m, mut v, index, .Candidate, w, w * 1.5)
@@ -104,12 +104,12 @@ priv fn poster_view(m: Model, mut v: ui.View<Msg>, width: f32) {
     let editor = m.posters
     let pad: f32 = if v.height() < 460.0 { 4.0 } else if width < 510.0 { 10.0 } else { 20.0 }
     v.key(.Escape, ui.Mods {}, .Back)
-    v.col("posters", ui.Box { h: .Fill, gap: pad, pad: ui.Insets.xy((v.width() - width) * 0.5, pad) }) { mut v =>
+    v.col("posters", ui.Box { h: .Fill, align: .Center, gap: pad, pad: ui.Insets.xy((v.width() - width) * 0.5, pad) }) { mut v =>
         v.row("top", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
             navigation_icon(p, mut v, "back", "Back to details", .Left, .Back)
             library_heading(p, mut v, "Edit poster", 24.0)
         }
-        v.scroll("choices", ui.Box { h: .Fill, gap: if width < 510.0 { 15.0 } else { 21.0 } }) { mut v =>
+        v.scroll("choices", scroller(m, width, if width < 510.0 { 15.0 } else { 21.0 })) { mut v =>
             current_poster(m, mut v, width)
             let help = if m.web { "JPEG, PNG or WebP up to 8 MiB. Changes apply to everyone." }
                 else { "Changes apply to everyone. Use Redtide on the web to upload an image." }

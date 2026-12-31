@@ -186,6 +186,20 @@ priv fn art_image(m: Model, id: i64) -> ui.ImageId {
     ui.ImageId.none()
 }
 
+priv const LIFT: f32 = 24.0
+
+priv fn lift_room(m: Model) -> f32 { if m.web || m.touch { 0.0 } else { LIFT * 0.5 } }
+
+priv fn scroller(m: Model, content: f32, gap: f32) -> ui.Box {
+    let room = lift_room(m)
+    ui.Box { w: .Fixed(content + room * 2.0), h: .Fill, pad: ui.Insets.xy(room, 0.0), gap }
+}
+
+priv fn lift(m: Model, mut v: ui.View<Msg>, target: ui.Id, width: f32) -> f32 {
+    if m.web || m.touch { return 1.0 }
+    v.spring("lift", if v.is_hovered(target) { 1.0 + std.num.min(0.09, LIFT / width) } else { 1.0 }, motion.GLIDE)
+}
+
 priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f32, h: f32, companion: bool = false, faded: bool = false) {
     let p = palette()
     let slot = art_slot(index, kind) + if companion { NEIGHBOR_BAND * ART_BAND } else { 0u32 }
@@ -193,7 +207,10 @@ priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f
     let backdrop = kind is .Backdrop
     let radius = p.radius
     let shape = v.style(ui.Style { radius, clip_children: true })
-    v.stack("cover", ui.Box { w: .Fixed(w), h: .Fixed(h), style: shape }) { mut v =>
+    let target = v.scope_id()
+    let scale = lift(m, mut v, target, w)
+    let raised = v.style(ui.Style { radius, clip_children: true, scale, anchor_y: if companion { 0.0 } else { 0.75 } })
+    v.stack("cover", ui.Box { w: .Fixed(w), h: .Fixed(h), style: raised }) { mut v =>
         let image = art_image(m, id)
         if image.is_none() {
             v.col("blank", ui.Box {

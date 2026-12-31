@@ -21,10 +21,10 @@ priv fn wrapped_text(mut v: ui.View<Msg>, key: str, text: str, columns: u64, sty
     }
 }
 
-priv fn navigation_style(p: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
+priv fn navigation_style(p: Palette, mut v: ui.View<Msg>, lifts: bool = false) -> ui.StyleId {
     v.style(ui.Style {
         radius: p.radius
-        hover_bg: .Some(p.panel)
+        hover_bg: if lifts { .None } else { .Some(p.panel) }
         pressed_bg: .Some(ui.Color.over_srgb(p.panel, p.ink, 0.1))
     })
 }
@@ -216,7 +216,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
     let roomy = content >= 700.0
     let inset: f32 = if compact { 4.0 } else if roomy { 16.0 } else { 8.0 }
     let gap: f32 = if compact { 4.0 } else if roomy { 16.0 } else { 6.0 }
-    v.col("library", ui.Box { h: .Fill, pad: ui.Insets.xy((width - content) * 0.5, inset), gap }) { mut v =>
+    v.col("library", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy((width - content) * 0.5, inset), gap }) { mut v =>
         library_header(m, mut v, content, available)
         if !search_escapes(m.browse) && !home_screen(m.browse) { v.key(.Escape, ui.Mods {}, .Back) }
         if !available {
@@ -229,7 +229,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
                 pages(m, mut v, content, width)
             }
             .Detail { index, .. } => {
-                v.scroll("detail-$index", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+                v.scroll("detail-$index", scroller(m, content, 18.0)) { mut v =>
                     feature(m, mut v, Tile { index }, content)
                     cast_row(m, mut v, index, content)
                     more_movies(m, mut v, index, content)
@@ -237,7 +237,7 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
                 return
             }
             .Series { index, season, .. } => {
-                v.scroll(list_key(m.browse), ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+                v.scroll(list_key(m.browse), scroller(m, content, 16.0)) { mut v =>
                     feature(m, mut v, Tile { index }, content)
                     cast_row(m, mut v, index, content)
                     episodes(m, mut v, season, content)

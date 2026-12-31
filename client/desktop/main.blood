@@ -52,6 +52,11 @@ priv fn send(mut client: network.Client, move action: app.Action, mut player: pl
     }
 }
 
+priv fn cursor(scene: ui.Scene<app.Msg>) -> ui.PointerCursor {
+    let control = scene.control(scene.hovered()) ?? return .Default
+    if control.target.action == ui.engine.Action.Field.to_u32() { .Text } else { .Pointer }
+}
+
 @inline
 fn run<C: ?Discard>(mut window: ui.Window, mut viewport: ui.Size, mut model: app.Model, move cache: art.Cache, mut client: C,
     receive_updates: (mut C, mut app.Model, mut str) -> bool, waiting: (C) -> bool,
@@ -98,6 +103,7 @@ fn run<C: ?Discard>(mut window: ui.Window, mut viewport: ui.Size, mut model: app
         let hovered = scene.hovered()
         let _ = app.rotate_feature(mut model, mut scene, ui.WindowHost.now_ns(), target: hovered)
         let kind = scene.step_host_with(model, mut window, app.draw)
+        let _ = window.set_cursor(cursor(scene))
         let pending = playback.pending(player)
         let resting = model.status is .Paused && !pending
         let active = if resting { scene.wants_frame_now() } else { scene.wants_frame() }

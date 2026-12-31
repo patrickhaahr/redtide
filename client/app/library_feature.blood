@@ -165,7 +165,7 @@ priv fn episode_row(m: Model, mut v: ui.View<Msg>, index: u64, content: f32) {
     } else { "" }
     let info = if state.is_empty() { episode_code(item) } else { "${episode_code(item)} · $state" }
     v.row_ix(index, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-        v.row("episode", ui.Box { align: .Center, gap: if wide { 20.0 } else { 10.0 }, style: navigation_style(p, mut v) }) { mut v =>
+        v.row("episode", ui.Box { align: .Center, gap: if wide { 20.0 } else { 10.0 }, style: navigation_style(p, mut v, true) }) { mut v =>
             if item.available {
                 v.on_click(.Select(index))
                 v.describe_click_label("$action ${item.title}, $info")

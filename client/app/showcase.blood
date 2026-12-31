@@ -105,8 +105,10 @@ priv fn featured_art(m: Model, b: Browse, mut v: ui.View<Msg>, tile: Tile, width
     let inset: f32 = if framed { 3.0 } else { 0.0 }
     let w = width - inset * 2.0
     let h = height - inset * 2.0
+    let target = v.scope_id().child("preview")
+    let scale = lift(m, mut v, target, width)
     let frame = v.style(ui.Style {
-        radius: p.radius + inset, border: .Some(p.ink), border_w: if framed { 2.0 } else { 0.0 }
+        scale, anchor_y: 0.0, radius: p.radius + inset, border: .Some(p.ink), border_w: if framed { 2.0 } else { 0.0 }
     })
     v.row("preview", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(inset), style: frame }) { mut v =>
         preview_target(m, b, mut v, tile)
