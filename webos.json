@@ -1,0 +1,22 @@
+{
+  "packages": [
+    {
+      "id": "me.haahr.redtide",
+      "title": "Redtide",
+      "iconUri": "https://github.com/patrickhaahr/redtide/releases/download/v1.0.5/icon-192.png",
+      "manifest": {
+        "id": "me.haahr.redtide",
+        "version": "1.0.5",
+        "type": "web",
+        "title": "Redtide",
+        "appDescription": "Watch your Redtide library",
+        "iconUri": "https://github.com/patrickhaahr/redtide/releases/download/v1.0.5/icon-192.png",
+        "rootRequired": false,
+        "ipkUrl": "https://github.com/patrickhaahr/redtide/releases/download/v1.0.5/webos.ipk",
+        "ipkHash": {
+          "sha256": "7c89fc5bc9c6482bc56b230e99467dc71931af2b21bfab86f179313c932c0704"
+        }
+      }
+    }
+  ]
+}
