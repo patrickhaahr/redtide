@@ -174,7 +174,7 @@ priv fn close(mut m: Model, next: Status) {
 
 priv fn load(mut m: Model) {
     let .Watching(index) = m.session else { return }
-    m.controls = .Visible
+    if !(m.touch && m.fullscreen) { m.controls = .Visible }
     m.warning = ""
     m.countdown = 0
     m.epoch += 1
@@ -297,7 +297,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             if m.countdown == 0 { advance(mut m) }
         }
         .Fullscreen => if m.fullscreen_available && active(m.status) {
-            m.controls = .Visible
+            m.controls = if m.touch && !m.fullscreen { .Hidden } else { .Visible }
             m.outbox.push(.Fullscreen)
         }
         .ToggleControls => if m.fullscreen && active(m.status) {
