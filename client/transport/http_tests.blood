@@ -225,3 +225,108 @@ test "any set of saved profiles survives restart and loses only the active one o
         }
     }
 }
+
+test "normalize_origin enforces trusted canonical origins across every scheme, host, port and suffix combination" {
+    let prefixes = ["", "  ", "https://", "HTTPS://", "http://", "HTTP://", "ftp://"]
+    let hosts = ["library.test", "Media.Home.Test", "127.0.0.1", "192.168.1.5", "localhost", "-bad.test", "bad..test"]
+    let ports = ["", ":443", ":8787", ":65535", ":0", ":65536"]
+    let suffixes = ["", "/", "  ", "/  ", "//", "/api", "?x=1", "#frag"]
+    for prefix in prefixes {
+        for host in hosts {
+            for port in ports {
+                for suffix in suffixes {
+                    let raw = "$prefix$host$port$suffix"
+                    let got = normalize_origin(raw)
+                    let valid_dns = host == "library.test" || host == "Media.Home.Test"
+                    let valid_port = port != ":0" && port != ":65536"
+                    let valid_suffix = suffix == "" || suffix == "/" || suffix == "  " || suffix == "/  "
+                    let https_prefix = prefix == "" || prefix == "  " || prefix == "https://" || prefix == "HTTPS://"
+                    let http_prefix = prefix == "http://" || prefix == "HTTP://"
+                    let expect_ok = valid_port && valid_suffix && ((https_prefix && valid_dns) || (http_prefix && host == "127.0.0.1"))
+                    if expect_ok {
+                        let scheme = if http_prefix { "http" } else { "https" }
+                        let expected = "$scheme://${host.ascii_lower_str()}$port"
+                        assert got == expected
+                        assert checked_origin(got) == got
+                        assert normalize_origin(got) == got
+                    } else {
+                        assert got.is_empty()
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "saved server origins persist securely, update on correction and refuse tampered files" {
+    provide { std.sys.SystemFs } {
+        let temp = std.r#test.TempDir.new_in("/tmp", "redtide-origin")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path()
+        assert read_origin(dir).is_empty()
+        assert !write_origin(dir, "")
+        assert !write_origin(dir, "http://library.test")
+        assert !write_origin(dir, "https://library.test/api")
+        assert read_origin(dir).is_empty()
+        assert write_origin(dir, "https://first.home.test:8787")
+        assert read_origin(dir) == "https://first.home.test:8787"
+        assert std.sys.Fs.stat("$dir/origin")?.mode & 0o7777 == 0o600
+        assert write_origin(dir, "https://second.home.test")
+        assert read_origin(dir) == "https://second.home.test"
+        let target = "$dir/other"
+        {
+            let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(target), .CreateNew, 0o600)?
+            defer std.sys.Fs.close_quiet(move file)
+            std.sys.Fs.write_all(file, "https://other.test")?
+        }
+        std.sys.Fs.remove("$dir/origin")?
+        std.sys.Fs.symlink(target, "$dir/origin")?
+        assert read_origin(dir).is_empty()
+        std.sys.Fs.remove("$dir/origin")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(target), std.path.OsPath.from_str("$dir/origin"))?
+        assert read_origin(dir).is_empty()
+        std.sys.Fs.remove("$dir/origin")?
+        {
+            let readonly = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$dir/origin"), .CreateNew, 0o400)?
+            defer std.sys.Fs.close_quiet(move readonly)
+            std.sys.Fs.write_all(readonly, "https://readonly.test")?
+        }
+        assert read_origin(dir).is_empty()
+        std.sys.Fs.remove("$dir/origin")?
+        assert write_origin(dir, "https://third.test")
+        std.sys.write_text("$dir/origin", "https://third.test\n")?
+        assert read_origin(dir).is_empty()
+    }
+}
+
+test "probing a server distinguishes Redtide endpoints from non-Redtide and unreachable servers" {
+    provide { Live, tls.Disabled } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let origin = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let client = start(origin)
+        defer close(move client)
+        let deadline = std.sys.Clock.now() + 2000000000
+        let responses = [
+            ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"allow_signups\":false,\"profiles\":[]}", true)
+            ("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\nnot found", false)
+            ("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html></html>", false)
+            ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{}", false)
+        ]
+        for i in 0..responses.len() {
+            let (raw, expected) = responses[i]
+            assert probe(mut client, (i + 1).to_u32(), "Android")
+            {
+                let peer = next_request(listener, deadline)?
+                defer peer.close()
+                assert peer.read_line_str(4096, deadline)? == .Some("GET /api/signup HTTP/1.1")
+                while peer.read_line_str(4096, deadline)? is .Some(line) { if line.is_empty() { break } }
+                peer.write_all(raw, deadline)?
+            }
+            let result: Option<(u16, str)> = .None
+            while result.is_none() && std.sys.Clock.now() < deadline { result = poll_probe(mut client) }
+            let .Some((status, body)) = move result else { assert false; return }
+            assert app.valid_entrance(status, body) == expected
+        }
+    }
+}

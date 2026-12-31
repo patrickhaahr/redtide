@@ -1,0 +1,129 @@
+namespace app
+
+priv fn tap_control(mut w: ui.Scene<Msg>, mut m: Model, mut sh: ui.FakeShell, id: ui.Id) needs { std.r#test.Asserts } {
+    let .Some(box) = w.rect_of(id) else { assert false; return }
+    assert box.x >= 0.0 && box.y >= 0.0
+    assert box.x + box.w <= w.vp().w + 0.1 && box.y + box.h <= w.vp().h + 0.1
+    assert box.w >= 24.0 && box.h >= 24.0
+    let x = box.x + box.w * 0.5
+    let y = box.y + box.h * 0.5
+    w.input_with(mut m, .Down { x, y }, draw, on)
+    w.input_with(mut m, .Up { x, y }, draw, on)
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+}
+
+test "runtime server setup handles empty input, cancellation, rejection, connection and sign-in across phone sizes" {
+    for (width, height) in [(320.0f32, 212.0f32), (320.0, 480.0), (390.0, 844.0), (844.0, 196.0), (844.0, 390.0)] {
+        let m = start_configurable("")
+        m.device = "Android"
+        m.touch = true
+        assert m.outbox.is_empty() && pending_server(m).is_none()
+        assert announcement(m) == "Connect to your server"
+        let w = ui.Scene.open<Msg>(128, width, height)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let root = ui.key("home").child("welcome")
+        let form = root.child("server")
+        let address = form.child("fields").child("address")
+        let connect = if height < COMPACT_LOGIN { form.child("connect") } else { form.child("actions").child("connect") }
+        assert w.rect_of(root.child("identity").child("back")).is_none()
+        tap_control(mut w, mut m, mut sh, connect)
+        assert pending_server(m).is_none() && announcement(m) == "Enter your server address."
+        w.input_with(mut m, .Focus { id: address }, draw, on)
+        w.input_with(mut m, .Commit { text: "bad.example.net" }, draw, on)
+        w.input_with(mut m, .Key { key: .Enter }, draw, on)
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let .Some((first_id, first_addr)) = pending_server(m) else { assert false; return }
+        assert first_addr == "bad.example.net" && announcement(m) == "Connecting to server…"
+        tap_control(mut w, mut m, mut sh, form.child("cancel"))
+        assert pending_server(m).is_none() && m.server.draft == "bad.example.net"
+        server_connected(mut m, first_id, "https://bad.example.net")
+        assert m.session is .Server(.Editing) && m.outbox.is_empty()
+        send(mut m, .ConnectServer)
+        let .Some((second_id, _)) = pending_server(m) else { assert false; return }
+        server_rejected(mut m, second_id, "Cannot reach that server. Check the address and try again.")
+        assert pending_server(m).is_none() && announcement(m) == "Cannot reach that server. Check the address and try again."
+        assert m.server.draft == "bad.example.net"
+        send(mut m, .ServerAddress("media.example.net:8787"))
+        send(mut m, .ConnectServer)
+        let .Some((third_id, third_addr)) = pending_server(m) else { assert false; return }
+        assert third_addr == "media.example.net:8787"
+        server_connected(mut m, third_id, "https://media.example.net:8787")
+        assert pending_server(m).is_none() && m.server.origin == "https://media.example.net:8787"
+        assert m.outbox.len() == 1 && m.outbox[0] is .Request { purpose: .Library, path: "/api/library", .. }
+        let .Request { id: lib_id, .. } = m.outbox[0] else { assert false; return }
+        response(mut m, lib_id, 401, "")
+        assert m.session is .SignIn && m.server.configurable && m.server.origin == "https://media.example.net:8787"
+        w.invalidate()
+        let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+        assert w.rect_of(root.child("source").child("server")).is_some()
+    }
+}
+
+test "changing server can be opened and cancelled from every screen, clears prior account on switch, and stays absent on fixed builds" {
+    let fixed = start(false)
+    let w = ui.Scene.open<Msg>(128, 390.0, 844.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(fixed, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(ui.key("home").child("welcome").child("source").child("server")).is_none()
+    send(mut fixed, .OpenServer)
+    assert fixed.session is .SignIn
+
+    let m = start_configurable("https://first.example.net")
+    m.device = "Android"
+    m.touch = true
+    m.logo = ui.ImageId { raw: 7 }
+    assert m.outbox.len() == 1 && m.outbox[0] is .Request { id: 1, purpose: .Library, .. }
+    response(mut m, 1, 0, "")
+    assert m.session is .Unavailable
+    w.invalidate()
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    tap_control(mut w, mut m, mut sh, ui.key("home").child("library").child("empty-${m.browse.filter}").child("server"))
+    assert m.session is .Server(.Editing) && m.server.draft == "https://first.example.net"
+    tap_control(mut w, mut m, mut sh, ui.key("home").child("welcome").child("server").child("actions").child("cancel"))
+    assert m.session is .Unavailable
+
+    send(mut m, .Refresh)
+    let .Request { id: retry_id, .. } = m.outbox[m.outbox.len() - 1] else { assert false; return }
+    response(mut m, retry_id, 401, "")
+    assert m.session is .SignIn
+    w.invalidate()
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    tap_control(mut w, mut m, mut sh, ui.key("home").child("welcome").child("source").child("server"))
+    assert m.session is .Server(.Editing)
+    send(mut m, .Back)
+    assert m.session is .SignIn
+
+    send(mut m, .Username("Ava"))
+    send(mut m, .Password(ui.FieldChange { operation: .Type, selection: .{}, text: "secret" }))
+    send(mut m, .Login)
+    let .Request { id: login_id, .. } = m.outbox[m.outbox.len() - 1] else { assert false; return }
+    response(mut m, login_id, 204, "")
+    let .Request { id: load_id, .. } = m.outbox[m.outbox.len() - 1] else { assert false; return }
+    response(mut m, load_id, 200, std.json.encode(protocol.Library {
+        username: "Ava", admin: false, items: [protocol.Video { id: 1, title: "Orbit", position_ms: 5000 }]
+    }))
+    assert m.session is .Library
+    send(mut m, .Settings)
+    let .Request { id: settings_id, .. } = m.outbox[m.outbox.len() - 1] else { assert false; return }
+    response(mut m, settings_id, 200, std.json.encode(protocol.Settings { username: "Ava", admin: false, users: [], devices: [] }))
+    w.invalidate()
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(ui.key("home").child("settings").child("sections").child("Account").child("server").child("change")).is_some()
+    send(mut m, .OpenServer)
+    assert m.session is .Server(.Editing)
+    response(mut m, settings_id, 401, "")
+    assert m.session is .Server(.Editing)
+    send(mut m, .Back)
+    assert m.session is .Settings
+    send(mut m, .OpenServer)
+    send(mut m, .ServerAddress("https://second.example.net"))
+    send(mut m, .ConnectServer)
+    let .Some((switch_id, _)) = pending_server(m) else { assert false; return }
+    server_connected(mut m, switch_id, "https://second.example.net")
+    assert m.session is .Fetching { .. }
+    assert m.library.username.is_empty() && m.library.items.is_empty() && m.settings.data.is_none()
+    assert m.device == "Android" && m.touch && m.logo.raw == 7 && m.server.origin == "https://second.example.net"
+}
