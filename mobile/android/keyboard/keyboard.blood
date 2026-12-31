@@ -134,7 +134,7 @@ pub fn route(mut keys: Keyboard, mut scroll: Scroll, mut w: ui.Scene<app.Msg>, m
     event: ui.engine.HostEvent, reduced: bool = false) {
     let pref: ui.MotionPref = if reduced { .Reduced } else { .Full }
     if w.motion.pref != pref { w.prefer(pref); w.invalidate() }
-    let ev = scroll_event(mut scroll, w, event, reduced) ?? return
+    let ev = scroll_event(mut scroll, mut w, mut model, event, reduced) ?? return
     let before = keys
     let focus = w.focused()
     match move touch(mut keys, w, ev) {

@@ -182,5 +182,5 @@ priv fn mark(mut m: Model, index: u64) {
     m.library.items[index].watched = !m.library.items[index].watched
     m.library.items[index].position_ms = 0
     save(mut m, index, false)
-    update_tiles(mut m.browse, m.library.items)
+    refresh_tiles(mut m)
 }

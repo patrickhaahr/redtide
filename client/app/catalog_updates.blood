@@ -10,5 +10,5 @@ pub fn catalog_updated(mut m: Model, id: i64, artwork: bool, apply: (mut protoco
         }
     }
     if artwork { update_poster(mut m, index) }
-    update_tiles(mut m.browse, m.library.items)
+    refresh_tiles(mut m)
 }

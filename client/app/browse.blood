@@ -105,8 +105,9 @@ priv fn list_key(b: Browse) -> str {
 }
 
 pub fn load_more(mut m: Model, mut scene: ui.Scene<Msg>, root: ui.Id = ui.Id.root()) -> bool {
-    if !can_browse(m) || !(m.posters.phase is .Closed) || genre_rows(m.browse) || loaded_tiles(m.browse) == m.browse.tiles.len() { return false }
-    let list = root.child(m.viewer_root).child("library").child(list_key(m.browse))
+    if !can_browse(m) || !(m.pager is .Still) || !(m.posters.phase is .Closed) || genre_rows(m.browse) || loaded_tiles(m.browse) == m.browse.tiles.len() { return false }
+    let library = root.child(m.viewer_root).child("library")
+    let list = if m.browse.location is .Library { library.child("pages").child(list_key(m.browse)) } else { library.child(list_key(m.browse)) }
     let area = scene.rect_of(list) ?? return false
     let range = scene.scroll_range(area.x + area.w * 0.5, area.y + area.h * 0.5) ?? return false
     if range.key != list.bits || range.most - scene.scroll_of(list) > area.h * 2.0 { return false }

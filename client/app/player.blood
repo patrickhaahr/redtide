@@ -123,6 +123,7 @@ pub struct Model {
     pub fullscreen: bool = false
     viewer_root: str = "home"
     browse: Browse = Browse {}
+    pager: Pager = .Still
     session: Session
     saves: Vec<Checkpoint> = []
     reported_playing: bool = false
@@ -255,6 +256,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             _ => {}
         }
         .Header { action, .. } => if can_browse(m) {
+            m.pager = .Still
             match action {
                 .Search => m.browse.header = .Search
                 .Clear => navigate(mut m.browse, m.library.items, .Search(""))
@@ -262,6 +264,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             }
         }
         .Home | .Search(_) | .Filter(_) | .Series(_) | .Season(_) | .Genre(_) | .Genres(_) | .Views | .Detail(_) | .Shelf { .. } => if can_browse(m) {
+            m.pager = .Still
             navigate(mut m.browse, m.library.items, msg)
         }
         .Settings => if can_browse(m) || m.session is .Unavailable {
@@ -313,7 +316,10 @@ priv fn transition(mut m: Model, msg: Msg) {
         .Escape | .Back if m.session is .SignIn && m.signup is .Creating => transition(mut m, .SwitchAuth)
         .Escape | .Back if local(m) && m.session is .Settings => leave_folders(mut m)
         .Back if m.session is .Settings => manage(mut m, .Back)
-        .Back if can_browse(m) => navigate(mut m.browse, m.library.items, msg)
+        .Back if can_browse(m) => {
+            m.pager = .Still
+            navigate(mut m.browse, m.library.items, msg)
+        }
         .Escape if !(m.menu is .Closed) => m.menu = .Closed
         .Escape if m.fullscreen => m.outbox.push(.Fullscreen)
         .Escape | .Back => {
@@ -321,7 +327,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             close(mut m, .Idle)
             if m.session is .Watching(_) {
                 return_to_library(mut m)
-                update_tiles(mut m.browse, m.library.items)
+                refresh_tiles(mut m)
             }
         }
         .Timeout(epoch) => {

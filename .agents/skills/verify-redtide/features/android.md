@@ -30,7 +30,13 @@ Use the bound `gesture path` command for a swipe that slows down. Keep x at 290 
 
 Repeat with a final (480, 1460) sample and a 480 ms duration. The immediate release should travel visibly farther. The held drag should stop at 270 px. Check a deliberate reversal and both ends of the page. Tap during a glide to stop it, then tap again to open the movie. Check that horizontal seeking still works.
 
-Run these checks on the APK after a Blood upgrade. The scene tests supply the release event themselves. Blood 0.0.28's NativeActivity filters out finger-up after vertical drags, so the build removes that filter from the staging copy. Drop the build adjustment once the pinned host forwards drag releases. The host currently passes a constant false for reduced motion.
+Run these checks on the APK after a Blood upgrade. The scene tests supply the release event themselves. Blood 0.0.28's NativeActivity drops finger-up after a drag and all sideways movement. The build applies `mobile/android/native_activity.patch` to the staging copy to forward both, and fails if the patch no longer fits. Drop the patch once the pinned host forwards them. The host currently passes a constant false for reduced motion.
+
+## Page swiping
+
+Home, Movies, Shows and Continue sit side by side in that order. `client/app/pager.blood` draws the neighbouring page and `mobile/android/keyboard/scroll.blood` tracks the finger. Start on Home and record `gesture pan 850 1700 -650 20 250` three times, then once more on Continue. Expect one page per swipe, both pages moving together in the recording, and a spring back at the end. Return with `gesture pan 230 1700 650 0 250`. A slow `gesture pan 500 1700 -250 0 900` should spring back. Reverse a swipe before lifting and expect the original page. Touch a moving page to stop it and check that no title opens.
+
+A sideways swipe on the featured Home cover changes the title. Search, title pages, settings and the player do not change page. Check that vertical scrolling and horizontal seeking still work.
 
 ## Thumbnail reuse
 

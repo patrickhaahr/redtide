@@ -162,6 +162,7 @@ priv fn clear_session(mut m: Model, notice: str) {
     m.username = ""
     m.password.set("")
     m.browse = Browse {}
+    m.pager = .Still
     m.library = protocol.Library { username: "", items: [] }
     m.library_stale = false
     m.position_ms = 0
@@ -202,7 +203,7 @@ priv fn install_library(mut m: Model, move library: protocol.Library) {
     m.posters = PosterEditor {}
     m.tracks = .Closed
     reset_art(mut m)
-    update_tiles(mut m.browse, m.library.items)
+    refresh_tiles(mut m)
 }
 
 pub fn response(mut m: Model, id: u32, status: u16, body: str) {

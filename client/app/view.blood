@@ -106,14 +106,7 @@ pub fn announcement(m: Model) -> str {
         .Library if m.tracks is .Open { .. } => "Choose a track"
         .Library if m.library.items.is_empty() && m.library.indexing => "Still scanning. Select Refresh for updates."
         .Library if m.library.items.is_empty() => "Add videos to the server folder, then select Refresh."
-        .Library if m.browse.tiles.is_empty() => {
-            if !m.browse.query.is_empty() { return "No matching titles" }
-            match m.browse.filter {
-                .Movies => "No movies in this library"
-                .Shows => "No shows in this library"
-                _ => "Nothing to continue yet"
-            }
-        }
+        .Library if m.browse.tiles.is_empty() => empty_text(m.browse)
         .Library => match m.browse.location {
             .Detail { index, .. } => m.library.items[index].title.clone()
             .Series { index, .. } => "${m.library.items[index].series}, ${season_name(m.library.items[index])}"
@@ -137,9 +130,18 @@ pub fn announcement(m: Model) -> str {
     }
 }
 
-priv fn notice(m: Model, mut v: ui.View<Msg>) {
+priv fn empty_text(b: Browse) -> str {
+    if !b.query.is_empty() { return "No matching titles" }
+    match b.filter {
+        .Movies => "No movies in this library"
+        .Shows => "No shows in this library"
+        _ => "Nothing to continue yet"
+    }
+}
+
+priv fn notice(mut v: ui.View<Msg>, text: str) {
     let p = palette()
-    v.text_box("notice", announcement(m), .Fill, .Hug, v.style(ui.Style {
+    v.text_box("notice", text, .Fill, .Hug, v.style(ui.Style {
         font: ui.Font.aligned(16.0, ui.FACE_MEDIUM, .Center), color: .Some(p.muted)
     }))
     v.describe_live_polite()
@@ -191,7 +193,7 @@ priv fn player_warning(m: Model, mut v: ui.View<Msg>, width: f32) -> f32 {
 priv fn finished(m: Model, mut v: ui.View<Msg>) {
     let p = palette()
     let .Some(index) = next_episode(m) else {
-        notice(m, mut v)
+        notice(mut v, announcement(m))
         button(p, mut v, "replay", "Replay", 132.0, .Toggle, true)
         return
     }
@@ -218,7 +220,7 @@ priv fn prompt(m: Model, mut v: ui.View<Msg>) {
     v.col("prompt", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 20.0 }) { mut v =>
         match m.status {
             .Failed => {
-                notice(m, mut v)
+                notice(mut v, announcement(m))
                 button(p, mut v, "retry", "Retry", 132.0, .Toggle, true)
             }
             .Ended => finished(m, mut v)
@@ -258,7 +260,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 .Setup(phase) => lookup_setup(m, mut v, phase)
                 .Library if first_local => welcome(m, mut v, width, height)
                 .Scanning(_) | .Fetching { .. } if !local(m) => library_skeleton(m, mut v, width, pad)
-                _ => notice(m, mut v)
+                _ => notice(mut v, announcement(m))
             }
         }
         return

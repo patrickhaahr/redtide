@@ -169,7 +169,7 @@ priv fn folder_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
         }
         match m.folders.screen {
             .Reading(_) => skeleton_rows(mut v, w)
-            .Saving { .. } => notice(m, mut v)
+            .Saving { .. } => notice(mut v, announcement(m))
             .Picker => folder_picker(m, mut v, w, height)
             .Confirm(i) => remove_folder(mut v, m.folders.roots[i], w)
             .Overview => folder_list(m, mut v, w)

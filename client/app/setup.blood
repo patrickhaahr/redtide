@@ -61,7 +61,7 @@ priv fn setup_copy(m: Model, mut v: ui.View<Msg>, width: f32, compact: bool) {
 }
 
 priv fn lookup_setup(m: Model, mut v: ui.View<Msg>, phase: Setup) {
-    if phase is .Saving { .. } { notice(m, mut v); return }
+    if phase is .Saving { .. } { notice(mut v, announcement(m)); return }
     let p = palette()
     let w = v.width()
     let h = v.height()

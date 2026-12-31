@@ -52,12 +52,12 @@ test "featured picks stay put after scrolling down Home and restart on returning
     drag(mut s, -16)
     input(mut s, ui.engine.EV_TICK, 200)
     input(mut s, ui.engine.EV_UP, 1, 112, 422)
-    assert s.w.scroll_of(library.child("home")) > 0.0 && s.scroll is .Idle
+    assert s.w.scroll_of(library.child("pages").child("home")) > 0.0 && s.scroll is .Idle
     assert rotate_feature(mut s.model, mut s.w, due, s.scroll, false).is_none()
     drag(mut s, 16)
     input(mut s, ui.engine.EV_TICK, 200)
     input(mut s, ui.engine.EV_UP, 1, 112, 678)
-    assert s.w.scroll_of(library.child("home")) == 0.0
+    assert s.w.scroll_of(library.child("pages").child("home")) == 0.0
     let .Some(later) = rotate_feature(mut s.model, mut s.w, due, s.scroll, false) else { assert false; return }
     assert later > due
     input(mut s, ui.engine.EV_TICK, 1, 0, 0, true)

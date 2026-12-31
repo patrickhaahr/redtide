@@ -134,7 +134,7 @@ priv fn track_dialog(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
             if m.tracks is .Open { .. } {
                 track_menu(m, mut v, content, if captions { m.info.subtitles } else { m.info.audio }, captions)
             } else if m.tracks is .Loading { .. } { skeleton_rows(mut v, content) }
-            else { notice(m, mut v) }
+            else { notice(mut v, announcement(m)) }
         }
     }
 }

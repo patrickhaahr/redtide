@@ -115,7 +115,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         }
     } }
     let flags = s.surface.requests(0, false)
-    if s.scroll is .Gliding { .. } || network.pending(s.client) || playback.pending(s.player) || art.pending(s.cache) || !s.model.outbox.is_empty() {
+    if keyboard.moving(s.scroll) || network.pending(s.client) || playback.pending(s.player) || art.pending(s.cache) || !s.model.outbox.is_empty() {
         flags | ui.android.REQ_WANTS_FRAME
     } else if rotation is .Some(due) {
         if flags & ui.android.REQ_WANTS_FRAME == 0 { s.idle_until_ns = due }

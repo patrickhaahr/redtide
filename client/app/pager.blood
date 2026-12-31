@@ -1,0 +1,104 @@
+namespace app
+
+enum Pager {
+    Still
+    Between { shift: f32, beside: Option<Browse> }
+}
+
+priv fn neighbour(filter: Filter, shift: f32) -> Option<Filter> {
+    match filter {
+        .All => if shift < 0.0 { .Some(.Movies) } else { .None }
+        .Movies => .Some(if shift < 0.0 { .Shows } else { .All })
+        .Shows => .Some(if shift < 0.0 { .Continue } else { .Movies })
+        .Continue => if shift > 0.0 { .Some(.Shows) } else { .None }
+    }
+}
+
+priv fn paging(m: Model) -> bool {
+    can_browse(m) && !m.library.items.is_empty() && m.posters.phase is .Closed && !dialog_open(m)
+        && m.browse.location is .Library && m.browse.header is .Closed && m.browse.query.trim().is_empty()
+}
+
+pub fn page_shift(m: Model) -> f32 {
+    if m.pager is .Between { shift, .. } { shift } else { 0.0 }
+}
+
+pub fn page_pitch(m: Model, scene: ui.Scene<Msg>, root: ui.Id, y: f32) -> f32 {
+    if !paging(m) { return 0.0 }
+    let library = root.child(m.viewer_root).child("library")
+    let pages = scene.rect_of(library.child("pages")) ?? return 0.0
+    let frame = scene.rect_of(library) ?? return 0.0
+    if y < pages.y || y > pages.y + pages.h { 0.0 } else { frame.w }
+}
+
+pub fn drag_page(mut m: Model, delta: f32, pitch: f32) {
+    if !paging(m) || pitch <= 0.0 {
+        m.pager = .Still
+        return
+    }
+    let from = page_shift(m)
+    let to = std.num.clamp(from + delta, -pitch, pitch)
+    if neighbour(m.browse.filter, to) is .Some(filter) {
+        if m.pager is .Between { beside: .Some(b), .. } && b.filter == filter {
+            place_page(mut m, to)
+            return
+        }
+        let next = m.browse.clone()
+        navigate(mut next, m.library.items, .Filter(filter))
+        m.pager = .Between { shift: to, beside: .Some(move next) }
+    } else {
+        let room = std.num.max(0.0, 1.0 - from.abs() / (pitch * 0.35))
+        let eased = if from * delta < 0.0 { to } else { from + delta * 0.5 * room }
+        m.pager = .Between { shift: eased, beside: .None }
+    }
+}
+
+pub fn place_page(mut m: Model, to: f32) {
+    let was = std.mem.replace(mut m.pager, .Still)
+    if move was is .Between { beside, .. } && to != 0.0 { m.pager = .Between { shift: to, beside: move beside } }
+}
+
+pub fn turn_page(mut m: Model, pitch: f32) {
+    if m.pager is .Between { beside: .None, .. } { return }
+    let was = std.mem.replace(mut m.pager, .Still)
+    if move was is .Between { shift, beside: .Some(next) } {
+        let old = std.mem.replace(mut m.browse, move next)
+        m.pager = .Between { shift: if shift < 0.0 { shift + pitch } else { shift - pitch }, beside: .Some(move old) }
+    }
+}
+
+priv fn refresh_tiles(mut m: Model) {
+    m.pager = .Still
+    update_tiles(mut m.browse, m.library.items)
+}
+
+priv fn page(m: Model, b: Browse, mut v: ui.View<Msg>, content: f32) {
+    if b.tiles.is_empty() {
+        empty_library(m, b, mut v, content)
+    } else if home_screen(b) {
+        v.scroll("home", ui.Box { w: .Fixed(content), h: .Fill, gap: if content >= 700.0 { 24.0 } else { 16.0 } }) { mut v =>
+            showcase(m, b, mut v, content)
+        }
+    } else { grid(m, b, mut v, content) }
+}
+
+priv fn pages(m: Model, mut v: ui.View<Msg>, content: f32, pitch: f32) {
+    v.row("pages", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+        let .Between { shift, beside } = m.pager else {
+            page(m, m.browse, mut v, content)
+            return
+        }
+        let skew = shift * 2.0 + if beside.is_none() { 0.0 } else if shift < 0.0 { pitch } else { -pitch }
+        if skew > 0.0 { v.spacer("before", .Fixed(skew), .Fill) }
+        if beside is .Some(b) && shift > 0.0 {
+            page(m, b, mut v, content)
+            v.spacer("between", .Fixed(pitch - content), .Fill)
+        }
+        page(m, m.browse, mut v, content)
+        if beside is .Some(b) && shift < 0.0 {
+            v.spacer("between", .Fixed(pitch - content), .Fill)
+            page(m, b, mut v, content)
+        }
+        if skew < 0.0 { v.spacer("after", .Fixed(-skew), .Fill) }
+    }
+}

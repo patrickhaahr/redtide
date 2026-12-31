@@ -185,19 +185,19 @@ priv fn library_header(m: Model, mut v: ui.View<Msg>, content: f32, available: b
     }
 }
 
-priv fn empty_library(m: Model, mut v: ui.View<Msg>) {
+priv fn empty_library(m: Model, b: Browse, mut v: ui.View<Msg>, content: f32) {
     let p = palette()
-    v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
+    v.col("empty-${b.filter}", ui.Box { w: .Fixed(content), h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
         if m.session is .Unavailable {
             v.text("offline", "Library offline", label(mut v, 22.0, ui.FACE_BOLD, p.ink))
             v.describe_heading()
             if m.desktop == .Some(.Server) { button(p, mut v, "local", "Local folders", 140.0, .SwitchSource, false) }
         }
-        notice(m, mut v)
+        notice(mut v, if b.filter == m.browse.filter { announcement(m) } else { empty_text(b) })
         if m.session is .Unavailable || m.library.items.is_empty() {
             button(p, mut v, "retry", if m.session is .Unavailable { "Retry" } else { "Refresh" }, 132.0, .Refresh, true)
             if m.session is .Unavailable && !local(m) { button(p, mut v, "logout", "Sign out", 132.0, .Logout, false) }
-        } else if !(m.browse.filter is .All) {
+        } else if !(b.filter is .All) {
             button(p, mut v, "all", "Show all", 124.0, .Filter(.All), false)
         } else {
             button(p, mut v, "clear", "Clear search", 142.0, .Search(""), false)
@@ -219,19 +219,15 @@ priv fn catalog(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
     v.col("library", ui.Box { h: .Fill, pad: ui.Insets.xy((width - content) * 0.5, inset), gap }) { mut v =>
         library_header(m, mut v, content, available)
         if !search_escapes(m.browse) && !home_screen(m.browse) { v.key(.Escape, ui.Mods {}, .Back) }
-        if !available || m.browse.tiles.is_empty() {
-            empty_library(m, mut v)
+        if !available {
+            empty_library(m, m.browse, mut v, content)
             return
         }
         match m.browse.location {
-            .Library if home_screen(m.browse) => {
-                if m.browse.header is .Closed { feature_keys(m.browse, mut v) }
-                v.scroll("home", ui.Box { h: .Fill, gap: if roomy { 24.0 } else { 16.0 } }) { mut v =>
-                    showcase(m, mut v, content)
-                }
-                return
+            .Library => {
+                if home_screen(m.browse) && m.browse.header is .Closed { feature_keys(m.browse, mut v) }
+                pages(m, mut v, content, width)
             }
-            .Library => grid(m, mut v, content)
             .Detail { index, .. } => {
                 v.scroll("detail-$index", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
                     feature(m, mut v, Tile { index }, content)

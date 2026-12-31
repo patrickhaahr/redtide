@@ -1,11 +1,44 @@
 namespace keyboard
 
 @derive(Copy)
+struct Pace {
+    last: u64
+    speed: f32 = 0.0
+    pending: f32 = 0.0
+    reversed: f32 = 0.0
+}
+
+@derive(Copy)
 pub enum Scroll {
     Idle
-    Pressed { id: ui.Id, since: u64, caught: bool }
-    Dragging { id: ui.Id, last: u64, speed: f32, pending: f32, reversed: f32 }
+    Pressed { id: ui.Id, since: u64, caught: bool, pitch: f32 }
+    Lifted { id: ui.Id, since: u64, pitch: f32 }
+    Dragging { id: ui.Id, pace: Pace }
     Gliding { id: ui.Id, start: u64, origin: f32, distance: f32, duration: f32 }
+    Paging { pace: Pace, pitch: f32 }
+    Settling { start: u64, origin: f32, speed: f32, pitch: f32 }
+}
+
+pub fn moving(scroll: Scroll) -> bool {
+    scroll is .Lifted { .. } | .Gliding { .. } | .Settling { .. }
+}
+
+priv fn Pace.add(mut p: Pace, moved: f32, now: u64) {
+    let dt = now.saturating_sub(p.last).to_f32() * 1.0e-9
+    let delta = p.pending + moved
+    if dt < 0.004 || delta.abs() < 1.0 {
+        p.pending = delta
+        return
+    }
+    let sample = std.num.clamp(delta / dt, -4000.0, 4000.0)
+    let back = if p.speed * delta < 0.0 { p.reversed + delta.abs() } else { 0.0 }
+    let reset = p.speed == 0.0 || dt > 0.05 || back > 7.0
+    let next = if reset { sample } else { p.speed + (sample - p.speed) * dt / (dt + 0.056) }
+    p = Pace { last: now, speed: next, reversed: if next * p.speed > 0.0 { back } else { 0.0 } }
+}
+
+priv fn Pace.lift(p: Pace, now: u64) -> f32 {
+    if p.reversed < 4.0 && now.saturating_sub(p.last) <= 50000000 { p.speed } else { 0.0 }
 }
 
 priv fn release(w: ui.Scene<app.Msg>, id: ui.Id, speed: f32, now: u64) -> Scroll {
@@ -14,62 +47,128 @@ priv fn release(w: ui.Scene<app.Msg>, id: ui.Id, speed: f32, now: u64) -> Scroll
     .Gliding { id, start: now, origin: w.scroll_of(id), distance: speed * duration / 3.0, duration }
 }
 
-fn scroll_event(mut scroll: Scroll, w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent, reduced: bool) -> Option<ui.engine.HostEvent> {
+priv const PAGE_STIFFNESS: f32 = 15.0
+
+priv fn settle(mut model: app.Model, pitch: f32, speed: f32, now: u64, reduced: bool) -> Scroll {
+    let shift = app.page_shift(model)
+    let onward = if speed.abs() >= 300.0 { speed * shift > 0.0 } else { shift.abs() > pitch * 0.5 }
+    if onward { app.turn_page(mut model, pitch) }
+    let origin = app.page_shift(model)
+    if origin == 0.0 || reduced {
+        app.place_page(mut model, 0.0)
+        return .Idle
+    }
+    let limit = -PAGE_STIFFNESS * origin
+    let start = std.num.clamp(speed, std.num.min(0.0, limit), std.num.max(0.0, limit))
+    .Settling { start: now, origin, speed: start, pitch }
+}
+
+priv fn rest(mut model: app.Model, pitch: f32, now: u64, reduced: bool) -> Scroll {
+    if app.page_shift(model) == 0.0 { .Idle } else { settle(mut model, pitch, 0.0, now, reduced) }
+}
+
+fn scroll_event(mut scroll: Scroll, mut w: ui.Scene<app.Msg>, mut model: app.Model, ev: ui.engine.HostEvent, reduced: bool) -> Option<ui.engine.HostEvent> {
     let now = ev.t_ns
+    let still = reduced || !(w.motion.pref is .Full)
+    let before = app.page_shift(model)
+    let previous = scroll
+    let next: Option<ui.engine.HostEvent> = .Some(ev)
     if ev.kind == ui.engine.EV_DOWN {
-        let previous = scroll
-        scroll = .Idle
-        if w.scroll_range(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0) is .Some(range) && range.most > 0.0 {
-            let id = ui.Id { bits: range.key }
-            let caught = previous is .Gliding { id: old, .. } && old == id
-            scroll = .Pressed { id, since: now, caught }
-            if caught { return .Some(ui.engine.HostEvent { kind: ui.engine.EV_MOVE, ..ev }) }
-        }
+        let x = ev.a.to_f32() / 16.0
+        let y = ev.b.to_f32() / 16.0
+        let id = if w.scroll_range(x, y) is .Some(range) && range.most > 0.0 { ui.Id { bits: range.key } } else { ui.Id.none() }
+        let pitch = app.page_pitch(model, w, ui.key("android"), y)
+        let caught = before != 0.0 || (previous is .Gliding { id: old, .. } && old == id)
+        scroll = .Pressed { id, since: now, caught, pitch }
+        if caught { next = .Some(ui.engine.HostEvent { kind: ui.engine.EV_MOVE, ..ev }) }
     } else if ev.kind == ui.engine.EV_BLUR {
-        if scroll is .Pressed { id, since, .. } && (ev.a != 0 || ev.b != 0) {
-            scroll = .Dragging { id, last: since, speed: 0.0, pending: 0.0, reversed: 0.0 }
-        } else { scroll = .Idle }
+        if ev.a == 0 && ev.b == 0 {
+            app.place_page(mut model, 0.0)
+            scroll = .Idle
+        } else if previous is .Pressed { id, since, pitch, .. } {
+            scroll = .Lifted { id, since, pitch }
+        } else {
+            scroll = rest(mut model, page_width(previous), now, still)
+        }
     } else if ev.kind == ui.engine.EV_SCROLL {
-        if scroll is .Dragging { id, last, speed, pending, reversed } {
-            let dt = now.saturating_sub(last).to_f32() * 1.0e-9
-            let delta = pending - ev.b.to_f32() / 16.0
-            if dt < 0.004 || delta.abs() < 1.0 {
-                scroll = .Dragging { id, last, speed, pending: delta, reversed }
+        let a = ev.a.to_f32() / 16.0
+        let b = ev.b.to_f32() / 16.0
+        if previous is .Lifted { id, since, pitch } {
+            let sideways = pitch > 0.0 && (before != 0.0 || a.abs() > b.abs())
+            scroll = if sideways { .Paging { pace: Pace { last: since }, pitch } }
+                else if id.is_none() { .Idle } else { .Dragging { id, pace: Pace { last: since } } }
+        }
+        if scroll is .Paging { pace, pitch } {
+            app.drag_page(mut model, a, pitch)
+            let moved = pace
+            moved.add(a, now)
+            scroll = .Paging { pace: moved, pitch }
+            next = .None
+        } else {
+            next = .Some(ui.engine.HostEvent { a: 0, ..ev })
+            if scroll is .Dragging { id, pace } {
+                let moved = pace
+                moved.add(-b, now)
+                scroll = .Dragging { id, pace: moved }
             } else {
-                let sample = std.num.clamp(delta / dt, -4000.0, 4000.0)
-                let back = if speed * delta < 0.0 { reversed + delta.abs() } else { 0.0 }
-                let reset = speed == 0.0 || dt > 0.05 || back > 7.0
-                let next = if reset { sample } else { speed + (sample - speed) * dt / (dt + 0.056) }
-                scroll = .Dragging { id, last: now, speed: next, pending: 0.0, reversed: if next * speed > 0.0 { back } else { 0.0 } }
+                app.place_page(mut model, 0.0)
+                scroll = .Idle
             }
-        } else { scroll = .Idle }
+        }
     } else if ev.kind == ui.engine.EV_UP {
-        let previous = scroll
-        scroll = .Idle
-        if previous is .Dragging { id, last, speed, reversed, .. } {
-            if !reduced && w.motion.pref is .Full && reversed < 4.0 && now.saturating_sub(last) <= 50000000 {
-                scroll = release(w, id, speed, now)
+        scroll = rest(mut model, page_width(previous), now, still)
+        match previous {
+            .Dragging { id, pace } => {
+                if !still { scroll = release(w, id, pace.lift(now), now) }
+                return .None
             }
-            return .None
+            .Paging { pace, pitch } => {
+                scroll = settle(mut model, pitch, pace.lift(now), now, still)
+                next = .None
+            }
+            .Pressed { caught: true, .. } => next = .None
+            _ => {}
         }
-        if previous is .Pressed { caught: true, .. } { return .None }
     } else if ev.kind == ui.engine.EV_TICK {
-        let .Gliding { id, start, origin, distance, duration } = scroll else { return .Some(ev) }
-        let .Some(range) = w.scroll_range(w.eph.pointer_x, w.eph.pointer_y) else { scroll = .Idle; return .Some(ev) }
-        if reduced || !(w.motion.pref is .Full) || range.key != id.bits { scroll = .Idle; return .Some(ev) }
-        let elapsed = now.saturating_sub(start).to_f32() * 1.0e-9
-        let left = std.num.max(0.0, 1.0 - elapsed / duration)
-        let remaining = distance * left * left * left
-        let target = origin + distance
-        let next = if remaining.abs() < 0.5 / 16.0 { target } else { target - remaining }
-        if next == target || next <= 0.0 || next >= range.most { scroll = .Idle }
-        let b = std.f32.round((w.scroll_of(id) - next) * 16.0).to_i32()
-        if b != 0 {
-            let mods = ui.engine.pack_wheel_mods(ui.Mods {}, .None, .Changed, true)
-            return .Some(ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods, a: 0, b, t_ns: now })
+        match previous {
+            .Lifted { pitch, .. } => scroll = rest(mut model, pitch, now, still)
+            .Settling { start, origin, speed, .. } => {
+                let t = now.saturating_sub(start).to_f32() * 1.0e-9
+                let shift = (origin + (speed + PAGE_STIFFNESS * origin) * t) * std.f32.exp(-PAGE_STIFFNESS * t)
+                let done = still || shift.abs() < 0.5
+                app.place_page(mut model, if done { 0.0 } else { shift })
+                if done { scroll = .Idle }
+            }
+            .Gliding { .. } => return glide(mut scroll, w, ev, still)
+            _ => {}
         }
-    } else if ev.kind != ui.engine.EV_MOVE || scroll is .Gliding { .. } {
+    } else if ev.kind != ui.engine.EV_MOVE || moving(previous) {
+        app.place_page(mut model, 0.0)
         scroll = .Idle
     }
-    .Some(ev)
+    if app.page_shift(model) != before { w.invalidate() }
+    next
+}
+
+priv fn page_width(scroll: Scroll) -> f32 {
+    match scroll {
+        .Pressed { pitch, .. } | .Lifted { pitch, .. } | .Paging { pitch, .. } | .Settling { pitch, .. } => pitch
+        _ => 0.0
+    }
+}
+
+priv fn glide(mut scroll: Scroll, w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent, still: bool) -> Option<ui.engine.HostEvent> {
+    let .Gliding { id, start, origin, distance, duration } = scroll else { return .Some(ev) }
+    let .Some(range) = w.scroll_range(w.eph.pointer_x, w.eph.pointer_y) else { scroll = .Idle; return .Some(ev) }
+    if still || range.key != id.bits { scroll = .Idle; return .Some(ev) }
+    let elapsed = ev.t_ns.saturating_sub(start).to_f32() * 1.0e-9
+    let left = std.num.max(0.0, 1.0 - elapsed / duration)
+    let remaining = distance * left * left * left
+    let target = origin + distance
+    let next = if remaining.abs() < 0.5 / 16.0 { target } else { target - remaining }
+    if next == target || next <= 0.0 || next >= range.most { scroll = .Idle }
+    let b = std.f32.round((w.scroll_of(id) - next) * 16.0).to_i32()
+    if b == 0 { return .Some(ev) }
+    let mods = ui.engine.pack_wheel_mods(ui.Mods {}, .None, .Changed, true)
+    .Some(ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods, a: 0, b, t_ns: ev.t_ns })
 }

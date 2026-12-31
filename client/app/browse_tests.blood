@@ -248,7 +248,7 @@ test "paging a shelf, marking a film watched and opening an offline title keep t
     let sh = ui.FakeShell {}
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     let root = ui.key("home").child("library")
-    let shelf = root.child("home").index(1)
+    let shelf = root.child("pages").child("home").index(1)
     w.input_with(mut m, .Activate { id: shelf.child("section").child("next") }, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     let .Some(poster) = w.surface(art_slot(5, .Poster)) else { assert false; return }
@@ -318,7 +318,7 @@ test "all three-episode availability and history combinations select the latest 
 
 test "short landscape phones show the whole featured picture and its title" {
     let m = mixed_library()
-    let feature = ui.key("home").child("library").child("home").child("feature")
+    let feature = ui.key("home").child("library").child("pages").child("home").child("feature")
     for width in 600u64..861u64 {
         let w = ui.Scene.open<Msg>(256, width.to_f32(), 320.0)
         let sh = ui.FakeShell {}

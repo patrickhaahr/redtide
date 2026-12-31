@@ -4,7 +4,7 @@ test "Home cycles through films and grouped shows, holds under the pointer and o
     let s = SettingsScreen { m: mixed_library(), w: ui.Scene.open<Msg>(512, 390.0, 844.0) }
     for i in 1..s.m.library.items.len() { s.m.library.items[i].series = "The Last Lighthouse Beyond the Horizon" }
     update_tiles(mut s.m.browse, s.m.library.items)
-    let home = ui.key("home").child("library").child("home")
+    let home = ui.key("home").child("library").child("pages").child("home")
     let feature = home.child("feature")
     let summary = feature.child("copy").child("summary")
     let preview = feature.child("backdrop").child("preview")
@@ -45,7 +45,7 @@ test "the featured rail opens a neighbor, holds while settings are open and warm
     }
     update_tiles(mut s.m.browse, s.m.library.items)
     let library = ui.key("home").child("library")
-    let row = library.child("home").child("feature").child("backdrop")
+    let row = library.child("pages").child("home").child("feature").child("backdrop")
     settings_frame(mut s)
     settings_tap(mut s, row.child("pick").index(2))
     assert s.m.browse.location is .Detail { index: 3, .. } && s.m.outbox.is_empty()

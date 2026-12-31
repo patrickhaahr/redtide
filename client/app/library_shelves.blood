@@ -173,33 +173,33 @@ priv fn single_result(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
     }
 }
 
-priv fn grid(m: Model, mut v: ui.View<Msg>, content: f32) {
+priv fn grid(m: Model, b: Browse, mut v: ui.View<Msg>, content: f32) {
     let p = palette()
-    let landscape = m.browse.filter is .Continue
+    let landscape = b.filter is .Continue
     let columns = columns_for(content, landscape)
-    let last = loaded_tiles(m.browse)
-    v.scroll(list_key(m.browse), ui.Box { h: .Fill, gap: if content < 560.0 { 12.0 } else { 20.0 } }) { mut v =>
+    let last = loaded_tiles(b)
+    v.scroll(list_key(b), ui.Box { w: .Fixed(content), h: .Fill, gap: if content < 560.0 { 12.0 } else { 20.0 } }) { mut v =>
         v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            if by_genre(m.browse) { view_title(p, m.browse, mut v, content) }
+            if by_genre(b) { view_title(p, b, mut v, content) }
             else {
-                let name = collection_name(m.browse.filter)
-                let title = if m.browse.query.trim().is_empty() { name } else if m.browse.filter is .All { "Search results" } else { "Results in $name" }
+                let name = collection_name(b.filter)
+                let title = if b.query.trim().is_empty() { name } else if b.filter is .All { "Search results" } else { "Results in $name" }
                 library_heading(p, mut v, title, if content < 500.0 { 21.0 } else { 28.0 })
             }
         }
-        if genre_rows(m.browse) {
-            for i in 0..m.browse.groups.len() {
-                let name = m.browse.genres[i]
-                shelf(m, mut v, m.browse.groups[i], name, .Genre(name.clone()), i.to_u32(), content)
+        if genre_rows(b) {
+            for i in 0..b.groups.len() {
+                let name = b.genres[i]
+                shelf(m, mut v, b.groups[i], name, .Genre(name.clone()), i.to_u32(), content)
             }
             return
         }
-        if !landscape && m.browse.tiles.len() == 1 {
-            single_result(m, mut v, m.browse.tiles[0], content)
+        if !landscape && b.tiles.len() == 1 {
+            single_result(m, mut v, b.tiles[0], content)
             return
         }
         for row in 0..(last + columns - 1) / columns {
-            card_row(m, mut v, m.browse.tiles, columns * row, last, content, landscape)
+            card_row(m, mut v, b.tiles, columns * row, last, content, landscape)
         }
     }
 }

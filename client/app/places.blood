@@ -75,7 +75,7 @@ pub fn return_to(mut m: Model, to: Place) {
         m.browse.location = if to.show { .Series { index, season: to.season, return_page: to.origin } }
             else { .Detail { index, return_page: to.origin } }
     }
-    update_tiles(mut m.browse, m.library.items)
+    refresh_tiles(mut m)
     if to.settings { transition(mut m, .Settings) }
     if to.watching != 0 && m.library.items.find_index({ item => item.id == to.watching }) is .Some(index) {
         transition(mut m, .Select(index))
