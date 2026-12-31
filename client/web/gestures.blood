@@ -14,6 +14,7 @@ enum Swipe {
 }
 
 fn pointer(mut s: State, mut js: browser.Scope, event: browser.Value, kind: str) -> bool needs { browser.Host } {
+    if kind == "pointerover" || kind == "pointerleave" { return hover(mut s, mut js, event, kind) }
     if kind == "pointermove" { return tune(mut s, mut js, event) }
     let before = s.swipe
     s.swipe = .Idle

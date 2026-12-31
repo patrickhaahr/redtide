@@ -48,6 +48,7 @@ struct State {
     at: u64 = 0
     remote_control: bool = false
     remote: Remote = Remote {}
+    hovered: u64 = 0
 }
 
 priv const DETACHED: u32 = 0
@@ -158,6 +159,8 @@ priv fn open(mut s: State, mut js: browser.Scope, handle: u64, renderer: browser
     let _ = js.call(loaded, c"then", [ready, s.detached])
     let controls = js.element("controls")
     js.set(controls, c"onsubmit", s.listener)
+    js.set(controls, c"onpointerover", s.listener)
+    js.set(controls, c"onpointerleave", s.listener)
     let navigator = js.global(c"navigator")
     s.remote_control = js.read_text(navigator, c"userAgent").contains("Web0S")
     s.model.remote = s.remote_control
@@ -256,7 +259,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
                     let target = js.get(data, c"target")
                     if js.read_text(target, c"tagName") == "IMG" {
                         image_result(mut s, mut js, target, event == "load")
-                        if s.remote_control { lift(mut s, mut js) }
+                        lift(mut s, mut js)
                         return
                     }
                 }
@@ -294,7 +297,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         turn_page(mut s, mut js)
     }
     walk(mut s, mut js)
-    if s.remote_control { lift(mut s, mut js) }
+    lift(mut s, mut js)
     sync_scroll(mut s, mut js, kind == SCROLLED)
     schedule(mut s, mut js, handle, rotation)
 }

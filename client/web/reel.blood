@@ -159,16 +159,35 @@ priv fn describe(mut js: browser.Scope, shown: Shown, growth: f32, label: str) n
     if fresh { animate(mut js, box, c"opacity", "0", "1", 180.0) }
 }
 
+fn hover(mut s: State, mut js: browser.Scope, event: browser.Value, kind: str) -> bool needs { browser.Host } {
+    if js.read_text(event, c"pointerType") != "mouse" { return false }
+    let target = js.get(event, c"target")
+    let id = if kind == "pointerover" { target_id(mut js, target) } else { 0u64 }
+    if !s.remote_control {
+        s.hovered = id
+        lift(mut s, mut js)
+        return false
+    }
+    if id == 0 || js.read_text(target, c"tagName") != "BUTTON" { return false }
+    let options = js.object()
+    js.set(options, c"preventScroll", browser.TRUE)
+    let _ = js.call(target, c"focus", [options])
+    mark_spot(mut s, id)
+    true
+}
+
 fn lift(mut s: State, mut js: browser.Scope) needs { browser.Host } {
-    let doc = js.global(c"document")
-    let active = js.get(doc, c"activeElement")
+    let active = if s.remote_control {
+        let doc = js.global(c"document")
+        js.get(doc, c"activeElement")
+    } else { js.element("ui-${s.hovered}") }
+    if active == browser.NULL { return drop(mut s, mut js) }
     let id = target_id(mut js, active)
     for node in s.surface.controls {
         if id == 0 || node.id != id { continue }
         for shown in s.shown {
             let x = shown.x + shown.w * 0.5
-            let y = shown.y + shown.h * 0.5
-            if x < node.x || x > node.x + node.w || y < node.y || y > node.y + node.h { continue }
+            if x < node.x || x > node.x + node.w || shown.y + shown.h <= node.y || shown.y >= node.y + node.h { continue }
             let key = image_name(shown)
             let img = js.element(key)
             if img == browser.NULL || js.get(img, c"hidden") == browser.TRUE { break }
@@ -179,7 +198,7 @@ fn lift(mut s: State, mut js: browser.Scope) needs { browser.Host } {
             js.set_text(style, c"transform", "scale(${1.0 + growth})")
             js.set_text(active, c"className", "lifted")
             s.remote.lifted = move key
-            if (node.w - shown.w).abs() < 1.0 { describe(mut js, shown, growth, name(s.surface, node)) }
+            if s.remote_control && (node.w - shown.w).abs() < 1.0 { describe(mut js, shown, growth, name(s.surface, node)) }
             return
         }
     }

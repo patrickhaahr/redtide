@@ -30,7 +30,7 @@ The TV plays Matroska and MP4 files directly when `info.tv` is true. Other files
 
 Each scroll repaints once at the target. The browser then slides `#reel` there while `#crown` holds the header and `#trail` holds the text that scrolled away. Freeze the animation halfway and look for gaps, jumps or a header that moves. A scrolling key press should start moving within 200 ms. Copying posters or the header into a canvas on every press costs up to 700 ms more.
 
-The focused card grows and shows its title and year. Other cards show only their image. While a video plays, Up hides the controls at once. Loading a video shows its backdrop. Settings opens with placeholders the first time and with the last known content after that.
+The focused card grows and shows its title and year. Pointing at a card with the Magic Remote focuses it without scrolling. Other cards show only their image. While a video plays, Up hides the controls at once. Loading a video shows its backdrop. Settings opens with placeholders the first time and with the last known content after that.
 
 The `audioTracks` list has no `item()`, so index it. After playback starts, press Back once. A dead Back key means the page crashed.
 
