@@ -23,7 +23,7 @@ priv fn open_tracks(mut m: Model, index: u64, captions: bool, from: ui.Id) {
     if !can_browse(m) || index >= m.library.items.len() || !m.library.items[index].available { return }
     m.session = .Library
     let media = m.library.items[index].id
-    let id = if local(m) { enqueue(mut m, .Inspect(media)) } else { request(mut m, "GET", "/api/info/$media", "") }
+    let id = if local(m) { enqueue(mut m, .Inspect(media)) } else { request(mut m, .Inspection, "/api/info/$media") }
     m.tracks = .Loading { id, index, captions, from }
 }
 
@@ -33,20 +33,14 @@ priv fn close_tracks(mut m: Model) {
     return_to_library(mut m)
 }
 
-priv fn tracks_loaded(mut m: Model, id: u32, status: u16, move info: Option<protocol.Info>) -> bool {
-    let .Loading { id: pending, index, captions, from } = m.tracks else { return false }
-    if id != pending { return false }
-    if status == 401 {
-        clear_session(mut m, "Session expired. Sign in again.")
-        return true
-    }
+priv fn tracks_loaded(mut m: Model, move info: Option<protocol.Info>) {
+    let .Loading { index, captions, from, .. } = m.tracks else { return }
     let .Some(data) = move info else {
         m.tracks = .Failed { index, captions, from }
-        return true
+        return
     }
     choose_tracks(mut m, m.library.items[index].id, move data)
     m.tracks = .Open { index, captions, from }
-    true
 }
 
 priv fn choose_tracks(mut m: Model, media: i64, move info: protocol.Info) {

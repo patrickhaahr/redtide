@@ -55,7 +55,7 @@ struct SettingsState {
 
 priv fn load_settings(mut m: Model, part: SettingsPart = .Everything) {
     let path = if part is .Activity { "/api/activity" } else { "/api/settings" }
-    m.settings.phase = .Loading { id: request(mut m, "GET", path, ""), part }
+    m.settings.phase = .Loading { id: request(mut m, .Read, path), part }
 }
 
 priv fn show_section(mut m: Model, tab: SettingsTab) {
@@ -182,7 +182,7 @@ priv fn submit_settings(mut m: Model, change: Change) {
     m.settings.current.set("")
     m.settings.password.set("")
     m.settings.notice = ""
-    let id = request(mut m, "POST", path, move body)
+    let id = request(mut m, if change is .Scan | .Backup | .Folder(_) { .Maintenance } else { .Change }, path, move body)
     m.settings.phase = .Saving { id, change }
 }
 
@@ -280,16 +280,7 @@ priv fn rejected_notice(change: Change, status: u16) -> str {
     }
 }
 
-priv fn settings_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
-    if !(m.session is .Settings) { return false }
-    match m.settings.phase {
-        .Loading { id: pending, .. } | .Saving { id: pending, .. } if pending == id => {}
-        _ => return false
-    }
-    if status == 401 {
-        clear_session(mut m, "Session expired. Sign in again.")
-        return true
-    }
+priv fn settings_response(mut m: Model, status: u16, body: str) {
     if m.settings.phase is .Saving { change, .. } {
         if status == 204 {
             m.settings.notice = changed_notice(change)
@@ -307,9 +298,9 @@ priv fn settings_response(mut m: Model, id: u32, status: u16, body: str) -> bool
                 load_settings(mut m, part)
             }
         }
-        return true
+        return
     }
-    let .Loading { part, .. } = m.settings.phase else { return true }
+    let .Loading { part, .. } = m.settings.phase else { return }
     m.settings.phase = .Ready
     if part is .Activity {
         m.settings.activity = if status == 200 { try std.json.decode<protocol.Activity>(body) } else { .None }
@@ -317,5 +308,4 @@ priv fn settings_response(mut m: Model, id: u32, status: u16, body: str) -> bool
         m.settings.data = if status == 200 { try std.json.decode<protocol.Settings>(body) } else { .None }
         if part is .Everything && m.settings.data is .Some(data) && data.admin { load_settings(mut m, .Activity) }
     }
-    true
 }

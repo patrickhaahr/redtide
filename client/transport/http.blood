@@ -41,22 +41,18 @@ pub fn media_url(client: Client, path: str) -> str {
     "${client.origin}/api/media/$id"
 }
 
-fn request(origin: str, jar: str, id: u32, method: str, path: str, move body: str, device: Option<str> = .None)
+fn request(origin: str, jar: str, id: u32, purpose: app.Purpose, path: str, move body: str, device: Option<str> = .None)
     -> Request fails { http.InvalidHeader, std.Malformed } {
     if origin.is_empty() || !path.starts_with("/api/") { fail std.Malformed { at: 0 } }
     let url = "$origin$path"
-    let verb: http.Method = match method {
+    let verb: http.Method = match purpose.method() {
         "GET" => .Get
         "PUT" => .Put
         "POST" => .Post
         _ => fail std.Malformed { at: 0 }
     }
-    let entry = path == "/api/login" || path == "/api/signup" || path == "/api/profiles"
-    let library = path == "/api/library"
-    let maintenance = path == "/api/rescan" || path == "/api/backup" || path == "/api/folder"
-    let timeout: u64 = if maintenance || library { 30000 } else { 12000 }
-    let req = http.ClientRequest.new(verb, url).with_timeout(http.ClientTimeout { total_ms: timeout })
-    if library {
+    let req = http.ClientRequest.new(verb, url).with_timeout(http.ClientTimeout { total_ms: purpose.timeout_ms() })
+    if purpose is .Library {
         req.max_response_bytes = 32 * 1024 * 1024
         if device is .Some(name) && (name == "Linux" || name == "Android") {
             req.headers.set("X-Redtide-Device", name)?
@@ -64,12 +60,12 @@ fn request(origin: str, jar: str, id: u32, method: str, path: str, move body: st
     }
     if !(verb is .Get) {
         req.headers.set("Content-Type", "application/json")?
-        if verb is .Put { req.headers.set("X-Redtide-Sequence", "$id")? }
+        if purpose.sequenced() { req.headers.set("X-Redtide-Sequence", "$id")? }
         req.body = .Json { data: move body }
     }
     if !jar.is_empty() { req.headers.set("Cookie", "redtide=$jar")? }
-    let operation: Operation = if entry && verb is .Post { .Login }
-        else if app.inspection_path(path) { .Inspection(id) }
+    let operation: Operation = if purpose is .SignIn { .Login }
+        else if purpose.interruptible() { .Inspection(id) }
         else if verb is .Get { .Read }
         else { .Write }
     Request { id, operation, http: move req }

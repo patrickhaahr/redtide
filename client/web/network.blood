@@ -2,10 +2,9 @@ namespace web
 
 struct Request {
     id: u32
-    method: str
+    purpose: app.Purpose
     path: str
     body: str
-    interruptible: bool
 }
 
 @derive(Copy)
@@ -88,32 +87,31 @@ priv fn send_poster(mut s: State, mut js: browser.Scope, leaving: bool) needs { 
 
 priv fn fetch(mut s: State, mut js: browser.Scope, req: Request, detached: bool,
     file: browser.Value = browser.UNDEFINED) needs { browser.Host } {
-    let anonymous = req.path == "/api/login" || req.path == "/api/signup" || req.path == "/api/profiles"
     let window = js.global(c"window")
     let options = js.object()
-    js.set_text(options, c"method", req.method)
+    let method = req.purpose.method()
+    js.set_text(options, c"method", method)
     js.set_text(options, c"redirect", "error")
     js.set_text(options, c"mode", "same-origin")
     let headers = js.object()
-    if !anonymous && !s.session.is_empty() { js.set_text(headers, c"X-Redtide-Session", s.session) }
-    if req.method == "PUT" || req.path == "/api/logout" { js.set(options, c"keepalive", browser.TRUE) }
-    if req.method == "PUT" {
+    if !req.purpose.anonymous() && !s.session.is_empty() { js.set_text(headers, c"X-Redtide-Session", s.session) }
+    if req.purpose.outlives_page() { js.set(options, c"keepalive", browser.TRUE) }
+    if req.purpose.sequenced() {
         js.set_text(headers, c"X-Redtide-Sequence", "${req.id}")
     }
     if file != browser.UNDEFINED {
         let mime = js.get(file, c"type")
         js.set(headers, c"Content-Type", mime)
         js.set(options, c"body", file)
-    } else if req.method != "GET" {
+    } else if method != "GET" {
         js.set_text(headers, c"Content-Type", "application/json")
         js.set_text(options, c"body", req.body)
     }
     js.set(options, c"headers", headers)
     let controller = js.global(c"AbortSignal")
-    let maintenance = req.path == "/api/rescan" || req.path == "/api/backup" || req.path == "/api/folder"
-    let deadline = js.number(if maintenance || req.path == "/api/library" || file != browser.UNDEFINED { 30000.0 } else { 12000.0 })
+    let deadline = js.number(req.purpose.timeout_ms().to_f64())
     let signal = js.call(controller, c"timeout", [deadline])
-    if req.interruptible {
+    if req.purpose.interruptible() {
         let reflect = js.global(c"Reflect")
         let constructor = js.global(c"AbortController")
         let args = js.object()
@@ -132,11 +130,11 @@ priv fn fetch(mut s: State, mut js: browser.Scope, req: Request, detached: bool,
         return
     }
     let _ = js.call(promise, c"then", [s.received, s.offline])
-    s.network = .Sending { id: req.id, bind: (anonymous && req.method == "POST") || req.path == "/api/library" }
+    s.network = .Sending { id: req.id, bind: req.purpose is .SignIn | .Library }
 }
 
 fn send(mut s: State, mut js: browser.Scope, leaving: bool) needs { browser.Host } {
-    let inspection = app.active_inspection(s.model)
+    let inspection = app.wanted(s.model)
     if s.inspection_abort != browser.UNDEFINED && s.network is .Sending { id, .. } | .Reading(id) {
         if inspection != .Some(id) {
             let _ = js.call(s.inspection_abort, c"abort", [])
@@ -146,7 +144,7 @@ fn send(mut s: State, mut js: browser.Scope, leaving: bool) needs { browser.Host
     }
     send_poster(mut s, mut js, leaving)
     if s.network is .Idle {
-        s.queue.retain { req => !req.interruptible || inspection == .Some(req.id) }
+        s.queue.retain { req => !req.purpose.interruptible() || inspection == .Some(req.id) }
         let req = s.queue.remove(0) ?? return
         defer std.text.zeroize(mut req.body)
         fetch(mut s, mut js, req, false)
@@ -154,7 +152,7 @@ fn send(mut s: State, mut js: browser.Scope, leaving: bool) needs { browser.Host
     if leaving {
         let queue = std.mem.take(mut s.queue)
         for req in move queue {
-            if req.method == "PUT" || req.path == "/api/logout" {
+            if req.purpose.outlives_page() {
                 fetch(mut s, mut js, req, true)
             } else {
                 s.queue.push(move req)

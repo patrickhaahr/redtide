@@ -172,15 +172,13 @@ priv fn select_inspection(client: Client, id: Option<u32>) {
     client.flight.with_mutex { mut flight => flight.wanted = id }
 }
 
-pub fn submit(mut client: Client, mut model: app.Model, id: u32, method: str, path: str, move body: str, final_save: bool = false)
+pub fn submit(mut client: Client, mut model: app.Model, id: u32, purpose: app.Purpose, path: str, move body: str, final_save: bool = false)
     needs { std.sys.Fs } {
-    let built: Option<Request> = try request(client.origin, client.jar, id, method, path, move body, .Some(model.device.clone()))
-    if path == "/api/logout" { forget(mut client) }
+    let built: Option<Request> = try request(client.origin, client.jar, id, purpose, path, move body, .Some(model.device.clone()))
+    if purpose is .SignOut { forget(mut client) }
     if move built is .Some(req) {
-        let wanted = app.active_inspection(model)
-        if wanted == .Some(id) { req.operation = .Inspection(id) }
-        select_inspection(client, wanted)
-        if client.outstanding >= ORDINARY_LIMIT && !(final_save && path.starts_with("/api/progress/")) {
+        select_inspection(client, app.wanted(model))
+        if client.outstanding >= ORDINARY_LIMIT && !(final_save && purpose is .Progress) {
             http.internal.zeroize_client_request(mut req.http)
             app.response(mut model, id, 0, "")
             return
@@ -197,7 +195,7 @@ pub fn submit(mut client: Client, mut model: app.Model, id: u32, method: str, pa
 }
 
 pub fn poll(mut client: Client, mut model: app.Model) -> bool needs { std.sys.Fs } {
-    if pending(client) { select_inspection(client, app.active_inspection(model)) }
+    if pending(client) { select_inspection(client, app.wanted(model)) }
     let changed = false
     while client.replies.try_recv() is .Ok(reply) {
         client.outstanding -= 1

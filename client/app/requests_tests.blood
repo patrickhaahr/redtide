@@ -1,0 +1,60 @@
+namespace app
+
+priv const WAITS: u32 = 12
+
+priv fn waiting_model(kind: u32) -> Model {
+    let m = signed_in()
+    match kind {
+        0 => send(mut m, .Refresh)
+        1 => {
+            m.library.admin = false
+            send(mut m, .Refresh)
+        }
+        2 => { let _ = on(mut m, .Select(0), ui.Cmds.new<Msg>()) }
+        3 => send(mut m, .Tracks { index: 0, captions: false, from: ui.Id.none() })
+        4 => send(mut m, .Mark(0))
+        5 => send(mut m, .Settings)
+        6 => {
+            send(mut m, .Settings)
+            response(mut m, m.next_id, 200, std.json.encode(protocol.Settings { username: "Ava", admin: true, users: [], devices: [] }))
+        }
+        7 => {
+            send(mut m, .Settings)
+            m.outbox.clear()
+            send(mut m, .Autoplay)
+        }
+        8 => send(mut m, .Posters(.Open(0)))
+        9 => {
+            send(mut m, .Posters(.Open(0)))
+            response(mut m, m.next_id, 200, "{}")
+            send(mut m, .Posters(.Search))
+        }
+        10 => {
+            send(mut m, .Select(0))
+            feedback(mut m, m.epoch, .Failed, 0, 0)
+        }
+        _ => {
+            m.session = .Setup(.Choosing)
+            send(mut m, .SetupLookup(false))
+        }
+    }
+    move m
+}
+
+test "an expired session returns to sign-in from every kind of request and ignores its late replies" {
+    for kind in 0..WAITS {
+        for status in [200u16, 204, 401, 0] {
+            let m = waiting_model(kind)
+            let id = m.next_id
+            let .Request { id: sent, purpose, .. } = m.outbox[m.outbox.len() - 1] else { assert false; return }
+            assert sent == id
+            assert purpose.interruptible() == (wanted(m) == .Some(id))
+            response(mut m, id, 401, "")
+            assert m.session is .SignIn && m.library.items.is_empty() && m.saves.is_empty()
+            assert m.notice == "Session expired. Sign in again."
+            let requests = m.next_id
+            response(mut m, id, status, library_json())
+            assert m.session is .SignIn && m.next_id == requests && m.library.items.is_empty()
+        }
+    }
+}

@@ -44,7 +44,7 @@ priv fn receive(mut client: network.Client, mut model: app.Model, mut token: str
 priv fn send(mut client: network.Client, move action: app.Action, mut player: playback.Player, mut model: app.Model, handle: u64,
     running: bool) needs { std.sys.Fs, mpv.Host, ui.WindowHost } {
     match move action {
-        .Request { id, method, path, body } => network.submit(mut client, mut model, id, method, path, move body, !running)
+        .Request { id, purpose, path, body } => network.submit(mut client, mut model, id, purpose, path, move body, !running)
         event => if running {
             let source = if event is .Load { path, .. } { network.media_url(client, path) } else { "" }
             playback.command(mut player, event, mut model, handle, source, client.token)

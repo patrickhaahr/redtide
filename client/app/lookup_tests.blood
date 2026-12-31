@@ -21,7 +21,7 @@ test "an administrator changes automatic lookup, sees a managed setting on refre
     settings_show(mut s, "Server")
     check_lookup_switch(s, toggle, false)
     settings_tap(mut s, toggle)
-    let .Request { id, method: "POST", body, .. } = s.m.outbox[0] else { assert false; return }
+    let .Request { id, purpose: .Change, body, .. } = s.m.outbox[0] else { assert false; return }
     assert body == std.json.encode(protocol.LookupToggle { enabled: true })
     response(mut s.m, id - 1, 204, "")
     assert announcement(s.m) == "Saving changes…" && s.m.outbox.len() == 1
@@ -31,7 +31,7 @@ test "an administrator changes automatic lookup, sees a managed setting on refre
     settings_reply(mut s, "/api/activity", 200, std.json.encode(activity))
     check_lookup_switch(s, toggle, true)
     settings_tap(mut s, toggle)
-    let .Request { method: "POST", body: disable, .. } = s.m.outbox[0] else { assert false; return }
+    let .Request { purpose: .Change, body: disable, .. } = s.m.outbox[0] else { assert false; return }
     assert disable == std.json.encode(protocol.LookupToggle { enabled: false })
     settings_reply(mut s, "/api/settings/online", 403, "")
     activity.posters_managed = true
@@ -59,7 +59,7 @@ test "an administrator can decline once by keyboard and a second session respect
     s.w.input_with(mut s.m, .Focus { id: decline }, draw, on)
     s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
     settings_frame(mut s)
-    let .Request { method: "POST", body, .. } = s.m.outbox[0] else { assert false; return }
+    let .Request { purpose: .Change, body, .. } = s.m.outbox[0] else { assert false; return }
     assert body == std.json.encode(protocol.LookupToggle { enabled: false, setup: true })
     settings_reply(mut s, "/api/settings/online", 204, "")
     assert s.m.session is .Library && !s.m.library.auto_posters && s.m.outbox.is_empty()

@@ -45,7 +45,7 @@ test "changing the look while playing updates the picture and saves it" {
         }
         press_player(mut w, mut m, reset)
         assert m.options.look == standard_look() && m.library.preferences.style == standard_look() && m.menu is .Look
-        assert m.outbox.len() == 2 && m.outbox[0] is .Request { method: "PUT", path: "/api/preferences/style", .. }
+        assert m.outbox.len() == 2 && m.outbox[0] is .Request { purpose: .Preference, path: "/api/preferences/style", .. }
         assert m.outbox[1] is .Configure(options) && options.look == standard_look()
     }
 }

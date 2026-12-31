@@ -3,7 +3,7 @@ namespace app
 priv fn send(mut m: Model, move msg: Msg) {
     let _ = on(mut m, move msg, ui.Cmds.new<Msg>())
     if m.inspection is .Some(id) {
-        let .Request { id: pending, method: "GET", path, .. } = m.outbox.pop() ?? { assert false; return } else { assert false; return }
+        let .Request { id: pending, purpose: .Inspection, path, .. } = m.outbox.pop() ?? { assert false; return } else { assert false; return }
         assert pending == id && path.starts_with("/api/info/")
         response(mut m, id, 200, std.json.encode(protocol.Info { duration_ms: 90000, direct: true }))
     }

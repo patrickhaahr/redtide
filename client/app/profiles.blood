@@ -16,7 +16,7 @@ priv fn switch_profile(mut m: Model, id: i64) {
     m.profiles = move saved
     m.username = move username
     m.notice = ""
-    m.session = .SigningIn(request(mut m, "POST", "/api/profiles", std.json.encode(protocol.ProfileChoice { id })))
+    m.session = .SigningIn(request(mut m, .SignIn, "/api/profiles", std.json.encode(protocol.ProfileChoice { id })))
 }
 
 priv fn add_profile(mut m: Model) {

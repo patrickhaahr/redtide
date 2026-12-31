@@ -263,7 +263,7 @@ test "paging a shelf, marking a film watched and opening an offline title keep t
     assert w.rect_of(copy.child("synopsis")).is_some()
     w.input_with(mut m, .Activate { id: copy.child("actions").child("mark") }, draw, on)
     assert m.library.items[5].watched && m.library.items[5].position_ms == 0
-    let .Request { id, method: "PUT", path: "/api/progress/105", .. } = m.outbox[0] else { assert false; return }
+    let .Request { id, purpose: .Progress, path: "/api/progress/105", .. } = m.outbox[0] else { assert false; return }
     response(mut m, id, 204, "")
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut m, .Key { key: .Escape }, draw, on)
@@ -276,7 +276,7 @@ test "paging a shelf, marking a film watched and opening an offline title keep t
     assert w.rect_of(offline.child("play")).is_none() && w.rect_of(offline.child("mark")).is_none()
     assert w.surface(art_slot(6, .Backdrop)).is_none()
     w.input_with(mut m, .Activate { id: offline.child("retry") }, draw, on)
-    assert m.outbox[1] is .Request { method: "POST", path: "/api/rescan", .. }
+    assert m.outbox[1] is .Request { purpose: .Scan, path: "/api/rescan", .. }
 }
 
 test "all three-episode availability and history combinations select the latest playable resume point" {

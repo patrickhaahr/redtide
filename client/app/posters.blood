@@ -49,7 +49,7 @@ priv fn poster_action(mut m: Model, action: PosterAction) {
         m.session = .Library
         let item = m.library.items[index]
         let query = if item.series.is_empty() { protocol.poster_title(item.title) } else { item.series.clone() }
-        let id = request(mut m, "GET", "/api/posters/${item.id}", "")
+        let id = request(mut m, .Inspection, "/api/posters/${item.id}")
         replace_editor(mut m.posters, PosterEditor { index, query, phase: .Pending { id, job: .Inspect { search: false } } })
         return
     }
@@ -64,7 +64,7 @@ priv fn poster_action(mut m: Model, action: PosterAction) {
     if !(m.posters.phase is .Ready) { return }
     let media = m.library.items[m.posters.index].id
     m.posters.notice = ""
-    let (job, path, body) = match action {
+    let (job, purpose, path, body) = match action {
         .Query(value) => {
             m.posters.query = value.clone()
             m.posters.matches.clear()
@@ -76,32 +76,29 @@ priv fn poster_action(mut m: Model, action: PosterAction) {
                 m.posters.notice = if query.is_empty() { "Enter a title to search." } else { "Enter a shorter title." }
                 return
             }
-            (PosterJob.Search, "search", std.json.encode(protocol.PosterQuery { query: query.clone() }))
+            (PosterJob.Search, Purpose.PosterSearch, "search", std.json.encode(protocol.PosterQuery { query: query.clone() }))
         }
-        .Choose(i) if i < m.posters.matches.len() => (PosterJob.Choose(i), "choose", std.json.encode(m.posters.matches[i]))
-        .Upload if m.web => (PosterJob.Upload, "upload", "")
-        .Reset => (PosterJob.Reset, "reset", "")
+        .Choose(i) if i < m.posters.matches.len() => (PosterJob.Choose(i), Purpose.Change, "choose", std.json.encode(m.posters.matches[i]))
+        .Upload if m.web => (PosterJob.Upload, Purpose.PosterUpload, "upload", "")
+        .Reset => (PosterJob.Reset, Purpose.Change, "reset", "")
         _ => return
     }
-    let id = request(mut m, "POST", "/api/posters/$path/$media", move body)
+    let id = request(mut m, purpose, "/api/posters/$path/$media", move body)
     m.posters.phase = .Pending { id, job }
 }
 
-priv fn poster_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
-    if m.posters.background_saves.find_index({ pending => pending.0 == id }) is .Some(i) {
-        let (_, index) = m.posters.background_saves.remove(i) ?? return false
-        if status == 200 || status == 0 { update_poster(mut m, index) }
-        return true
-    }
-    let .Pending { id: pending, job } = m.posters.phase else { return false }
-    if id != pending { return false }
+priv fn left_poster_response(mut m: Model, at: u64, status: u16) {
+    let (_, index) = m.posters.background_saves.remove(at) ?? return
+    if status == 200 || status == 0 { update_poster(mut m, index) }
+}
+
+priv fn poster_response(mut m: Model, status: u16, body: str) {
+    let .Pending { job, .. } = m.posters.phase else { return }
     m.posters.phase = .Ready
-    if status == 401 {
-        clear_session(mut m, "Session expired. Sign in again.")
-    } else if status == 200 && job is .Search {
+    if status == 200 && job is .Search {
         let results = std.json.decode<protocol.PosterResults>(body) ?? {
             m.posters.notice = "Invalid search results. Try again."
-            return true
+            return
         }
         m.posters.matches = move results.matches
         if m.posters.matches.is_empty() { m.posters.notice = "No matches. Try a different title." }
@@ -112,7 +109,7 @@ priv fn poster_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
         m.posters.info = std.json.decode<protocol.PosterInfo>(body) ?? {
             if !(job is .Inspect { .. }) { update_poster(mut m, m.posters.index) }
             m.posters.notice = "Refresh to check the current poster."
-            return true
+            return
         }
         if job is .Inspect { search } {
             if search { poster_action(mut m, .Search) }
@@ -139,5 +136,4 @@ priv fn poster_response(mut m: Model, id: u32, status: u16, body: str) -> bool {
             _ => "Could not load the poster. Try again."
         }
     }
-    true
 }

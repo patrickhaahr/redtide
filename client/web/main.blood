@@ -186,15 +186,14 @@ priv fn perform(mut s: State, mut js: browser.Scope, handle: u64, leaving: bool)
     for action in move actions {
         match move action {
             .Local { .. } => {}
-            .Request { id, method, path, body } => {
-                if path == "/api/logout" && s.session.len == 32 {
+            .Request { id, purpose, path, body } => {
+                if purpose is .SignOut && s.session.len == 32 {
                     let doc = js.global(c"document")
                     js.set_text(doc, c"cookie", "redtide_logout=${s.session}; Path=/api; Max-Age=2592000; SameSite=Strict; Secure")
                 }
-                if path.starts_with("/api/progress/") { s.queue.retain({ pending => pending.path != path }) }
-                let interruptible = app.inspection_path(path) || app.active_inspection(s.model) == .Some(id)
-                let req = Request { id, method, path, body, interruptible }
-                if req.method == "POST" && req.path.starts_with("/api/posters/upload/") {
+                if purpose is .Progress { s.queue.retain({ pending => pending.path != path }) }
+                let req = Request { id, purpose, path, body }
+                if purpose is .PosterUpload {
                     pick_poster(mut s, mut js, move req)
                 } else { s.queue.push(move req) }
             }

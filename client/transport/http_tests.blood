@@ -28,12 +28,12 @@ test "login returns just the cookie token and only for the login request" {
         http.ClientStubCtrl.add_route(http.StubRoute.ok(.Post, .Exact { path: "/api/login" }, 204, move headers, []))
         http.ClientStubCtrl.on_get("/api/library", 200, "movies")
         http.ClientStubCtrl.on_put("/api/progress/12", 204, "")
-        let login = request("http://127.0.0.1:9876", "", 3, "POST", "/api/login", "{}")?
+        let login = request("http://127.0.0.1:9876", "", 3, .SignIn, "/api/login", "{}")?
         let reply = execute(move login)
         assert reply.status == 204 && reply.jar == TOKEN && reply.id == 3
-        let movies = execute(request("http://127.0.0.1:9876", reply.jar, 4, "GET", "/api/library", "")?)
+        let movies = execute(request("http://127.0.0.1:9876", reply.jar, 4, .Library, "/api/library", "")?)
         assert movies.status == 200 && movies.body == "movies" && movies.jar.is_empty()
-        let save = execute(request("http://127.0.0.1:9876", reply.jar, 5, "PUT", "/api/progress/12", "{}")?)
+        let save = execute(request("http://127.0.0.1:9876", reply.jar, 5, .Progress, "/api/progress/12", "{}")?)
         assert save.status == 204
         let seen = http.ClientStubCtrl.requests()
         assert seen.len() == 3
@@ -48,8 +48,8 @@ test "login returns just the cookie token and only for the login request" {
 test "a missing cookie and a lost connection report offline" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_post("/api/login", 204, "")
-        assert execute(request("http://127.0.0.1:8787", "", 1, "POST", "/api/login", "{}")?).status == 0
-        assert execute(request("http://127.0.0.1:8787", "", 2, "GET", "/api/library", "")?).status == 0
+        assert execute(request("http://127.0.0.1:8787", "", 1, .SignIn, "/api/login", "{}")?).status == 0
+        assert execute(request("http://127.0.0.1:8787", "", 2, .Library, "/api/library", "")?).status == 0
     }
 }
 
@@ -65,8 +65,8 @@ test "the network worker drains queued saves in order when the window closes" {
             replies: replies.sink()
         }
         defer release(move queue)
-        assert queue.jobs.try_send(request("http://127.0.0.1:8787", TOKEN, 1, "PUT", "/api/progress/12", "first")?) is .Ok(_)
-        assert queue.jobs.try_send(request("http://127.0.0.1:8787", TOKEN, 2, "PUT", "/api/progress/12", "last")?) is .Ok(_)
+        assert queue.jobs.try_send(request("http://127.0.0.1:8787", TOKEN, 1, .Progress, "/api/progress/12", "first")?) is .Ok(_)
+        assert queue.jobs.try_send(request("http://127.0.0.1:8787", TOKEN, 2, .Progress, "/api/progress/12", "last")?) is .Ok(_)
         queue.jobs.close()
         worker(queue)
         assert replies.try_recv() is .Ok(Reply { id: 1, status: 204, .. })
@@ -130,8 +130,9 @@ test "signup carries saved profiles and persists only the session from the succe
         defer close(move client)
         let model = app.start(false)
         let deadline = std.sys.Clock.now() + 2000000000
-        for method in ["GET", "POST"] {
-            submit(mut client, mut model, 1, method, "/api/signup", if method == "POST" { "{}" } else { "" })
+        for purpose in [app.Purpose.Entrance, .SignIn] {
+            let method = purpose.method()
+            submit(mut client, mut model, 1, purpose, "/api/signup", if method == "POST" { "{}" } else { "" })
             let peer = next_request(listener, deadline)?
             defer peer.close()
             assert peer.read_line_str(4096, deadline)? == .Some("$method /api/signup HTTP/1.1")
@@ -169,7 +170,7 @@ test "a private session survives restart only for its origin and clears on expir
         }
         defer close(move client)
         let model = app.start(false)
-        submit(mut client, mut model, 1, "POST", "/api/login", "{}")
+        submit(mut client, mut model, 1, .SignIn, "/api/login", "{}")
         assert pending(client) && !poll(mut client, mut model)
         let .Ok(login) = jobs.try_recv() else { assert false; return }
         assert login.http.url == "https://library.test:8787/api/login"
@@ -184,7 +185,7 @@ test "a private session survives restart only for its origin and clears on expir
         assert other.token.is_empty()
         close(move other)
         assert media_url(client, "/api/media/12") == "https://library.test:8787/api/media/12"
-        submit(mut client, mut model, 2, "GET", "/api/library", "")
+        submit(mut client, mut model, 2, .Library, "/api/library", "")
         let .Ok(library) = jobs.try_recv() else { assert false; return }
         assert library.http.max_response_bytes >= 8388608
         assert library.http.headers.get("Cookie") == .Some("redtide=$TOKEN")
@@ -193,7 +194,7 @@ test "a private session survives restart only for its origin and clears on expir
         assert !std.sys.Fs.exists(path)?
         adopt(mut client, TOKEN.clone())
         write_session(path, TOKEN)
-        submit(mut client, mut model, 3, "POST", "/api/logout", "")
+        submit(mut client, mut model, 3, .SignOut, "/api/logout", "")
         let .Ok(logout) = jobs.try_recv() else { assert false; return }
         assert logout.http.headers.get("Cookie") == .Some("redtide=$TOKEN")
         assert client.token.is_empty()

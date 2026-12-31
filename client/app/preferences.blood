@@ -50,25 +50,25 @@ priv fn save_preferences(mut m: Model, field: str) {
         enqueue(mut m, .Preferences(m.library.preferences.clone()))
     } else {
         let body = std.json.encode(m.library.preferences)
-        request(mut m, "PUT", "/api/preferences/$field", move body)
+        request(mut m, .Preference, "/api/preferences/$field", move body)
     }
     m.preferences_requests.push(.Sending { id, field: field.clone() })
 }
 
-priv fn preference_response(mut m: Model, id: u32, status: u16) -> bool {
-    let index = m.preferences_requests.find_index({ change => match change {
+priv fn waits_for(change: PreferenceSave, id: u32) -> bool {
+    match change {
         .Sending { id: pending, .. } => pending == id
         .Superseded(pending) => pending == id
         .Failed(_) => false
-    } }) ?? return false
-    let change = m.preferences_requests.remove(index) ?? return false
-    if status == 401 {
-        clear_session(mut m, "Session expired. Sign in again.")
-    } else if status != 204 && move change is .Sending { field, .. } {
+    }
+}
+
+priv fn preference_response(mut m: Model, index: u64, status: u16) {
+    let change = m.preferences_requests.remove(index) ?? return
+    if status != 204 && move change is .Sending { field, .. } {
         m.preferences_requests.push(.Failed(move field))
         m.warning = PREFERENCE_ERROR
     }
-    true
 }
 
 pub fn silent_output(mut m: Model, epoch: u32) {

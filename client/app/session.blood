@@ -39,23 +39,6 @@ priv fn unsaved(m: Model) -> Option<i64> {
     .None
 }
 
-priv fn request(mut m: Model, method: str, path: str, move body: str) -> u32 {
-    m.next_id += 1
-    m.outbox.push(.Request { id: m.next_id, method: method.clone(), path: path.clone(), body: move body })
-    m.next_id
-}
-
-pub fn inspection_path(path: str) -> bool {
-    path.starts_with("/api/info/") || path.starts_with("/api/posters/search/")
-}
-
-pub fn active_inspection(m: Model) -> Option<u32> {
-    if m.tracks is .Loading { id, .. } { return .Some(id) }
-    if m.session is .Scanning(id) | .Fetching { id, .. } { return .Some(id) }
-    if m.session is .Library && m.posters.phase is .Pending { id, job } && (job is .Search | .Inspect { .. }) { return .Some(id) }
-    m.inspection
-}
-
 pub fn start(restore: bool = true) -> Model {
     let m = Model { session: .SignIn }
     if restore { refresh(mut m) }
@@ -74,7 +57,7 @@ priv fn save(mut m: Model, index: u64, playing: bool = false) {
         enqueue(mut m, .Progress { media, position_ms, watched })
     } else {
         let body = std.json.encode(protocol.Progress { position_ms, watched, playing, instance: m.library.instance.clone() })
-        request(mut m, "PUT", "/api/progress/$media", move body)
+        request(mut m, .Progress, "/api/progress/$media", move body)
     }
     m.saves.retain { prior => prior.media != media }
     m.saves.push(Checkpoint { media, position_ms, watched, updated_at: item.updated_at, state: .Sending(id) })
@@ -130,12 +113,12 @@ priv fn login(mut m: Model) {
     m.password.set("")
     m.notice = ""
     let path = if m.signup is .Creating { "/api/signup" } else { "/api/login" }
-    m.session = .SigningIn(request(mut m, "POST", path, move body))
+    m.session = .SigningIn(request(mut m, .SignIn, path, move body))
 }
 
 priv fn refresh(mut m: Model, retries: u32 = 0) {
     m.library_stale = true
-    let id = if local(m) { enqueue(mut m, .Read) } else { request(mut m, "GET", "/api/library", "") }
+    let id = if local(m) { enqueue(mut m, .Read) } else { request(mut m, .Library, "/api/library") }
     m.session = .Fetching { id, retries }
 }
 
@@ -150,7 +133,7 @@ priv fn clear_session(mut m: Model, notice: str) {
     if !(m.session is .SigningOut(_)) { reset_art(mut m) }
     if !m.library.username.is_empty() { m.viewer_root = "home-${m.next_id}" }
     m.session = .SignIn
-    m.signup = .Checking(request(mut m, "GET", "/api/signup", ""))
+    m.signup = .Checking(request(mut m, .Entrance, "/api/signup"))
     m.profiles.clear()
     m.adding_profile = false
     m.saves.clear()
@@ -211,54 +194,23 @@ priv fn install_library(mut m: Model, move library: protocol.Library) {
     refresh_tiles(mut m)
 }
 
-pub fn response(mut m: Model, id: u32, status: u16, body: str) {
-    let offline = "Cannot reach the server. Try again."
-    let expired = "Session expired. Sign in again."
-    if m.signup is .Checking(pending) && id == pending {
-        let decoded: Option<protocol.Entrance> = if status == 200 { try std.json.decode<protocol.Entrance>(body) } else { .None }
-        let data = decoded ?? protocol.Entrance {}
-        m.signup = if data.allow_signups { .Available } else { .Closed }
-        m.adding_profile = m.adding_profile || (m.session is .SignIn && !m.username.is_empty())
-        m.profiles = move data.profiles
-        return
-    }
-    if m.tracks is .Loading { .. } {
-        let info: Option<protocol.Info> = if status == 200 { try std.json.decode<protocol.Info>(body) } else { .None }
-        if tracks_loaded(mut m, id, status, move info) { return }
-    }
-    if m.inspection == .Some(id) {
-        m.inspection = .None
-        if status == 401 {
-            clear_session(mut m, expired)
-        } else if status == 200 && (try std.json.decode<protocol.Info>(body)) is .Ok(info) && info.duration_ms > 0 {
-            open_movie(mut m, move info)
-        } else { close(mut m, .Failed) }
-        return
-    }
-    if setup_response(mut m, id, status) || lookup_response(mut m, id, status) { return }
-    if preference_response(mut m, id, status) { return }
-    if poster_response(mut m, id, status, body) { return }
-    if settings_response(mut m, id, status, body) { return }
-    if m.probe == .Some(id) {
-        m.probe = .None
-        if status == 401 { clear_session(mut m, expired) }
-        return
-    }
-    for i in 0..m.saves.len() {
-        if !(m.saves[i].state is .Sending(pending) && pending == id) { continue }
-        if status == 401 {
-            clear_session(mut m, expired)
-        } else if status == 204 {
-            let _ = m.saves.remove(i) ?? return
-        } else {
-            m.saves[i].state = .Failed
-        }
-        if m.session is .Library && m.library_stale && m.posters.phase is .Closed && m.tracks is .Closed
-            && !m.saves.any({ entry => entry.state is .Sending(_) }) { refresh(mut m) }
-        return
-    }
+priv fn entrance_response(mut m: Model, status: u16, body: str) {
+    let decoded: Option<protocol.Entrance> = if status == 200 { try std.json.decode<protocol.Entrance>(body) } else { .None }
+    let data = decoded ?? protocol.Entrance {}
+    m.signup = if data.allow_signups { .Available } else { .Closed }
+    m.adding_profile = m.adding_profile || (m.session is .SignIn && !m.username.is_empty())
+    m.profiles = move data.profiles
+}
+
+priv fn save_response(mut m: Model, index: u64, status: u16) {
+    if status == 204 { let _ = m.saves.remove(index) ?? return } else { m.saves[index].state = .Failed }
+    if m.session is .Library && m.library_stale && m.posters.phase is .Closed && m.tracks is .Closed
+        && !m.saves.any({ entry => entry.state is .Sending(_) }) { refresh(mut m) }
+}
+
+priv fn session_response(mut m: Model, status: u16, body: str) {
     match m.session {
-        .SigningIn(pending) if id == pending => {
+        .SigningIn(_) => {
             if status == 204 {
                 m.signup = .Closed
                 refresh(mut m)
@@ -276,30 +228,22 @@ pub fn response(mut m: Model, id: u32, status: u16, body: str) {
                         "Sign in again to use this profile."
                     }
                     429 => "Server busy. Try again later."
-                    0 => offline
+                    0 => "Cannot reach the server. Try again."
                     _ if m.signup is .Creating => "Could not create an account. Try again."
                     401 => "Incorrect username or password."
                     _ => "Could not sign in. Try again."
                 }
             }
         }
-        .Scanning(pending) if id == pending => match status {
-            204 | 409 => refresh(mut m)
-            401 => clear_session(mut m, expired)
-            _ => m.session = .Unavailable
-        }
-        .Fetching { id: pending, retries } if id == pending => {
-            if status == 401 {
-                clear_session(mut m, if m.library.username.is_empty() { "" } else { expired })
-                return
-            }
+        .Scanning(_) => if status == 204 || status == 409 { refresh(mut m) } else { m.session = .Unavailable }
+        .Fetching { retries, .. } => {
             if status == 202 && retries < 60 { return refresh(mut m, retries + 1) }
             m.session = .Unavailable
             if status != 200 { return }
             let library = std.json.decode<protocol.Library>(body) catch { std.json.Bad { .. } => return }
             install_library(mut m, move library)
         }
-        .SigningOut(pending) if id == pending => {
+        .SigningOut(_) => {
             clear_session(mut m, if status == 204 || status == 401 { "" } else { "Sign-out not confirmed by server." })
         }
         _ => {}

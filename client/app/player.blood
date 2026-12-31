@@ -18,7 +18,7 @@ pub struct Options {
 
 pub enum Action {
     Local { id: u32, job: LocalJob }
-    Request { id: u32, method: str, path: str, body: str }
+    Request { id: u32, purpose: Purpose, path: str, body: str }
     Load { epoch: u32, path: str, start_ms: u64, options: Options }
     Configure(Options)
     Pause { paused: bool }
@@ -170,7 +170,7 @@ priv fn close(mut m: Model, next: Status) {
     m.menu = .Closed
     m.countdown = 0
     if !local(m) && next is .Failed && m.session is .Watching(_) {
-        m.probe = .Some(request(mut m, "GET", "/api/session", ""))
+        m.probe = .Some(request(mut m, .Read, "/api/session"))
     }
 }
 
@@ -182,7 +182,7 @@ priv fn load(mut m: Model) {
     m.epoch += 1
     m.status = .Loading
     let id = m.library.items[index].id
-    m.inspection = .Some(if local(m) { enqueue(mut m, .Inspect(id)) } else { request(mut m, "GET", "/api/info/$id", "") })
+    m.inspection = .Some(if local(m) { enqueue(mut m, .Inspect(id)) } else { request(mut m, .Inspection, "/api/info/$id") })
 }
 
 priv fn stream_failed(mut m: Model, timeout: bool) {
@@ -247,7 +247,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             m.settings = SettingsState {}
             m.posters = PosterEditor {}
             m.saves.clear()
-            m.session = .SigningOut(request(mut m, "POST", "/api/logout", ""))
+            m.session = .SigningOut(request(mut m, .SignOut, "/api/logout"))
         }
         .Refresh => match m.session {
             .Library | .Unavailable | .Settings if local(m) && m.folders.screen is .Overview => {
@@ -256,7 +256,7 @@ priv fn transition(mut m: Model, msg: Msg) {
             }
             .Library if m.library.admin && !m.library.indexing => {
                 m.library_stale = true
-                m.session = .Scanning(request(mut m, "POST", "/api/rescan", ""))
+                m.session = .Scanning(request(mut m, .Scan, "/api/rescan"))
             }
             .Library => refresh(mut m)
             .Unavailable => refresh(mut m)

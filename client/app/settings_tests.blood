@@ -74,7 +74,7 @@ test "a new viewer can switch modes, retry a taken name, sign in and see fresh s
     let switch = actions.child("switch")
     settings_reply(mut s, "/api/library", 401, "")
     assert s.w.rect_of(switch).is_none()
-    assert s.m.outbox.len() == 1 && s.m.outbox[0] is .Request { method: "GET", .. }
+    assert s.m.outbox.len() == 1 && s.m.outbox[0] is .Request { purpose: .Entrance, .. }
     settings_reply(mut s, "/api/signup", 200, "{\"allow_signups\":true}")
     settings_tap(mut s, fields.child("password"))
     s.w.input_with(mut s.m, .Commit { text: "old" }, draw, on)
@@ -88,8 +88,8 @@ test "a new viewer can switch modes, retry a taken name, sign in and see fresh s
     s.w.input_with(mut s.m, .Commit { text: "sun" }, draw, on)
     s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
     assert s.m.password.value.is_empty() && announcement(s.m) == "Creating account…"
-    let .Request { method, body, .. } = s.m.outbox[0] else { assert false; return }
-    assert method == "POST" && body == std.json.encode(protocol.Login { username: "Bo", password: "sun", device: "Android" })
+    let .Request { purpose, body, .. } = s.m.outbox[0] else { assert false; return }
+    assert purpose is .SignIn && body == std.json.encode(protocol.Login { username: "Bo", password: "sun", device: "Android" })
     settings_reply(mut s, "/api/signup", 409, "")
     assert announcement(s.m) == "That username is already in use."
     settings_tap(mut s, fields.child("user"))
@@ -150,13 +150,13 @@ test "an administrator controls viewer signups until the server manages them" {
     assert s.m.outbox.is_empty()
     settings_tap(mut s, toggle)
     settings_tap(mut s, actions.child("submit"))
-    assert s.m.outbox[0] is .Request { method: "POST", body: "{\"allow_signups\":true}", .. }
+    assert s.m.outbox[0] is .Request { purpose: .Change, body: "{\"allow_signups\":true}", .. }
     settings_reply(mut s, "/api/settings/signups", 204, "")
     data.allow_signups = true
     settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
     settings_tap(mut s, toggle)
     settings_tap(mut s, actions.child("submit"))
-    assert s.m.outbox[0] is .Request { method: "POST", body: "{\"allow_signups\":false}", .. }
+    assert s.m.outbox[0] is .Request { purpose: .Change, body: "{\"allow_signups\":false}", .. }
     settings_reply(mut s, "/api/settings/signups", 403, "")
     data.signups_managed = true
     settings_reply(mut s, "/api/settings", 200, std.json.encode(data))
@@ -227,8 +227,8 @@ test "an administrator creates a viewer, resets their password and changes their
     s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
     s.w.input_with(mut s.m, .Key { key: .Enter }, draw, on)
     assert s.m.settings.password.value.is_empty()
-    let .Request { method, body, .. } = s.m.outbox[0] else { assert false; return }
-    assert method == "POST" && body == std.json.encode(protocol.Login { username: "Bo", password: "☀" })
+    let .Request { purpose, body, .. } = s.m.outbox[0] else { assert false; return }
+    assert purpose is .Change && body == std.json.encode(protocol.Login { username: "Bo", password: "☀" })
     settings_reply(mut s, "/api/users", 204, "")
     data.users.push(protocol.Account { id: 19, username: "Bo", admin: false, disabled: false })
     settings_reply(mut s, "/api/settings", 200, std.json.encode(data))

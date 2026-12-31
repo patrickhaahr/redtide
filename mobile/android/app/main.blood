@@ -63,8 +63,8 @@ priv fn perform(mut s: State, handle: u64, final_save: bool)
     let actions = std.mem.take(mut s.model.outbox)
     for action in move actions {
         match move action {
-            .Request { id, method, path, body } => {
-                network.submit(mut s.client, mut s.model, id, method, path, move body, final_save)
+            .Request { id, purpose, path, body } => {
+                network.submit(mut s.client, mut s.model, id, purpose, path, move body, final_save)
             }
             .Fullscreen => toggle_fullscreen(mut s, handle)
             event => {

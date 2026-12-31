@@ -159,7 +159,7 @@ test "subtitle rendering follows playback, keeps timing and language, and exclud
     press_player(mut w, mut m, modes.child("Server"))
     assert m.options.subtitle == 0 && !m.options.burn && m.menu is .Subtitles
     assert m.outbox.len() == 1
-    let .Request { method: "PUT", path: "/api/preferences/rendering", body, .. } = m.outbox[0] else { assert false; return }
+    let .Request { purpose: .Preference, path: "/api/preferences/rendering", body, .. } = m.outbox[0] else { assert false; return }
     assert body == std.json.encode(protocol.Preferences { rendering: "server" })
     press_player(mut w, mut m, captions.child("track-10001"))
     assert m.options.burn && m.options.subtitle == 10001
@@ -170,7 +170,7 @@ test "subtitle rendering follows playback, keeps timing and language, and exclud
     press_player(mut w, mut m, modes.child("Auto"))
     assert m.library.preferences.subtitle == "deu" && m.library.preferences.rendering == "auto"
     assert m.outbox.len() == 2
-    assert m.outbox[0] is .Request { method: "PUT", path: "/api/preferences/rendering", .. }
+    assert m.outbox[0] is .Request { purpose: .Preference, path: "/api/preferences/rendering", .. }
     assert m.outbox[1] is .Configure(Options { subtitle: 10001, burn: false, delay_ms: 100, .. })
     press_player(mut w, mut m, captions.child("track-1"))
     assert m.options.burn && m.options.subtitle == 1

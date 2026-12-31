@@ -136,7 +136,7 @@ fn poll(mut disk: Disk, mut model: app.Model) -> bool needs { std.sys.Fs } {
                     app.response(mut model, id, 422, "")
                     continue
                 }
-                if app.active_inspection(model) != .Some(id) {
+                if app.wanted(model) != .Some(id) {
                     release_files(move files)
                     continue
                 }

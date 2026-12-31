@@ -7,14 +7,13 @@ priv fn choose_lookup(mut m: Model, enabled: bool) {
     if !(m.session is .Setup(.Choosing) | .Setup(.Failed)) { return }
     let choice = protocol.LookupToggle { enabled, setup: true }
     let id = if local(m) { enqueue(mut m, .AutoPosters(choice)) } else {
-        request(mut m, "POST", "/api/settings/online", std.json.encode(choice))
+        request(mut m, .Change, "/api/settings/online", std.json.encode(choice))
     }
     m.session = .Setup(.Saving { id, enabled })
 }
 
-priv fn setup_response(mut m: Model, id: u32, status: u16) -> bool {
-    let .Setup(.Saving { id: pending, enabled }) = m.session else { return false }
-    if id != pending { return false }
+priv fn setup_response(mut m: Model, status: u16) {
+    let .Setup(.Saving { enabled, .. }) = m.session else { return }
     if status == 204 {
         m.library.auto_posters = enabled
         m.library.lookup_setup = false
@@ -22,9 +21,7 @@ priv fn setup_response(mut m: Model, id: u32, status: u16) -> bool {
     if local(m) {
         m.session = if status == 204 || status == 409 { .Scanning(enqueue(mut m, .Scan([]))) } else { .Setup(.Failed) }
     } else if status == 204 { m.session = .Library }
-    else if status == 401 { clear_session(mut m, "Session expired. Sign in again.") }
     else { refresh(mut m) }
-    true
 }
 
 priv const SETUP_TITLE: str = "Posters and metadata"

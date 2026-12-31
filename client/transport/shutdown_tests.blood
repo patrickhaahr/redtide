@@ -6,9 +6,9 @@ test "closing cancels a stalled library read and sends the last checkpoint witho
         defer std.sys.Net.close_quiet(move listener)
         let origin = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
         let client = start(origin)
-        let model = app.start(false)
+        let model = app.start()
         model.device = "Android"
-        submit(mut client, mut model, 1, "GET", "/api/library", "")
+        submit_next(mut client, mut model)
         let peer = try { http.Socket.from_fd(std.sys.Net.accept(listener)?)? } catch { _ => { close(move client); assert false; return } }
         defer peer.close()
         let deadline = std.sys.Clock.now() + 2000000000
@@ -20,10 +20,10 @@ test "closing cancels a stalled library read and sends the last checkpoint witho
         }
         assert found
         let begin = std.sys.Clock.now()
-        submit(mut client, mut model, 2, "PUT", "/api/progress/12", "{}")
-        submit(mut client, mut model, 3, "GET", "/api/info/4", "")
-        submit(mut client, mut model, 4, "GET", "/api/art/5", "")
-        submit(mut client, mut model, 5, "PUT", "/api/progress/13", "{}", true)
+        submit(mut client, mut model, 2, .Progress, "/api/progress/12", "{}")
+        submit(mut client, mut model, 3, .Inspection, "/api/info/4", "")
+        submit(mut client, mut model, 4, .Read, "/api/art/5", "")
+        submit(mut client, mut model, 5, .Progress, "/api/progress/13", "{}", true)
         close(move client)
         assert std.sys.Clock.now() - begin < 1000000000
         std.sys.Net.set_nonblocking(listener, true)?
@@ -50,9 +50,13 @@ priv fn next_request(listener: std.os.Fd, deadline: u64) -> http.Socket
 
 priv fn submit_action(mut client: Client, mut model: app.Model, move msg: app.Msg) needs { std.sys.Fs } {
     let _ = app.on(mut model, move msg, .new())
+    submit_next(mut client, mut model)
+}
+
+priv fn submit_next(mut client: Client, mut model: app.Model) needs { std.sys.Fs } {
     assert model.outbox.len() == 1
-    let .Request { id, method, path, body } = model.outbox.pop() ?? { assert false; return } else { assert false; return }
-    submit(mut client, mut model, id, method, path, move body)
+    let .Request { id, purpose, path, body } = model.outbox.pop() ?? { assert false; return } else { assert false; return }
+    submit(mut client, mut model, id, purpose, path, move body)
 }
 
 test "playback interrupts an outstanding scan or library refresh over HTTP" {
@@ -116,9 +120,9 @@ test "a new opening skips queued metadata and cancels the previous movie while w
         defer std.sys.Net.close_quiet(move listener)
         let client = start("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")
         defer close(move client)
-        let model = app.start(false)
+        let model = app.start()
         model.device = "Linux"
-        submit(mut client, mut model, 1, "GET", "/api/library", "")
+        submit_next(mut client, mut model)
         let deadline = std.sys.Clock.now() + 2000000000
         let first = next_request(listener, deadline)?
         defer first.close()
@@ -129,20 +133,33 @@ test "a new opening skips queued metadata and cancels the previous movie while w
             if line.ascii_lower_str() == "x-redtide-device: linux" { found = true }
         }
         assert found
-        model.inspection = .Some(2)
-        submit(mut client, mut model, 2, "GET", "/api/info/12", "")
-        model.inspection = .Some(3)
-        submit(mut client, mut model, 3, "GET", "/api/info/13", "")
-        first.write_all("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n", deadline)?
+        let items = "{\"id\":12,\"title\":\"A\",\"position_ms\":0},{\"id\":13,\"title\":\"B\",\"position_ms\":0},{\"id\":14,\"title\":\"C\",\"position_ms\":0}"
+        let body = "{\"username\":\"Ava\",\"items\":[$items]}"
+        first.write_all("HTTP/1.1 200 OK\r\nContent-Length: ${body.len}\r\nConnection: close\r\n\r\n$body", deadline)?
+        let reply = client.replies.recv() ?? { assert false; return }
+        client.outstanding -= 1
+        app.response(mut model, reply.id, reply.status, reply.body)
+        submit_action(mut client, mut model, .Mark(0))
+        let blocking = next_request(listener, deadline)?
+        defer blocking.close()
+        assert blocking.read_line_str(4096, deadline)? == .Some("PUT /api/progress/12 HTTP/1.1")
+        submit_action(mut client, mut model, .Select(0))
+        leave_video(mut model)
+        submit_action(mut client, mut model, .Select(1))
+        blocking.write_all("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n", deadline)?
         let stalled = next_request(listener, deadline)?
         defer stalled.close()
         assert stalled.read_line_str(4096, deadline)? == .Some("GET /api/info/13 HTTP/1.1")
-        model.inspection = .None
+        leave_video(mut model)
         let _ = poll(mut client, mut model)
-        model.inspection = .Some(4)
-        submit(mut client, mut model, 4, "GET", "/api/info/14", "")
+        submit_action(mut client, mut model, .Select(2))
         let latest = next_request(listener, deadline)?
         defer latest.close()
         assert latest.read_line_str(4096, deadline)? == .Some("GET /api/info/14 HTTP/1.1")
     }
+}
+
+priv fn leave_video(mut model: app.Model) {
+    let _ = app.on(mut model, .Back, .new())
+    model.outbox.clear()
 }

@@ -109,16 +109,13 @@ priv fn leave_folders(mut m: Model) {
     m.folders.screen = .Overview
 }
 
-priv fn lookup_response(mut m: Model, id: u32, status: u16) -> bool {
-    if !local(m) || !(m.session is .Settings) { return false }
-    let .Saving { id: pending, enabled } = m.folders.screen else { return false }
-    if id != pending { return false }
+priv fn lookup_response(mut m: Model, status: u16) {
+    let .Saving { enabled, .. } = m.folders.screen else { return }
     m.folders.screen = .Overview
     if status == 204 {
         m.library.auto_posters = enabled
         m.library_stale = true
     } else { m.folders.error = "Could not save the lookup setting. Try again." }
-    true
 }
 
 pub fn directory_loaded(mut m: Model, id: u32, move listing: Option<Directory>) {
@@ -143,8 +140,7 @@ pub fn local_library(mut m: Model, id: u32, move folders: Vec<protocol.Folder>, 
 }
 
 pub fn library_error(mut m: Model, id: u32, message: str) {
-    if setup_response(mut m, id, 500) { return }
-    if lookup_response(mut m, id, 500) { return }
+    if waiter(m, id) is .Some(.Setup | .Lookup) { return response(mut m, id, 500, "") }
     if !local(m) || !(m.session is .Scanning(pending) | .Fetching { id: pending, .. } && id == pending) { return }
     m.library_stale = false
     m.library.indexing = false
@@ -154,11 +150,12 @@ pub fn library_error(mut m: Model, id: u32, message: str) {
 
 pub fn local_info(mut m: Model, id: u32, move info: protocol.Info) {
     if !local(m) { return }
-    if m.tracks is .Loading { id: pending, .. } && pending == id {
-        let _ = tracks_loaded(mut m, id, 200, .Some(move info))
-        return
+    match waiter(m, id) {
+        .Some(.Tracks) => tracks_loaded(mut m, .Some(move info))
+        .Some(.Opening) => {
+            m.inspection = .None
+            open_movie(mut m, move info)
+        }
+        _ => {}
     }
-    if m.inspection != .Some(id) { return }
-    m.inspection = .None
-    open_movie(mut m, move info)
 }
