@@ -36,7 +36,7 @@ Run these checks on the APK after a Blood upgrade. The scene tests supply the re
 
 Home, Movies, Shows and Continue sit side by side in that order. `client/app/pager.blood` draws the neighbouring page and `mobile/android/keyboard/scroll.blood` tracks the finger. Start on Home and record `gesture pan 850 1700 -650 20 250` three times, then once more on Continue. Expect one page per swipe, both pages moving together in the recording, and a spring back at the end. Return with `gesture pan 230 1700 650 0 250`. A slow `gesture pan 500 1700 -250 0 900` should spring back. Reverse a swipe before lifting and expect the original page. Touch a moving page to stop it and check that no title opens.
 
-A sideways swipe on the featured Home cover changes the title. Search, title pages, settings and the player do not change page. Check that vertical scrolling and horizontal seeking still work.
+On Home, a swipe that starts on a shelf's thumbnails slides that shelf by pairs and leaves the page and the other shelves alone. A hard flick crosses several pairs, both ends spring back, and the content below keeps its height. Headings, the featured text and gaps turn the page, and so does a shelf with nothing more to show. Flick a shelf and scroll down at once to check that it finishes settling. A sideways swipe on the featured Home cover changes the title. Search, title pages, settings and the player do not change page. Check that vertical scrolling and horizontal seeking still work.
 
 ## Thumbnail reuse
 

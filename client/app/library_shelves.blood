@@ -36,7 +36,7 @@ priv fn card_name(item: protocol.Video, tile: Tile) -> str {
     "${item.series} · ${item.title}"
 }
 
-priv fn card(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32, landscape: bool) {
+priv fn card(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32, landscape: bool, steady: bool = false) {
     let p = palette()
     let item = m.library.items[tile.index]
     let name = card_name(item, tile)
@@ -64,10 +64,14 @@ priv fn card(m: Model, mut v: ui.View<Msg>, tile: Tile, width: f32, landscape: b
             gap: 3.0, pad: ui.Insets { left: 2.0, right: 2.0, top: 0.0, bottom: 6.0 }
         }) { mut v =>
             let columns = ((width - 4.0) / (size * 0.64)).to_u64()
-            let text = ui.tokens.fit(name, columns * 2, .Right)
+            let fixed = steady && !m.web
+            let text = if fixed { preview_text(name, columns - 1, 2) } else { ui.tokens.fit(name, columns * 2, .Right) }
             wrapped_text(mut v, "name", text, columns, label(mut v, size, ui.FACE_SEMIBOLD, p.ink))
             let ink = if !item.available || resumable(item) { p.accent } else { p.muted }
             v.text_box("info", detail, .Fill, .Hug, label(mut v, 13.0, ui.FACE_MEDIUM, ink))
+            if fixed && text.len() <= columns {
+                v.text_box("room", " ", .Fill, .Hug, label(mut v, size, ui.FACE_SEMIBOLD, p.ink))
+            }
         }
     }
 }
@@ -103,13 +107,13 @@ priv fn columns_for(content: f32, landscape: bool) -> u64 {
     std.num.max(2u64, ((content + 14.0) / target).to_u64())
 }
 
-priv fn card_row(m: Model, mut v: ui.View<Msg>, tiles: Vec<Tile>, from: u64, last: u64, content: f32, landscape: bool) {
-    let gap: f32 = if content < 560.0 { 12.0 } else { 18.0 }
+priv fn card_row(m: Model, mut v: ui.View<Msg>, tiles: Vec<Tile>, from: u64, last: u64, content: f32, landscape: bool, steady: bool = false) {
+    let gap = shelf_gap(content)
     let columns = columns_for(content, landscape)
     let width = (content + gap) / columns.to_f32() - gap
     v.row_ix(from, ui.Box { gap }) { mut v =>
         for i in from..std.num.min(from + columns, last) {
-            card(m, mut v, tiles[i], width, landscape)
+            card(m, mut v, tiles[i], width, landscape, steady)
         }
     }
 }
@@ -142,7 +146,10 @@ priv fn shelf(m: Model, mut v: ui.View<Msg>, row_items: Shelf, name: str, open: 
                 }
             }
         }
-        card_row(m, mut v, row_items.tiles, page * columns, count, content, landscape)
+        if m.pager is .Reeling { row: moving, shift } && moving == row {
+            let at = page.to_f32() - shift / (content + shelf_gap(content))
+            reel(m, mut v, row_items.tiles, at, columns, content, landscape)
+        } else { card_row(m, mut v, row_items.tiles, page * columns, count, content, landscape, true) }
     }
 }
 

@@ -9,18 +9,26 @@ struct Pace {
 }
 
 @derive(Copy)
+struct Ease {
+    start: u64
+    origin: f32
+    speed: f32
+    lane: app.Lane
+}
+
+@derive(Copy)
 pub enum Scroll {
     Idle
-    Pressed { id: ui.Id, since: u64, caught: bool, pitch: f32 }
-    Lifted { id: ui.Id, since: u64, pitch: f32 }
-    Dragging { id: ui.Id, pace: Pace }
+    Pressed { id: ui.Id, since: u64, caught: bool, lane: app.Lane, held: app.Lane }
+    Lifted { id: ui.Id, since: u64, lane: app.Lane, held: app.Lane }
+    Dragging { id: ui.Id, pace: Pace, tail: Option<Ease> }
     Gliding { id: ui.Id, start: u64, origin: f32, distance: f32, duration: f32 }
-    Paging { pace: Pace, pitch: f32 }
-    Settling { start: u64, origin: f32, speed: f32, pitch: f32 }
+    Paging { pace: Pace, lane: app.Lane }
+    Settling { ease: Ease }
 }
 
 pub fn moving(scroll: Scroll) -> bool {
-    scroll is .Lifted { .. } | .Gliding { .. } | .Settling { .. }
+    scroll is .Lifted { .. } | .Gliding { .. } | .Settling { .. } | .Dragging { tail: .Some(_), .. }
 }
 
 priv fn Pace.add(mut p: Pace, moved: f32, now: u64) {
@@ -49,22 +57,49 @@ priv fn release(w: ui.Scene<app.Msg>, id: ui.Id, speed: f32, now: u64) -> Scroll
 
 priv const PAGE_STIFFNESS: f32 = 15.0
 
-priv fn settle(mut model: app.Model, pitch: f32, speed: f32, now: u64, reduced: bool) -> Scroll {
-    let shift = app.page_shift(model)
-    let onward = if speed.abs() >= 300.0 { speed * shift > 0.0 } else { shift.abs() > pitch * 0.5 }
-    if onward { app.turn_page(mut model, pitch) }
+priv fn settle(mut model: app.Model, lane: app.Lane, speed: f32, now: u64, reduced: bool) -> Option<Ease> {
+    app.land_page(mut model, speed, lane)
     let origin = app.page_shift(model)
-    if origin == 0.0 || reduced {
+    if origin == 0.0 || reduced || lane.pitch <= 0.0 {
         app.place_page(mut model, 0.0)
-        return .Idle
+        return .None
     }
     let limit = -PAGE_STIFFNESS * origin
     let start = std.num.clamp(speed, std.num.min(0.0, limit), std.num.max(0.0, limit))
-    .Settling { start: now, origin, speed: start, pitch }
+    .Some(Ease { start: now, origin, speed: start, lane })
 }
 
-priv fn rest(mut model: app.Model, pitch: f32, now: u64, reduced: bool) -> Scroll {
-    if app.page_shift(model) == 0.0 { .Idle } else { settle(mut model, pitch, 0.0, now, reduced) }
+priv fn rest(mut model: app.Model, lane: app.Lane, now: u64, reduced: bool, speed: f32 = 0.0) -> Scroll {
+    let ease = settle(mut model, lane, speed, now, reduced) ?? return .Idle
+    .Settling { ease }
+}
+
+priv fn Ease.step(e: Ease, mut model: app.Model, now: u64, still: bool) -> bool {
+    let t = now.saturating_sub(e.start).to_f32() * 1.0e-9
+    let shift = (e.origin + (e.speed + PAGE_STIFFNESS * e.origin) * t) * std.f32.exp(-PAGE_STIFFNESS * t)
+    let done = still || shift.abs() < 0.5
+    app.place_page(mut model, if done { 0.0 } else { shift })
+    done
+}
+
+priv fn lane_of(scroll: Scroll) -> app.Lane {
+    match scroll {
+        .Pressed { held, .. } | .Lifted { held, .. } => held
+        .Paging { lane, .. } => lane
+        .Settling { ease } | .Dragging { tail: .Some(ease), .. } => ease.lane
+        _ => app.Lane {}
+    }
+}
+
+priv fn lift(mut model: app.Model, id: ui.Id, since: u64, lane: app.Lane, held: app.Lane, a: f32, b: f32, now: u64, still: bool) -> Scroll {
+    let pace = Pace { last: since }
+    if held.pitch > 0.0 && held.row.is_none() { return .Paging { pace, lane: held } }
+    if lane.pitch > 0.0 && a.abs() > b.abs() {
+        if lane.row != held.row { app.place_page(mut model, 0.0) }
+        return .Paging { pace, lane }
+    }
+    let tail = settle(mut model, held, 0.0, now, still)
+    if !id.is_none() { .Dragging { id, pace, tail } } else if tail is .Some(ease) { .Settling { ease } } else { .Idle }
 }
 
 fn scroll_event(mut scroll: Scroll, mut w: ui.Scene<app.Msg>, mut model: app.Model, ev: ui.engine.HostEvent, reduced: bool) -> Option<ui.engine.HostEvent> {
@@ -77,68 +112,64 @@ fn scroll_event(mut scroll: Scroll, mut w: ui.Scene<app.Msg>, mut model: app.Mod
         let x = ev.a.to_f32() / 16.0
         let y = ev.b.to_f32() / 16.0
         let id = if w.scroll_range(x, y) is .Some(range) && range.most > 0.0 { ui.Id { bits: range.key } } else { ui.Id.none() }
-        let pitch = if before != 0.0 { page_width(previous) } else { app.page_pitch(model, w, ui.key("android"), y) }
+        let held = if before != 0.0 { lane_of(previous) } else { app.Lane {} }
         let caught = before != 0.0 || (previous is .Gliding { id: old, .. } && old == id)
-        scroll = .Pressed { id, since: now, caught, pitch }
+        scroll = .Pressed { id, since: now, caught, lane: app.lane_at(model, w, ui.key("android"), y), held }
         if caught { next = .Some(ui.engine.HostEvent { kind: ui.engine.EV_MOVE, ..ev }) }
     } else if ev.kind == ui.engine.EV_BLUR {
         if ev.a == 0 && ev.b == 0 {
             app.place_page(mut model, 0.0)
             scroll = .Idle
-        } else if previous is .Pressed { id, since, pitch, .. } {
-            scroll = .Lifted { id, since, pitch }
+        } else if previous is .Pressed { id, since, lane, held, .. } {
+            scroll = .Lifted { id, since, lane, held }
         } else {
-            scroll = rest(mut model, page_width(previous), now, still)
+            scroll = rest(mut model, lane_of(previous), now, still)
         }
     } else if ev.kind == ui.engine.EV_SCROLL {
         let a = ev.a.to_f32() / 16.0
         let b = ev.b.to_f32() / 16.0
-        if previous is .Lifted { id, since, pitch } {
-            let sideways = pitch > 0.0 && (before != 0.0 || a.abs() > b.abs())
-            scroll = if sideways { .Paging { pace: Pace { last: since }, pitch } }
-                else if id.is_none() { .Idle } else { .Dragging { id, pace: Pace { last: since } } }
+        if previous is .Lifted { id, since, lane, held } {
+            scroll = lift(mut model, id, since, lane, held, a, b, now, still)
         }
-        if scroll is .Paging { pace, pitch } {
-            app.drag_page(mut model, a, pitch)
+        if scroll is .Paging { pace, lane } {
+            app.drag_page(mut model, a, lane)
             let moved = pace
             moved.add(a, now)
-            scroll = .Paging { pace: moved, pitch }
+            scroll = .Paging { pace: moved, lane }
             next = .None
         } else {
             next = .Some(ui.engine.HostEvent { a: 0, ..ev })
-            if scroll is .Dragging { id, pace } {
+            if scroll is .Dragging { id, pace, tail } {
                 let moved = pace
                 moved.add(-b, now)
-                scroll = .Dragging { id, pace: moved }
-            } else {
+                scroll = .Dragging { id, pace: moved, tail }
+            } else if !(previous is .Lifted { .. }) {
                 app.place_page(mut model, 0.0)
                 scroll = .Idle
             }
         }
     } else if ev.kind == ui.engine.EV_UP {
         match previous {
-            .Dragging { id, pace } => {
+            .Dragging { id, pace, .. } => {
+                app.place_page(mut model, 0.0)
                 scroll = if still { .Idle } else { release(w, id, pace.lift(now), now) }
-                return .None
+                next = .None
             }
-            .Paging { pace, pitch } => {
-                scroll = settle(mut model, pitch, pace.lift(now), now, still)
+            .Paging { pace, lane } => {
+                scroll = rest(mut model, lane, now, still, pace.lift(now))
                 next = .None
             }
             _ => {
-                scroll = rest(mut model, page_width(previous), now, still)
+                scroll = rest(mut model, lane_of(previous), now, still)
                 if previous is .Pressed { caught: true, .. } { next = .None }
             }
         }
     } else if ev.kind == ui.engine.EV_TICK {
         match previous {
-            .Lifted { pitch, .. } => scroll = rest(mut model, pitch, now, still)
-            .Settling { start, origin, speed, .. } => {
-                let t = now.saturating_sub(start).to_f32() * 1.0e-9
-                let shift = (origin + (speed + PAGE_STIFFNESS * origin) * t) * std.f32.exp(-PAGE_STIFFNESS * t)
-                let done = still || shift.abs() < 0.5
-                app.place_page(mut model, if done { 0.0 } else { shift })
-                if done { scroll = .Idle }
+            .Lifted { held, .. } => scroll = rest(mut model, held, now, still)
+            .Settling { ease } => if ease.step(mut model, now, still) { scroll = .Idle }
+            .Dragging { id, pace, tail: .Some(ease) } => {
+                if ease.step(mut model, now, still) { scroll = .Dragging { id, pace, tail: .None } }
             }
             .Gliding { .. } => return glide(mut scroll, w, ev, still)
             _ => {}
@@ -149,13 +180,6 @@ fn scroll_event(mut scroll: Scroll, mut w: ui.Scene<app.Msg>, mut model: app.Mod
     }
     if app.page_shift(model) != before { w.invalidate() }
     next
-}
-
-priv fn page_width(scroll: Scroll) -> f32 {
-    match scroll {
-        .Pressed { pitch, .. } | .Lifted { pitch, .. } | .Paging { pitch, .. } | .Settling { pitch, .. } => pitch
-        _ => 0.0
-    }
 }
 
 priv fn glide(mut scroll: Scroll, w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent, still: bool) -> Option<ui.engine.HostEvent> {

@@ -3,6 +3,7 @@ namespace app
 enum Pager {
     Still
     Between { shift: f32, beside: Option<Browse> }
+    Reeling { row: u32, shift: f32 }
 }
 
 priv fn neighbour(filter: Filter, shift: f32) -> Option<Filter> {
@@ -20,24 +21,79 @@ priv fn paging(m: Model) -> bool {
 }
 
 pub fn page_shift(m: Model) -> f32 {
-    if m.pager is .Between { shift, .. } { shift } else { 0.0 }
+    if m.pager is .Between { shift, .. } | .Reeling { shift, .. } { shift } else { 0.0 }
 }
 
-pub fn page_pitch(m: Model, scene: ui.Scene<Msg>, root: ui.Id, y: f32) -> f32 {
-    if !paging(m) { return 0.0 }
+@derive(Copy)
+pub struct Lane {
+    pub row: Option<u32> = .None
+    pub pitch: f32 = 0.0
+    pages: u64 = 1
+}
+
+priv fn Shelf.place(s: Shelf) -> (u64, u64) { (s.page, s.tiles.len()) }
+
+priv fn shelf_at(b: Browse, row: u32) -> Option<(u64, u64)> {
+    if genre_rows(b) { return if row.to_u64() < b.groups.len() { .Some(b.groups[row.to_u64()].place()) } else { .None } }
+    if !home_screen(b) { return .None }
+    match row {
+        0 => .Some(b.continuing.place())
+        1 => .Some(b.movies.place())
+        2 => .Some(b.shows.place())
+        _ => .None
+    }
+}
+
+priv fn shelf_gap(content: f32) -> f32 {
+    if content < 560.0 { 12.0 } else { 18.0 }
+}
+
+pub fn lane_at(m: Model, scene: ui.Scene<Msg>, root: ui.Id, y: f32) -> Lane {
+    if !paging(m) { return Lane {} }
     let library = root.child(m.viewer_root).child("library")
-    let pages = scene.rect_of(library.child("pages")) ?? return 0.0
-    let frame = scene.rect_of(library) ?? return 0.0
-    if y < pages.y || y > pages.y + pages.h { 0.0 } else { frame.w }
+    let pages = scene.rect_of(library.child("pages")) ?? return Lane {}
+    let frame = scene.rect_of(library) ?? return Lane {}
+    if y < pages.y || y > pages.y + pages.h { return Lane {} }
+    let home = home_screen(m.browse)
+    let list = library.child("pages").child(if home { "home" } else { list_key(m.browse) })
+    for row in 0..std.num.max(3u64, m.browse.groups.len()) {
+        let (_, count) = shelf_at(m.browse, row.to_u32()) ?? break
+        let area = scene.rect_of(list.index(row)) ?? continue
+        let section = scene.rect_of(list.index(row).child("section")) ?? continue
+        if y <= section.y + section.h || y > area.y + area.h { continue }
+        let columns = columns_for(area.w, home && row == 0)
+        if count <= columns { break }
+        return Lane { row: .Some(row.to_u32()), pitch: area.w + shelf_gap(area.w), pages: (count + columns - 1) / columns }
+    }
+    Lane { pitch: frame.w }
 }
 
-pub fn drag_page(mut m: Model, delta: f32, pitch: f32) {
-    if !paging(m) || pitch <= 0.0 {
+priv fn resist(from: f32, delta: f32, room: f32) -> f32 {
+    from + delta * 0.5 * std.num.max(0.0, 1.0 - from.abs() / room)
+}
+
+pub fn drag_page(mut m: Model, delta: f32, lane: Lane) {
+    if !paging(m) || lane.pitch <= 0.0 {
         m.pager = .Still
         return
     }
     let from = page_shift(m)
-    let to = std.num.clamp(from + delta, -pitch, pitch)
+    if lane.row is .Some(row) {
+        let (page, _) = shelf_at(m.browse, row) ?? return
+        let at = std.num.min(page, lane.pages - 1)
+        let most = at.to_f32() * lane.pitch
+        let least = most - (lane.pages - 1).to_f32() * lane.pitch
+        let past = if from > most { from - most } else if from < least { from - least } else { 0.0 }
+        let to = if past * delta > 0.0 { from - past + resist(past, delta, lane.pitch * 0.35) } else {
+            let free = from + delta
+            if free > most && from <= most { most + resist(0.0, free - most, lane.pitch * 0.35) }
+            else if free < least && from >= least { least + resist(0.0, free - least, lane.pitch * 0.35) }
+            else { free }
+        }
+        m.pager = if to == 0.0 { .Still } else { .Reeling { row, shift: to } }
+        return
+    }
+    let to = std.num.clamp(from + delta, -lane.pitch, lane.pitch)
     if to == 0.0 {
         m.pager = .Still
         return
@@ -51,23 +107,67 @@ pub fn drag_page(mut m: Model, delta: f32, pitch: f32) {
         navigate(mut next, m.library.items, .Filter(filter))
         m.pager = .Between { shift: to, beside: .Some(move next) }
     } else {
-        let room = std.num.max(0.0, 1.0 - from.abs() / (pitch * 0.35))
-        let eased = if from * delta < 0.0 { to } else { from + delta * 0.5 * room }
-        m.pager = .Between { shift: eased, beside: .None }
+        m.pager = .Between { shift: if from * delta < 0.0 { to } else { resist(from, delta, lane.pitch * 0.35) }, beside: .None }
     }
 }
 
 pub fn place_page(mut m: Model, to: f32) {
     let was = std.mem.replace(mut m.pager, .Still)
-    if move was is .Between { beside, .. } && to != 0.0 { m.pager = .Between { shift: to, beside: move beside } }
+    if to == 0.0 { return }
+    match move was {
+        .Between { beside, .. } => m.pager = .Between { shift: to, beside: move beside }
+        .Reeling { row, .. } => m.pager = .Reeling { row, shift: to }
+        .Still => {}
+    }
 }
 
-pub fn turn_page(mut m: Model, pitch: f32) {
-    if m.pager is .Between { beside: .None, .. } || pitch <= 0.0 { return }
+priv const FLICK: f32 = 300.0
+
+pub fn land_page(mut m: Model, speed: f32, lane: Lane) {
+    if lane.pitch <= 0.0 { return }
+    if m.pager is .Reeling { row, shift } {
+        land_reel(mut m, row, shift, speed, lane)
+        return
+    }
+    let shift = page_shift(m)
+    let onward = if speed.abs() >= FLICK { speed * shift > 0.0 } else { shift.abs() > lane.pitch * 0.5 }
+    if !onward || m.pager is .Between { beside: .None, .. } { return }
     let was = std.mem.replace(mut m.pager, .Still)
-    if move was is .Between { shift, beside: .Some(next) } {
+    if move was is .Between { beside: .Some(next), .. } {
         let old = std.mem.replace(mut m.browse, move next)
-        m.pager = .Between { shift: if shift < 0.0 { shift + pitch } else { shift - pitch }, beside: .Some(move old) }
+        m.pager = .Between { shift: if shift < 0.0 { shift + lane.pitch } else { shift - lane.pitch }, beside: .Some(move old) }
+    }
+}
+
+priv fn land_reel(mut m: Model, row: u32, shift: f32, speed: f32, lane: Lane) {
+    let (page, _) = shelf_at(m.browse, row) ?? return
+    let last = (lane.pages - 1).to_f32()
+    let from = std.num.min(page.to_f32(), last)
+    let at = from - shift / lane.pitch
+    let near = std.f32.round(at - if speed.abs() >= FLICK { speed * 0.2 / lane.pitch } else { 0.0 })
+    let target = if speed <= -FLICK { std.num.max(near, std.f32.floor(at) + 1.0) }
+        else if speed >= FLICK { std.num.min(near, std.f32.ceil(at) - 1.0) } else { near }
+    let next = std.num.clamp(target, 0.0, last)
+    navigate(mut m.browse, m.library.items, .Shelf { row, page: next.to_u64() })
+    place_page(mut m, shift + (next - from) * lane.pitch)
+}
+
+priv fn reel(m: Model, mut v: ui.View<Msg>, tiles: Vec<Tile>, at: f32, columns: u64, content: f32, landscape: bool) {
+    let gap = shelf_gap(content)
+    let step = (content + gap) / columns.to_f32()
+    let offset = at * (content + gap)
+    let first = std.num.max(0.0, std.f32.floor(offset / step))
+    let from = std.num.min(first.to_u64(), tiles.len() - 1)
+    let count = std.num.min(columns + 1, tiles.len() - from)
+    let width = count.to_f32() * step - gap
+    let skew = 2.0 * (from.to_f32() * step - offset) + width - content
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("reel", ui.Box { w: .Fixed(content), justify: .Center, style: clip }) { mut v =>
+        if skew > 0.0 { v.spacer("before", .Fixed(skew), .Hug) }
+        v.row("cards", ui.Box { w: .Fixed(width), gap }) { mut v =>
+            for i in from..from + count { card(m, mut v, tiles[i], step - gap, landscape, true) }
+        }
+        if skew < 0.0 { v.spacer("after", .Fixed(-skew), .Hug) }
     }
 }
 

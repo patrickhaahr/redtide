@@ -12,8 +12,9 @@ priv fn shelves() -> Screen {
     let items = ""
     for i in 1..61 {
         if i > 1 { items.push(",") }
+        let tail = ["", " Beyond", " Beyond the Boundary", " Beyond the Boundary I'll Be Here Tomorrow Evening"][i % 4]
         let show = if i % 3 == 0 { ",\"series\":\"Show $i\",\"season\":1,\"episode\":1" } else { "" }
-        items.push("{\"id\":$i,\"title\":\"Film $i\",\"position_ms\":${if i % 2 == 0 { 9000u64 } else { 0 }},\"duration_ms\":90000$show}")
+        items.push("{\"id\":$i,\"title\":\"Film $i$tail\",\"position_ms\":${if i % 2 == 0 { 9000u64 } else { 0 }},\"duration_ms\":90000$show}")
     }
     app.response(mut s.model, 1, 200, "{\"username\":\"ava\",\"items\":[$items]}")
     frame(mut s)
@@ -26,9 +27,9 @@ priv fn left(s: Screen, name: app.Filter) -> f32 needs { std.r#test.Asserts } {
     (rect ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }).x
 }
 
-priv fn grab(mut s: Screen) {
-    input(mut s, ui.engine.EV_DOWN, 10, 200, 700)
-    input(mut s, ui.engine.EV_BLUR, 16, 200, 700)
+priv fn grab(mut s: Screen, y: i32 = 380) {
+    input(mut s, ui.engine.EV_DOWN, 10, 200, y)
+    input(mut s, ui.engine.EV_BLUR, 16, 200, y)
 }
 
 priv fn pull(mut s: Screen, dx: i32, steps: i32, ms: u64 = 16) {
@@ -112,15 +113,15 @@ test "a finger catches a moving page without opening a title and can send it bac
         for _ in 0..ticks { input(mut s, ui.engine.EV_TICK, 12) }
         let caught = app.page_shift(s.model)
         assert caught > 0.0
-        input(mut s, ui.engine.EV_DOWN, 4, 200, 700)
+        input(mut s, ui.engine.EV_DOWN, 4, 200, 380)
         input(mut s, ui.engine.EV_TICK, 300)
         assert app.page_shift(s.model) == caught
         if ticks % 2 == 0 {
-            input(mut s, ui.engine.EV_UP, 4, 200, 700)
+            input(mut s, ui.engine.EV_UP, 4, 200, 380)
             wait(mut s)
             assert app.announcement(s.model) == "Library" && showing(s, if caught > 195.0 { .All } else { .Movies })
         } else {
-            input(mut s, ui.engine.EV_BLUR, 4, 200, 700)
+            input(mut s, ui.engine.EV_BLUR, 4, 200, 380)
             pull(mut s, 12, 5)
             input(mut s, ui.engine.EV_UP, 4, 260, 700)
             wait(mut s)
@@ -136,7 +137,7 @@ test "cancelled swipes, reduced motion and leaving the app never strand a page b
             grab(mut s)
             pull(mut s, -step, 6)
             match ending {
-                0 => input(mut s, ui.engine.EV_BLUR, 4, 200, 700)
+                0 => input(mut s, ui.engine.EV_BLUR, 4, 200, 380)
                 1 => input(mut s, ui.engine.EV_BLUR, 4)
                 2 => input(mut s, ui.engine.EV_UP, 4, 100, 700, true)
                 _ => app.response(mut s.model, 9, 401, "")
@@ -184,7 +185,7 @@ test "a finger that returns to its start leaves the page centred and scrollable"
                 if app.page_shift(s.model) * shift < 0.0 { break }
             }
             if app.page_shift(s.model) == 0.0 { assert (left(s, PAGES[page]) - home).abs() < 0.1 }
-            input(mut s, ui.engine.EV_BLUR, 4, 200, 700)
+            input(mut s, ui.engine.EV_BLUR, 4, 200, 380)
             wait(mut s)
             assert showing(s, PAGES[page]) && (left(s, PAGES[page]) - home).abs() < 0.1
         }
@@ -223,6 +224,93 @@ test "reduced motion lands on the same page as full motion" {
                 for name in PAGES { if showing(s, name) { ends.push(name) } }
             }
             assert ends.len() == 2 && ends[0] == ends[1]
+        }
+    }
+}
+
+priv fn shelf_key(row: u64) -> ui.Id { page_key(.All).index(row) }
+
+priv fn cards_y(s: Screen, row: u64) -> i32 needs { std.r#test.Asserts } {
+    let section = s.w.rect_of(shelf_key(row).child("section"))
+    assert section.is_some()
+    let area = section ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    (area.y + area.h).to_i32() + 40
+}
+
+priv fn turned(s: Screen, row: u64) -> Option<u64> {
+    for page in 0..20u64 {
+        if s.w.rect_of(shelf_key(row).index(page * 2)).is_some() { return .Some(page) }
+    }
+    .None
+}
+
+priv fn reveal(mut s: Screen, row: u64) {
+    if row < 2 { return }
+    grab(mut s)
+    for _ in 0..10 { input(mut s, ui.engine.EV_SCROLL, 16, 0, -40) }
+    input(mut s, ui.engine.EV_TICK, 300)
+    input(mut s, ui.engine.EV_UP, 4, 200, 700)
+}
+
+test "swiping thumbnails on Home moves only that shelf and stops at both ends" {
+    for row in 0..3u64 {
+        for step in 5..39i32 {
+            let s = shelves()
+            reveal(mut s, row)
+            let y = cards_y(s, row)
+            let at = 0u64
+            for turn in 0..24u64 {
+                let forward = turn < 16
+                grab(mut s, y)
+                pull(mut s, if forward { -step } else { step }, 5)
+                input(mut s, ui.engine.EV_UP, 4, 100, y)
+                wait(mut s)
+                let now = turned(s, row)
+                assert now.is_some() && showing(s, .All)
+                let page = now ?? 0
+                assert if forward { page > at || page == at && turn > 4 } else { page < at || page == 0 }
+                at = page
+                for other in 0..3u64 { assert other == row || turned(s, other) == .Some(0) }
+            }
+        }
+    }
+}
+
+test "a shelf follows the finger and rests on the nearest pair" {
+    for step in 2..39i32 {
+        for reverse in [false, true] {
+            let s = shelves()
+            let y = cards_y(s, 1)
+            let height = (s.w.rect_of(shelf_key(1)) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }).h
+            grab(mut s, y)
+            pull(mut s, -step, 10)
+            assert (app.page_shift(s.model) + (step * 10).to_f32()).abs() < 0.1
+            let moving = (s.w.rect_of(shelf_key(1)) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }).h
+            assert (moving - height).abs() < 0.1
+            if reverse { pull(mut s, step, 10) }
+            input(mut s, ui.engine.EV_TICK, 200)
+            input(mut s, ui.engine.EV_UP, 4, 100, y)
+            wait(mut s)
+            assert turned(s, 1) == .Some(if reverse || step * 10 < 187 { 0u64 } else { 1u64 }) && showing(s, .All)
+        }
+    }
+}
+
+test "scrolling down straight after a shelf flick keeps the new pair and never strands the shelf" {
+    for ticks in 0..20u64 {
+        for cancel in [false, true] {
+            let s = shelves()
+            let y = cards_y(s, 1)
+            grab(mut s, y)
+            pull(mut s, -30, 4)
+            input(mut s, ui.engine.EV_UP, 4, 80, y)
+            for _ in 0..ticks { input(mut s, ui.engine.EV_TICK, 11) }
+            grab(mut s, y)
+            for _ in 0..6 { input(mut s, ui.engine.EV_SCROLL, 16, 1, -20); input(mut s, ui.engine.EV_TICK, 4) }
+            assert s.w.scroll_of(page_key(.All)) > 60.0
+            input(mut s, if cancel { ui.engine.EV_BLUR } else { ui.engine.EV_UP }, 4, 200, 500)
+            wait(mut s, 2000)
+            assert showing(s, .All) && turned(s, 1).is_some()
         }
     }
 }
