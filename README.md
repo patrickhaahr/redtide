@@ -1,6 +1,12 @@
 [![Watch the 28-second Redtide demo](assets/redtide-poster.webp)](#demo)
 
-Redtide is a local-first media player and private media server written in Blood. On Linux, open a folder of movies and TV shows and pick up where you left off. No account or server required.
+Redtide is a local-first media player and private media server written in Blood.
+
+<a name="demo"></a>
+
+https://github.com/user-attachments/assets/fb4dc110-d8de-41df-a819-d1156e165217
+
+On Linux, open a folder of movies and TV shows and pick up where you left off. No account or server required.
 
 Run your own server to share the library across Linux, Android, LG TVs and the web. Each viewer gets their own watch history and preferences.
 
@@ -18,10 +24,6 @@ Run your own server to share the library across Linux, Android, LG TVs and the w
 </p>
 
 <p align="center"><sub>Android and web screenshots from a fictional demo library.</sub></p>
-
-## Demo
-
-https://github.com/user-attachments/assets/fb4dc110-d8de-41df-a819-d1156e165217
 
 [Watch the demo](#demo) · [Download the MP4](assets/redtide.mp4?raw=true) (28 seconds, 1080p, 60 fps, 9.97 MB)
 
