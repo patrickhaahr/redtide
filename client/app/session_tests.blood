@@ -364,3 +364,47 @@ test "an expired session on the first media request returns to sign in" {
     response(mut m, 4, 401, "")
     assert m.session is .SignIn && m.library.items.is_empty()
 }
+
+test "expiry, sign-out, profile switches and adding a profile keep the device and drop the viewer" {
+    for route in 0..4u32 {
+        for bits in 0..32u32 {
+            let m = signed_in()
+            m.device = "Linux"
+            m.web = bits & 1 != 0
+            m.touch = bits & 2 != 0
+            m.remote = bits & 4 != 0
+            m.fullscreen_available = bits & 8 != 0
+            m.fullscreen = bits & 16 != 0
+            m.image = ui.ImageId { raw: 9 }
+            m.artwork.push(Artwork { item_id: 8, image: ui.ImageId { raw: 5 } })
+            send(mut m, .Search("Flight"))
+            send(mut m, .Select(0))
+            feedback(mut m, m.epoch, .Playing, 5000, 90000)
+            send(mut m, .Volume(30))
+            send(mut m, .Quality(480))
+            m.warning = "Slow"
+            let art = m.art_epoch
+            let epoch = m.epoch
+            if route == 0 {
+                send(mut m, .Tick(m.epoch))
+                response(mut m, m.next_id, 401, "")
+            } else {
+                send(mut m, .Back)
+                send(mut m, .Settings)
+                let profiles: Vec<protocol.Profile> = [protocol.Profile { id: 4, username: "Bo" }]
+                response(mut m, m.next_id, 200, std.json.encode(protocol.Settings { username: "Ava", admin: false, users: [], devices: [], profiles }))
+                if route == 1 {
+                    send(mut m, .Logout)
+                    response(mut m, m.next_id, 204, "")
+                } else { send(mut m, if route == 2 { .Profile(4) } else { .AddProfile }) }
+            }
+            assert m.device == "Linux" && m.image.raw == 9 && m.artwork.len() == 1 && m.epoch == epoch && m.art_epoch > art
+            let kept = [m.web, m.touch, m.remote, m.fullscreen_available, m.fullscreen]
+            for i in 0..5u32 { assert kept[i.to_u64()] == (bits & (1 << i) != 0) }
+            assert m.library.items.is_empty() && m.library.username.is_empty() && m.saves.is_empty() && m.preferences_requests.is_empty()
+            assert m.browse.query.is_empty() && m.options == Options {} && m.picks.media == 0 && m.warning.is_empty()
+            assert m.position_ms == 0 && m.duration_ms == 0 && m.settings.data.is_none() && m.status is .Idle
+            assert m.username == (if route == 2 { "Bo" } else { "" }) && m.viewer_root != "home"
+        }
+    }
+}

@@ -128,33 +128,34 @@ priv fn return_to_library(mut m: Model) {
     } else { m.session = .Library }
 }
 
+priv fn without_viewer(move m: Model) -> Model {
+    Model {
+        session: .SignIn
+        desktop: m.desktop
+        tuning: m.tuning
+        logo: m.logo
+        viewer_root: if m.library.username.is_empty() { move m.viewer_root } else { "home-${m.next_id}" }
+        device: move m.device
+        web: m.web
+        touch: m.touch
+        remote: m.remote
+        tapped: m.tapped
+        fullscreen_available: m.fullscreen_available
+        fullscreen: m.fullscreen
+        artwork: move m.artwork
+        art_epoch: m.art_epoch
+        image: m.image
+        next_id: m.next_id
+        epoch: m.epoch
+        outbox: move m.outbox
+    }
+}
+
 priv fn clear_session(mut m: Model, notice: str) {
     close(mut m, .Stop)
     if !(m.session is .SigningOut(_)) { reset_art(mut m) }
-    if !m.library.username.is_empty() { m.viewer_root = "home-${m.next_id}" }
-    m.session = .SignIn
+    m = without_viewer(std.mem.replace(mut m, Model { session: .SignIn }))
     m.signup = .Checking(request(mut m, .Entrance, "/api/signup"))
-    m.profiles.clear()
-    m.adding_profile = false
-    m.saves.clear()
-    m.reported_playing = false
-    m.probe = .None
-    m.preferences_requests.clear()
-    m.settings = SettingsState {}
-    m.posters = PosterEditor {}
-    m.options = Options {}
-    m.tracks = .Closed
-    m.picks = Picks {}
-    m.info = protocol.Info { duration_ms: 0, direct: false }
-    m.warning = ""
-    m.username = ""
-    m.password.set("")
-    m.browse = Browse {}
-    m.pager = .Still
-    m.library = protocol.Library { username: "", items: [] }
-    m.library_stale = false
-    m.position_ms = 0
-    m.duration_ms = 0
     m.notice = notice.clone()
 }
 
