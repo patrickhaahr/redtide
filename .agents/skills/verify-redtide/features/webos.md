@@ -12,6 +12,8 @@ Follow [the TV guide](../../../../deploy/webos.md). Open Redtide on the TV, sign
 
 Fetch `/webos.json` and `/webos.ipk` with `Host` and `X-Forwarded-Proto: https`. Compare the SHA-256. Run `ares-package -i` from `@webos-tools/cli` on the package. Unpack it and check that `server.js` holds the HTTPS address. Dates before 1980 fail to install on webOS 5.
 
+For the [GitHub release](../../../../deploy/releases.md), check that the IPK has an empty server string and its version matches the release tag. Open the unpacked launcher from disk in an isolated profile. Reject HTTP, credentials, paths and a repository without Redtide. Recover from an unreachable address. Connect to a temporary HTTPS Redtide server with Down and OK, reopen and verify automatic connection. Reopen again and press Up to change the saved address. After publication check the raw master feed against the downloaded IPK hash.
+
 ## Old browsers
 
 webOS 5, 6 and 22 use Chromium 68, 79 and 87. Chromium snapshots of these versions run headless and accept DevTools input. Set a user agent containing `Web0S` to enable remote control. Serve over HTTPS, because session cookies are `Secure`. Snapshots lack H.264, so substitute a VP9 copy for `/api/play/` responses.

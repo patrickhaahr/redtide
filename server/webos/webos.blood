@@ -1,7 +1,7 @@
 namespace webos
 
 priv const ID: str = "me.haahr.redtide"
-priv const VERSION: str = "1.0.1"
+priv const VERSION: str = "1.0.5"
 priv const RELEASED: i64 = 1798588800
 
 pub struct Assets {

@@ -4,41 +4,101 @@
 <title>Redtide</title>
 <style>
   body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #09090b; color: #fafafa; font: 32px Arial, sans-serif; text-align: center }
-  main { visibility: hidden }
+  input { font: inherit; padding: 18px; width: 720px; margin-right: 20px; border-radius: 12px }
   h1 { font-size: 52px; margin: 0 0 24px }
   p { margin: 0 0 48px; color: #a1a1aa }
   button { border: 0; border-radius: 14px; padding: 22px 56px; background: #d92d3a; color: #fff; font: bold 32px Arial, sans-serif }
-  button:focus { outline: 5px solid #fafafa; outline-offset: 6px }
+  input:focus, button:focus { outline: 5px solid #fafafa; outline-offset: 6px }
 </style>
-<main id="offline">
+<form id="setup" hidden>
+  <h1>Connect to Redtide</h1>
+  <p id="message">Enter the HTTPS address of your Redtide server.</p>
+  <input id="url" aria-label="Server address" placeholder="https://media.example.com" autocomplete="off">
+  <button>Connect</button>
+</form>
+<main id="offline" hidden>
   <h1>Can’t reach Redtide</h1>
   <p id="address"></p>
   <button id="retry">Try again</button>
 </main>
 <script src="server.js"></script>
 <script>
+  const setup = document.getElementById("setup");
+  const field = document.getElementById("url");
+  const message = document.getElementById("message");
   const offline = document.getElementById("offline");
   const retry = document.getElementById("retry");
+  const submit = setup.querySelector("button");
   let timer = 0;
-  document.getElementById("address").textContent = "Check that " + server + " is on and that this TV is connected to your network.";
+  let pending;
+  const edit = text => {
+    setup.hidden = false;
+    message.textContent = text;
+    field.focus();
+  };
   const connect = () => {
     clearTimeout(timer);
-    const request = new XMLHttpRequest();
-    request.open("GET", server + "/webos.json?at=" + Date.now());
+    if (pending) pending.abort();
+    let origin = server;
+    if (!server) {
+      try {
+        const url = new URL(field.value.trim());
+        if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error();
+        origin = url.origin;
+      } catch (_) {
+        return edit("Enter an HTTPS address without a path, username or password.");
+      }
+      message.textContent = "Connecting…";
+    }
+    const wait = () => {
+      if (!server) return edit("Can’t reach Redtide. Check the address and try again.");
+      offline.hidden = false;
+      document.getElementById("address").textContent = "Check that " + server + " is on and that this TV is connected to your network.";
+      retry.focus();
+      timer = setTimeout(connect, 5000);
+    };
+    const request = pending = new XMLHttpRequest();
+    request.open("GET", origin + "/webos.json?at=" + Date.now());
     request.timeout = 8000;
-    request.onload = () => request.status === 200 ? location.replace(server + "/") : wait();
+    request.responseType = "json";
+    request.onload = () => {
+      const packages = request.response && request.response.packages;
+      if (request.status !== 200 || !Array.isArray(packages) || !packages.some(item => item && item.id === "me.haahr.redtide")) return wait();
+      if (!server) {
+        try { localStorage.setItem("redtide", origin); } catch (_) {}
+      }
+      location.replace(origin + "/");
+    };
     request.onerror = request.ontimeout = wait;
     request.send();
   };
-  const wait = () => {
-    offline.style.visibility = "visible";
-    retry.focus();
-    timer = setTimeout(connect, 5000);
+  field.oninput = () => {
+    if (pending) pending.abort();
+    message.textContent = "Enter the HTTPS address of your Redtide server.";
   };
+  setup.onsubmit = event => { event.preventDefault(); connect(); };
   retry.onclick = connect;
   document.onkeydown = event => {
     if (event.keyCode === 461 && window.PalmSystem) PalmSystem.platformBack();
+    if (setup.hidden) return;
+    if (event.keyCode === 40) submit.focus();
+    if (event.keyCode === 38) field.focus();
   };
-  connect();
+  if (!server) {
+    try { field.value = localStorage.getItem("redtide") || ""; } catch (_) {}
+  }
+  if (server) connect();
+  else if (field.value) {
+    setup.hidden = false;
+    message.textContent = "Connecting to your saved server. Press Up to change it.";
+    submit.focus();
+    field.onfocus = () => {
+      clearTimeout(timer);
+      if (pending) pending.abort();
+      field.onfocus = null;
+      message.textContent = "Enter the HTTPS address of your Redtide server.";
+    };
+    timer = setTimeout(connect, 2500);
+  } else edit(message.textContent);
 </script>
 </html>

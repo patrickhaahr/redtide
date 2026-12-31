@@ -5,15 +5,27 @@ priv fn webos_app(req: http.Request, web_root: str, package: bool) -> media.Tran
     if !webos.valid_host(host) { return status(400) }
     let scheme = if req.header("X-Forwarded-Proto") == .Some("https") { "https" } else { "http" }
     let origin = "$scheme://$host"
-    let assets = webos.Assets {
-        page: std.sys.Fs.read("$web_root/webos.html") ?? return status(404)
-        icon: std.sys.Fs.read("$web_root/webos-icon.png") ?? return status(404)
-        large_icon: std.sys.Fs.read("$web_root/webos-icon-large.png") ?? return status(404)
-    }
+    let assets = tv_assets(web_root) ?? return status(404)
     let ipk = webos.package(assets, origin) ?? return status(500)
     if package {
         return response(http.Response.bytes(200, move ipk).with_content_type("application/vnd.debian.binary-package"))
     }
     let listing = http.Response.text(200, webos.repository(ipk, origin)).with_content_type("application/json")
     response(listing.with_header("Access-Control-Allow-Origin", "*"))
+}
+
+priv fn tv_assets(web_root: str) -> webos.Assets needs { std.sys.Fs } fails { std.sys.IoError } {
+    webos.Assets {
+        page: std.sys.Fs.read("$web_root/webos.html")?
+        icon: std.sys.Fs.read("$web_root/webos-icon.png")?
+        large_icon: std.sys.Fs.read("$web_root/webos-icon-large.png")?
+    }
+}
+
+fn release_tv(destination: str, downloads: str) -> u8 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ipk = webos.package(tv_assets("out/web")?, "") ?? return 1
+    let feed = webos.repository(ipk, downloads)
+    std.sys.Fs.write("$destination/webos.ipk", ipk)?
+    std.sys.Fs.write("$destination/webos.json", std.bytes.of_str(feed))?
+    0
 }

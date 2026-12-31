@@ -1,6 +1,20 @@
 # Install Redtide on an LG TV
 
-The Redtide server is also a [Homebrew Channel](https://www.webosbrew.org) repository. It builds the TV app on request with its own address inside, so there is nothing to type on the TV. It supports webOS 5 and later. The TV needs Homebrew Channel.
+Use [Homebrew Channel](https://www.webosbrew.org) on webOS 5 or later. The TV needs access to a Redtide server over HTTPS.
+
+## Install from GitHub
+
+1. Open Homebrew Channel settings and select **Add repository**.
+2. Enter this address.
+
+   ```text
+   https://raw.githubusercontent.com/patrickhaahr/redtide/master/webos.json
+   ```
+
+3. Go back, select **Redtide** and choose **Install**.
+4. Open Redtide and enter your server’s HTTPS address. Select **Connect**. The launcher remembers the address after a successful connection. Press **Up** during startup to change it. If the connection fails, you can correct it.
+
+To skip address entry, install from your own server instead. Both repositories use the same app ID. Choose one source for updates.
 
 ## Serve it over HTTPS
 
@@ -14,7 +28,7 @@ http get https://redtide.example.com/webos.json | get packages.0.manifest
 
 `ipkUrl` must start with the same HTTPS address.
 
-## Add the repository on the TV
+## Install from your own server
 
 1. Open Homebrew Channel and select the settings icon.
 2. Select **Add repository** and enter `https://redtide.example.com/webos.json`.
@@ -24,7 +38,7 @@ On a TV without root access, Developer Mode removes apps when its session expire
 
 ## Updates
 
-The app opens the player from your server, so upgrading the server updates the TV too. Homebrew Channel offers an **Update** button only when the small startup app changes. Developers raise `VERSION` in [`server/webos/webos.blood`](../server/webos/webos.blood) for that. If the server's address changes, uninstall the app and install it from the new repository.
+The app opens the player from your server, so upgrading the server updates the TV too. Homebrew Channel offers an **Update** button only when the small startup app changes. Developers raise `VERSION` in [`server/webos/webos.blood`](../server/webos/webos.blood) for that. For a server-specific installation, if the address changes, uninstall the app and install it from the new repository.
 
 ## Remote control
 
