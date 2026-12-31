@@ -93,3 +93,11 @@ layer AndroidRoots: std.sys.TlsRoots needs { std.sys.Fs, Directory } {
         bundle(path)?
     }
 }
+
+fn trust_bundle(files: str) -> str needs { std.sys.Fs, std.sys.TlsRoots } {
+    if files.is_empty() { return "" }
+    let path = "$files/media-ca.pem"
+    let .Pem { bytes } = std.sys.TlsRoots.system_roots() ?? { return "" } else { return "" }
+    std.sys.Fs.write_atomic(path, bytes.view_of()) ?? { return "" }
+    path
+}

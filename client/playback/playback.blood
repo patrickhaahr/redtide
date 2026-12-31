@@ -5,12 +5,6 @@ priv const REOPEN_DELAY_NS: u64 = 100_000_000
 priv const SUBTITLE_QUIET_NS: u64 = 500_000_000
 priv const STREAM_WRITE_TIMEOUT_NS: u64 = 30_000_000_000
 
-pub extern service TrustFile {
-    priv fn create(name: std.ffi.CStr, flags: u32) -> i32 = "memfd_create"
-    priv fn write(fd: i32, bytes: [u8]) -> i64 = "write"
-    priv fn close(fd: i32) -> i32 = "close"
-}
-
 priv enum Media {
     Server { origin: str, id: i64 }
     Local { path: str, sidecars: Vec<str> }
@@ -22,7 +16,6 @@ priv enum Phase { Opening(u64), Ready, Reopening { position_ms: u64, due_ns: u64
 priv linear struct Active {
     decoder: mpv.Player
     media: Media
-    roots: Option<i32>
     epoch: u32
     phase: Phase
     options: app.Options
@@ -39,11 +32,12 @@ pub enum Platform { Desktop, Android }
 pub linear struct Player {
     priv platform: Platform
     priv fonts: str
+    priv roots: str
     priv current: Option<Active> = .None
 }
 
-pub fn start(platform: Platform, fonts: str = "") -> Player {
-    Player { platform, fonts: fonts.clone() }
+pub fn start(platform: Platform, fonts: str = "", roots: str = "") -> Player {
+    Player { platform, fonts: fonts.clone(), roots: roots.clone() }
 }
 
 priv fn settings(o: app.Options, media: Media) -> mpv.Settings fails { mpv.Error } {
@@ -78,19 +72,6 @@ priv fn frame_size(platform: Platform, width: u64, height: u64, stage: ui.Rect, 
     (scale * 16, scale * 9)
 }
 
-priv fn trust_file() -> i32 needs { TrustFile, std.sys.TlsRoots } fails { mpv.Error } {
-    let source = std.sys.TlsRoots.system_roots() ?? { fail mpv.Error.Init }
-    let .Pem { bytes } = move source else { fail mpv.Error.Init }
-    let fd = TrustFile.create(c"redtide-ca", 1)
-    if fd < 0 { fail mpv.Error.Init }
-    let data = bytes.view_of()
-    if data.len == 0 || TrustFile.write(fd, data) != data.len.to_i64() {
-        let _ = TrustFile.close(fd)
-        fail mpv.Error.Init
-    }
-    fd
-}
-
 priv fn media_source(source: str) -> Media fails { mpv.Error } {
     let media = source.split_once("/api/media/") ?? { fail mpv.Error.InvalidSource }
     let id = std.num.parse_i64(media.after) ?? 0
@@ -99,7 +80,7 @@ priv fn media_source(source: str) -> Media fails { mpv.Error } {
 }
 
 priv fn open(player: Player, move media: Media, token: str, epoch: u32, start_ms: u64, options: app.Options, model: app.Model, paused: bool)
-    -> Active needs { mpv.Host, TrustFile, std.sys.TlsRoots } fails { mpv.Error } {
+    -> Active needs { mpv.Host } fails { mpv.Error } {
     let duration = if options.burn { app.stream_duration(model.info, options.audio) } else { model.info.duration_ms }
     if options.burn && duration == 0 { fail mpv.Error.InvalidSource }
     let start = if duration == 0 || start_ms < duration { start_ms } else { 0 }
@@ -114,9 +95,7 @@ priv fn open(player: Player, move media: Media, token: str, epoch: u32, start_ms
             (path.clone(), [])
         }
     }
-    let roots: Option<i32> = if player.platform is .Android && source.starts_with("https://") { .Some(trust_file()?) } else { .None }
-    errdefer { if roots is .Some(fd) { let _ = TrustFile.close(fd) } }
-    let runtime: mpv.Runtime = if player.platform is .Desktop { .Desktop } else { .Android { roots, fonts: player.fonts.clone() } }
+    let runtime: mpv.Runtime = if player.platform is .Desktop { .Desktop } else { .Android { roots: player.roots.clone(), fonts: player.fonts.clone() } }
     let offset_ms = if options.burn { start } else { 0 }
     let expected = if options.burn { duration - offset_ms } else { 0 }
     let video = mpv.Player.open(source, headers, start - offset_ms, runtime,
@@ -125,28 +104,27 @@ priv fn open(player: Player, move media: Media, token: str, epoch: u32, start_ms
     if paused { video.pause(true)? }
     let now = std.perf.now_ns()
     Active {
-        decoder: move video, media: move media, roots, epoch, phase: .Opening(now), options, offset_ms,
+        decoder: move video, media: move media, epoch, phase: .Opening(now), options, offset_ms,
         paused_ns: if paused { .Some(now) } else { .None }
     }
 }
 
-priv fn stop(move active: Active) -> Media needs { mpv.Host, TrustFile } {
-    let Active { decoder: video, roots, media, .. } = move active
+priv fn stop(move active: Active) -> Media needs { mpv.Host } {
+    let Active { decoder: video, media, .. } = move active
     video.close()
-    if roots is .Some(fd) { let _ = TrustFile.close(fd) }
     move media
 }
 
-priv fn release(move current: Option<Active>) needs { mpv.Host, TrustFile } {
+priv fn release(move current: Option<Active>) needs { mpv.Host } {
     if move current is .Some(active) { let _ = stop(move active) }
 }
 
-pub fn destroy(move player: Player) needs { mpv.Host, TrustFile } {
+pub fn destroy(move player: Player) needs { mpv.Host } {
     let Player { current, .. } = move player
     release(move current)
 }
 
-pub fn close(mut player: Player, mut model: app.Model, handle: u64) needs { mpv.Host, TrustFile, ui.WindowHost } {
+pub fn close(mut player: Player, mut model: app.Model, handle: u64) needs { mpv.Host, ui.WindowHost } {
     release(std.mem.replace(mut player.current, .None))
     if handle != 0 && !model.image.is_none() {
         let _ = ui.WindowHost.release_image(handle, model.image.raw.to_u64())
@@ -208,7 +186,7 @@ priv fn control(mut active: Active, action: app.Action, mut model: app.Model) ne
 }
 
 priv fn load(mut player: Player, action: app.Action, mut model: app.Model, handle: u64, move media: Result<Media, mpv.Error>, token: str)
-    needs { mpv.Host, TrustFile, std.sys.TlsRoots, ui.WindowHost } {
+    needs { mpv.Host, ui.WindowHost } {
     let .Load { epoch, start_ms, options, .. } = action else { return }
     if epoch != model.epoch { return }
     close(mut player, mut model, handle)
@@ -220,13 +198,13 @@ priv fn load(mut player: Player, action: app.Action, mut model: app.Model, handl
 }
 
 pub fn load_local(mut player: Player, action: app.Action, mut model: app.Model, handle: u64, source: str, move sidecars: Vec<str>)
-    needs { mpv.Host, TrustFile, std.sys.TlsRoots, ui.WindowHost } {
+    needs { mpv.Host, ui.WindowHost } {
     let media = Media.Local { path: source.clone(), sidecars: move sidecars }
     load(mut player, action, mut model, handle, .Ok(move media), "")
 }
 
 pub fn command(mut player: Player, action: app.Action, mut model: app.Model, handle: u64, source: str, token: str)
-    needs { mpv.Host, TrustFile, std.sys.TlsRoots, ui.WindowHost } {
+    needs { mpv.Host, ui.WindowHost } {
     match action {
         .Close => close(mut player, mut model, handle)
         .Load { .. } => load(mut player, action, mut model, handle, try media_source(source), token)
@@ -289,7 +267,7 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
 }
 
 pub fn update(mut player: Player, mut model: app.Model, handle: u64, mut scene: ui.Scene<app.Msg>, token: str)
-    -> bool needs { mpv.Host, TrustFile, std.sys.TlsRoots, ui.WindowHost } {
+    -> bool needs { mpv.Host, ui.WindowHost } {
     let .Some(current) = std.mem.replace(mut player.current, .None) else { return false }
     let epoch = current.epoch
     if epoch != model.epoch {

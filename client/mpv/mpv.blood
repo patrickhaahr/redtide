@@ -6,7 +6,7 @@ pub enum Error { InvalidSource, Init, Command, Frame }
 @derive(Copy, Eq, Show)
 pub enum Status { Loading { paused: bool }, Playing, Paused, Ended, Failed }
 
-pub enum Runtime { Desktop, Android { roots: Option<i32>, fonts: str } }
+pub enum Runtime { Desktop, Android { roots: str, fonts: str } }
 
 @derive(Eq)
 pub enum Subtitle { Off, Embedded(u32), External(str) }
@@ -149,9 +149,9 @@ pub fn Player.open(source: str, headers: Vec<str> = [], start_ms: u64 = 0, runti
             }
         }
         if source.starts_with("https://") {
-            let .Some(fd) = roots else { fail Error.Init }
+            if roots.is_empty() { fail Error.Init }
             provide { std.mem.Arena } {
-                option(handle, c"tls-ca-file", string_arg("/proc/self/fd/$fd")?)?
+                option(handle, c"tls-ca-file", string_arg(roots)?)?
             }
         }
     } else {

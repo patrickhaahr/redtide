@@ -11,7 +11,7 @@ priv fn incoming(listener: std.os.Fd, timeout_ns: u64) -> bool needs { std.sys.P
 }
 
 priv fn respond(listener: std.os.Fd, path: str, body: [u8], mut player: Player, mut model: app.Model, mut scene: ui.Scene<app.Msg>)
-    needs { std.sys.Net, std.sys.Poll, mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Poll, mpv.Host, ui.WindowHost, std.sys.Clock } fails { std.sys.IoError } {
     assert incoming(listener, 5_000_000_000)?
     let peer = std.sys.Net.accept(listener)?
     defer std.sys.Net.close_quiet(move peer)
@@ -38,7 +38,7 @@ priv fn respond(listener: std.os.Fd, path: str, body: [u8], mut player: Player, 
 }
 
 priv fn wait_ready(mut player: Player, mut model: app.Model, mut scene: ui.Scene<app.Msg>, token: str = TOKEN)
-    needs { mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots, std.sys.Clock } {
+    needs { mpv.Host, ui.WindowHost, std.sys.Clock } {
     let deadline = std.perf.now_ns() + 5_000_000_000
     loop {
         let _ = update(mut player, mut model, 0, mut scene, token)
@@ -51,13 +51,13 @@ priv fn wait_ready(mut player: Player, mut model: app.Model, mut scene: ui.Scene
 }
 
 priv fn reopen(mut player: Player, mut model: app.Model, mut scene: ui.Scene<app.Msg>)
-    needs { mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots, std.sys.Clock } {
+    needs { mpv.Host, ui.WindowHost, std.sys.Clock } {
     std.sys.Clock.sleep(std.time.millis(110))
     let _ = update(mut player, mut model, 0, mut scene, TOKEN)
 }
 
 priv fn later(listener: std.os.Fd, mut player: Player, mut model: app.Model, mut scene: ui.Scene<app.Msg>)
-    needs { std.sys.Poll, mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots } fails { std.sys.IoError } {
+    needs { std.sys.Poll, mpv.Host, ui.WindowHost } fails { std.sys.IoError } {
     model.options.delay_ms += 100
     command(mut player, .Configure(model.options), mut model, 0, "", TOKEN)
     assert !incoming(listener, 170_000_000)?
@@ -66,7 +66,7 @@ priv fn later(listener: std.os.Fd, mut player: Player, mut model: app.Model, mut
 }
 
 test "desktop file playback keeps its position and subtitles through a paused reopen without a session" {
-    provide { mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots.Empty, std.sys.SystemFs, std.sys.SystemEnv,
+    provide { mpv.Host, ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv,
         std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
         let temp = std.r#test.TempDir.with_prefix("playback-file")?
         defer std.r#test.TempDir.close_quiet(move temp)
@@ -131,7 +131,7 @@ test "desktop file playback keeps its position and subtitles through a paused re
 }
 
 test "authenticated burn-in coalesces seeks and timing changes and preserves the paused clock" {
-    provide { mpv.Host, TrustFile, ui.WindowHost, std.sys.TlsRoots.Empty, std.sys.SystemFs, std.sys.SystemEnv,
+    provide { mpv.Host, ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv,
         std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
         let temp = std.r#test.TempDir.with_prefix("playback-stream")?
         defer std.r#test.TempDir.close_quiet(move temp)

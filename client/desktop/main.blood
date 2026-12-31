@@ -39,7 +39,7 @@ priv fn receive(mut client: network.Client, mut model: app.Model, mut token: str
 }
 
 priv fn send(mut client: network.Client, move action: app.Action, mut player: playback.Player, mut model: app.Model, handle: u64,
-    running: bool) needs { std.sys.Fs, mpv.Host, playback.TrustFile, std.sys.TlsRoots, ui.WindowHost } {
+    running: bool) needs { std.sys.Fs, mpv.Host, ui.WindowHost } {
     match move action {
         .Request { id, method, path, body } => network.submit(mut client, mut model, id, method, path, move body, !running)
         event => if running {
@@ -53,7 +53,7 @@ priv fn send(mut client: network.Client, move action: app.Action, mut player: pl
 fn run<C: ?Discard>(mut window: ui.Window, mut viewport: ui.Size, mut model: app.Model, move cache: art.Cache, mut client: C,
     receive_updates: (mut C, mut app.Model, mut str) -> bool, waiting: (C) -> bool,
     execute: (mut C, move app.Action, mut playback.Player, mut app.Model, u64, bool) -> ())
-    -> bool needs { ui.WindowHost, mpv.Host, playback.TrustFile, std.sys.TlsRoots, std.sys.Fs } {
+    -> bool needs { ui.WindowHost, mpv.Host, std.sys.Fs } {
     let source = model.desktop
     let token = ""
     defer std.text.zeroize(mut token)
@@ -125,7 +125,7 @@ priv fn receive_local(mut disk: Disk, mut model: app.Model, mut _token: str) -> 
 
 priv fn standalone(mut window: ui.Window, mut viewport: ui.Size, move paths: Vec<str>, directory: str)
     -> bool needs { sql.Db, std.tasks.Tasks, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost,
-        mpv.Host, playback.TrustFile, std.sys.TlsRoots } {
+        mpv.Host } {
     let home = std.sys.Env.var_non_empty("HOME") ?? "/"
     let model = app.start_local(move paths)
     let jobs = std.sync.Channel.unbounded<Request>()
@@ -198,7 +198,7 @@ priv fn usage() -> u8 needs { std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { network.Live, ui.WindowHost, mpv.Host, playback.TrustFile, std.tasks.PoolTasks } {
+    provide { network.Live, ui.WindowHost, mpv.Host, std.tasks.PoolTasks } {
         let directory = state_directory()
         let paths = std.os.args()
         let source = saved_source(directory)
