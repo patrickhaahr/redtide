@@ -4,7 +4,7 @@
 - **Watching** · [Local folders](#watch-local-folders) · [Player controls](#watching) · [Playback formats](#playback-formats) · [Subtitles](#subtitles)
 - **Library** · [Media and data](#media-and-data) · [Posters](#posters) · [Plugins](#metadata-plugins)
 - **Maintenance** · [Backups and recovery](#back-up-and-restore) · [Upgrades](#upgrading-an-existing-library)
-- **Development** · [Build and test](#development) · [Android APK](deploy/android.md) · [Android emulator](deploy/android.md#run-the-android-emulator-locally) · [LG TVs](deploy/webos.md)
+- **Development** · [Build and test](#development) · [Android APK](deploy/android.md) · [Android emulator](deploy/android.md#run-the-android-emulator-locally) · [LG TVs](deploy/webos.md) · [Publish a release](deploy/releases.md)
 
 ## Watch local folders
 
@@ -19,7 +19,7 @@ On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-
 
 Agents should start with [INSTALL.md](INSTALL.md).
 
-- **Linux player** — [Launch directly](deploy/nix.md#desktop-only) or [configure with Home Manager](deploy/nix.md#home-manager).
+- **Linux player** — [Download the AppImage](deploy/appimage.md), [launch directly](deploy/nix.md#desktop-only) or [configure with Home Manager](deploy/nix.md#home-manager).
 - **Shared server** — [NixOS](deploy/nix.md#nixos-user-service), [Nix](deploy/nix.md#foreground-server) or [Docker Compose](deploy/compose.md).
 
 Keep the server private. It listens on [127.0.0.1:8787](http://127.0.0.1:8787/) by default. **Viewer signup starts open** and gives access to the full shared library. [Choose a signup policy](INSTALL.md#signup-policy) before connecting other devices.

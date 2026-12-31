@@ -2,7 +2,7 @@
 
 Redtide is a local-first media player and private media server written in [Blood](https://github.com/anomalyco/blood).
 
-[Install with Nix](deploy/nix.md) · [Docker Compose](deploy/compose.md) · [Reference](REFERENCE.md) · [Agent setup](INSTALL.md) · [MIT License](LICENSE)
+[Download](https://github.com/patrickhaahr/redtide/releases/latest) · [Install with Nix](deploy/nix.md) · [Docker Compose](deploy/compose.md) · [Reference](REFERENCE.md) · [Agent setup](INSTALL.md) · [MIT License](LICENSE)
 
 ![Redtide web library featuring Afterlight and a shelf of recently added movies and shows](assets/web-library.webp)
 
