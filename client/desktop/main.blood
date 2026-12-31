@@ -155,11 +155,13 @@ priv fn receive_local(mut disk: Disk, mut model: app.Model, mut _token: str) -> 
     poll(mut disk, mut model)
 }
 
-priv fn standalone(mut window: ui.Window, mut viewport: ui.Size, move paths: Vec<str>, directory: str)
+priv fn standalone(mut window: ui.Window, mut viewport: ui.Size, move paths: Vec<str>, directory: str, cfg: Config)
     -> bool needs { sql.Db, std.tasks.Tasks, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost,
         mpv.Host } {
     let home = std.sys.Env.var_non_empty("HOME") ?? "/"
     let model = app.start_local(move paths)
+    model.managed = managed(cfg)
+    let forced = cfg.auto_posters
     let jobs = std.sync.Channel.unbounded<Request>()
     defer std.sync.Channel.release(move jobs)
     let scans = std.sync.Channel.unbounded<Request>()
@@ -176,10 +178,10 @@ priv fn standalone(mut window: ui.Window, mut viewport: ui.Size, move paths: Vec
     let (cache, workers) = art.local()
     defer workers.close_drain(art.release)
     scope {
-        let task = fork { process(home, jobs, sender, requested, inspecting) }
-        let scanner = fork { process(home, scans, sender, requested, inspecting) }
+        let task = fork { process(home, jobs, sender, requested, inspecting, forced) }
+        let scanner = fork { process(home, scans, sender, requested, inspecting, forced) }
         let fetcher = fork {
-            online.fill(requested, .None) { id, artwork => let _ = scans.send(.Cache { id, artwork }) }
+            online.fill(requested, forced) { id, artwork => let _ = scans.send(.Cache { id, artwork }) }
         }
         let inspection = fork {
             inspector.run(inspecting) { id => let _ = scans.send(.Cache { id, artwork: false }) }
@@ -231,9 +233,15 @@ priv fn usage() -> u8 needs { std.sys.Stdio } {
 
 pub fn main() -> u8 {
     provide { network.Live, ui.WindowHost, mpv.Host, std.tasks.PoolTasks } {
+        let cfg = desktop_config() ?? {
+            std.sys.Stdio.eprintln("Invalid or unreadable redtide/config.json. Check the desktop settings.")
+            return 2
+        }
         let directory = state_directory()
         let paths = std.os.args()
         let source = saved_source(directory)
+        if cfg.mode is .Some(mode) { source.server = mode == "server" }
+        let url = cfg.server_url.clone()
         if !paths.is_empty() {
             let parsed: Option<u16> = try std.num.parse_u16(paths[0])
             source.server = false
@@ -241,10 +249,15 @@ pub fn main() -> u8 {
                 let _ = paths.remove(0) ?? return usage()
             } else if parsed is .Some(value) {
                 if paths.len() != 1 || value == 0 { return usage() }
+                url = .None
                 source.port = value
                 source.server = true
                 paths.clear()
             } else if paths[0].starts_with("-") { return usage() }
+        }
+        if !paths.is_empty() && cfg.media_directories.is_some() {
+            std.sys.Stdio.eprintln("Media folders are managed in redtide/config.json.")
+            return 2
         }
         let viewport = ui.Size { w: 1100.0, h: 760.0 }
         let window = ui.Window.open(viewport.w, viewport.h, "Redtide", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
@@ -257,7 +270,8 @@ pub fn main() -> u8 {
             let again = if source.server {
                 let model = app.start()
                 model.desktop = .Some(.Server)
-                let client = network.start("http://127.0.0.1:${source.port}", directory)
+                model.managed.source = cfg.mode.is_some()
+                let client = network.start(url.clone() ?? "http://127.0.0.1:${source.port}", directory)
                 defer network.close(move client)
                 let cache = art.start(network.origin(client))
                 run(mut window, mut viewport, mut model, move cache, mut client, receive, network.pending, send)
@@ -270,7 +284,8 @@ pub fn main() -> u8 {
                 let result: Option<bool> = try {
                     provide { sql.sqlite.Open(db, readers: 4, busy_ms: 2500) } {
                         storage.migrate_player()?
-                        standalone(mut window, mut viewport, std.mem.take(mut paths), directory)
+                        if cfg.media_directories is .Some(roots) { catalog.prepare_folders(roots.view_of(), .Desktop)? }
+                        standalone(mut window, mut viewport, std.mem.take(mut paths), directory, cfg)
                     }
                 }
                 result ?? {

@@ -171,3 +171,54 @@ test "a queued hit cannot make the old cast searchable after a scanner commits a
         assert app.announcement(model) == "No matching titles"
     }
 }
+
+test "linked desktop configuration controls local scans and leaves stored preferences intact" {
+    provide { sql.sqlite.Memory, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("redtide-config")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let home = temp.path()
+        let path = "$home/config.json"
+        assert read_config(path).is_some()
+        std.sys.Fs.make_dir_all("$home/My Films")?
+        std.sys.write_text("$home/My Films/Orbit.mp4", "fixture")?
+        std.sys.write_text("$home/settings", """
+            {"mode":"standalone","media_directories":["$home/My Films"],"auto_posters":false,
+             "autoplay":false,"subtitle_language":"da","subtitle_size":130,"server_url":"https://library.test"}
+        """)?
+        std.sys.Fs.symlink("$home/settings", path)?
+        let cfg = read_config(path) ?? { assert false; return }
+        storage.migrate_player()?
+        let roots = cfg.media_directories.clone() ?? { assert false; return }
+        catalog.prepare_folders(roots.view_of(), .Desktop)?
+        let model = app.start_local()
+        model.managed = managed(cfg)
+        let .Local { id, job } = model.outbox.remove(0)? else { assert false; return }
+        let replies = std.sync.Channel.unbounded<Reply>()
+        defer replies.close_drain({ move item => discard(move item) })
+        let sender = replies.sink()
+        defer std.sync.Sink.release(move sender)
+        match read_library(id, job, home, sender, cfg.auto_posters)? {
+            .Library { data, folders, .. } => {
+                assert data.items.len() == 1 && !data.lookup_setup && !data.auto_posters
+                app.local_library(mut model, id, move folders, move data)
+            }
+            reply => { discard(move reply); assert false; return }
+        }
+        let _ = app.on(mut model, .SwitchSource, .new())
+        assert model.desktop == .Some(.Local)
+        let _ = app.on(mut model, .Settings, .new())
+        let _ = app.on(mut model, .Folders(.Choose), .new())
+        let _ = app.on(mut model, .Folders(.AutoPosters(true)), .new())
+        let _ = app.on(mut model, .Autoplay, .new())
+        assert model.outbox.is_empty() && !model.library.preferences.autoplay
+        assert model.library.preferences.subtitle == "da" && model.library.preferences.style.size == .Large
+        let _ = app.on(mut model, .Look(protocol.SubtitleStyle { color: .Yellow }), .new())
+        let .Local { job: edit, .. } = model.outbox.remove(0)? else { assert false; return }
+        assert save(edit) == 204
+        let saved = storage.player_library()?
+        assert saved.lookup_setup && saved.preferences.autoplay && saved.preferences.subtitle.is_empty()
+        assert saved.preferences.style.size == .Medium && saved.preferences.style.color == .Yellow
+        std.sys.write_text("$home/settings", "{\"server_url\":\"http://library.test\"}")?
+        assert read_config(path).is_none()
+    }
+}

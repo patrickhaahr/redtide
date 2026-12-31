@@ -1,0 +1,53 @@
+namespace desktop
+
+@derive(std.Json)
+struct Config {
+    mode: Option<str> = .None
+    server_url: Option<str> = .None
+    media_directories: Option<Vec<str>> = .None
+    auto_posters: Option<bool> = .None
+    autoplay: Option<bool> = .None
+    subtitle_language: Option<str> = .None
+    subtitle_size: Option<u32> = .None
+}
+
+fn read_config(path: str) -> Option<Config> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? return .None) { return .Some(Config {}) }
+    let bytes = std.sys.Fs.read_regular_bounded(path, 65536) ?? return .None
+    let text = std.bytes.Bytes.into_str(move bytes) ?? return .None
+    let cfg = std.json.decode<Config>(text) ?? return .None
+    if cfg.mode is .Some(mode) && mode != "standalone" && mode != "server" { return .None }
+    if cfg.server_url is .Some(url) && network.checked_origin(url).is_empty() { return .None }
+    if cfg.media_directories is .Some(roots) {
+        if roots.is_empty() { return .None }
+        for root in roots {
+            if !std.path.is_abs(root) || std.path.normalize(root) == "/" { return .None }
+        }
+    }
+    if cfg.subtitle_size is .Some(size) && size != 75 && size != 100 && size != 130 && size != 170 { return .None }
+    .Some(move cfg)
+}
+
+fn desktop_config() -> Option<Config> needs { std.sys.Fs, std.sys.Env } {
+    let base = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? ""
+    if !std.path.is_abs(base) {
+        let home = std.sys.Env.var_non_empty("HOME") ?? return .Some(Config {})
+        if !std.path.is_abs(home) { return .Some(Config {}) }
+        base = "$home/.config"
+    }
+    read_config("$base/redtide/config.json")
+}
+
+fn managed(cfg: Config) -> app.Managed {
+    app.Managed {
+        source: cfg.mode.is_some(), folders: cfg.media_directories.is_some(), posters: cfg.auto_posters.is_some()
+        autoplay: cfg.autoplay, language: cfg.subtitle_language.clone()
+        size: match cfg.subtitle_size {
+            .Some(75) => .Some(.Small)
+            .Some(100) => .Some(.Medium)
+            .Some(130) => .Some(.Large)
+            .Some(170) => .Some(.Huge)
+            _ => .None
+        }
+    }
+}

@@ -109,7 +109,7 @@ priv fn look_colors(p: Palette, mut v: ui.View<Msg>, current: protocol.SubtitleS
     }
 }
 
-priv fn look_controls(mut v: ui.View<Msg>, current: protocol.SubtitleStyle, width: f32) {
+priv fn look_controls(m: Model, mut v: ui.View<Msg>, current: protocol.SubtitleStyle, width: f32) {
     let p = palette()
     let sizes: Vec<LookOption> = []
     for (name, size) in [("Small", protocol.TextSize.Small), ("Medium", .Medium), ("Large", .Large), ("Huge", .Huge)] {
@@ -129,16 +129,20 @@ priv fn look_controls(mut v: ui.View<Msg>, current: protocol.SubtitleStyle, widt
         style.backdrop = backdrop
         backdrops.push(LookOption { name: name.clone(), style })
     }
-    look_row(p, mut v, width, "Size", current, sizes)
+    if m.managed.size.is_some() {
+        settings_text(p, mut v, "size", "Size ${protocol.text_scale(current.size)}% · Managed")
+    } else { look_row(p, mut v, width, "Size", current, sizes) }
     look_colors(p, mut v, current)
     look_row(p, mut v, width, "Edge", current, edges)
     look_row(p, mut v, width, "Background", current, backdrops)
-    if current != standard_look() { button(p, mut v, "reset", "Reset", 92.0, .Look(standard_look()), false, "Reset subtitle look") }
+    let reset = standard_look()
+    if m.managed.size is .Some(size) { reset.size = size }
+    if current != reset { button(p, mut v, "reset", "Reset", 92.0, .Look(reset), false, "Reset subtitle look") }
 }
 
 priv fn look_menu(m: Model, mut v: ui.View<Msg>, width: f32) {
     look_preview(mut v, m.library.preferences.style, width)
-    look_controls(mut v, m.library.preferences.style, width)
+    look_controls(m, mut v, m.library.preferences.style, width)
 }
 
 priv fn subtitle_settings(m: Model, mut v: ui.View<Msg>, width: f32) {
@@ -149,11 +153,11 @@ priv fn subtitle_settings(m: Model, mut v: ui.View<Msg>, width: f32) {
         card_title(p, mut v, .Film, "Subtitles")
         if width < 760.0 {
             look_preview(mut v, style, content)
-            look_controls(mut v, style, content)
+            look_controls(m, mut v, style, content)
         } else {
             let half = (content - 24.0) * 0.5
             v.row("look", ui.Box { gap: 24.0 }) { mut v =>
-                v.col("controls", ui.Box { w: .Fixed(half), gap: 14.0 }) { mut v => look_controls(mut v, style, half) }
+                v.col("controls", ui.Box { w: .Fixed(half), gap: 14.0 }) { mut v => look_controls(m, mut v, style, half) }
                 v.col("example", ui.Box { w: .Fixed(half) }) { mut v => look_preview(mut v, style, half) }
             }
         }

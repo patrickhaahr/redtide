@@ -149,7 +149,7 @@ priv fn sign_in(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
     v.stack("welcome", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
         if h >= 580.0 { pulse(m, mut v, width, h) }
         if choosing { profile_chooser(m, mut v, width, small) } else { credentials(m, mut v, form, small) }
-        if m.desktop == .Some(.Server) {
+        if !m.managed.source && m.desktop == .Some(.Server) {
             v.row("source", ui.Box { h: .Fixed(if small { 48.0 } else { 84.0 }), align: .Center, justify: .End, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
                 button(palette(), mut v, "local", "Local folders", 126.0, .SwitchSource, false)
             }

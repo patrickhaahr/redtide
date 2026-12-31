@@ -98,6 +98,7 @@ pub struct Artwork {
 enum Controls { Visible, Hidden }
 
 pub struct Model {
+    pub managed: Managed = Managed {}
     pub desktop: Option<Desktop> = .None
     folders: FolderState = FolderState {}
     tuning: f32 = 0.42
@@ -200,7 +201,7 @@ priv fn transition(mut m: Model, msg: Msg) {
     match msg {
         .CloseTracks => {}
         .Tracks { index, captions, from } => open_tracks(mut m, index, captions, from)
-        .SwitchSource => if m.desktop is .Some(mode) && m.session is .Library | .Settings | .SignIn | .Unavailable | .Setup(.Failed) {
+        .SwitchSource => if !m.managed.source && m.desktop is .Some(mode) && m.session is .Library | .Settings | .SignIn | .Unavailable | .Setup(.Failed) {
             m.desktop = if mode is .Local { .Some(.Server) } else { .Some(.Local) }
         }
         .SetupLookup(enabled) => choose_lookup(mut m, enabled)
@@ -262,7 +263,7 @@ priv fn transition(mut m: Model, msg: Msg) {
         .Manage(change) => if !local(m) && m.session is .Settings { manage(mut m, change) }
         .Posters(action) => poster_action(mut m, action)
         .Mark(index) => mark(mut m, index)
-        .Autoplay => if m.session is .Settings | .Watching(_) {
+        .Autoplay => if m.managed.autoplay.is_none() && m.session is .Settings | .Watching(_) {
             m.library.preferences.autoplay = !m.library.preferences.autoplay
             if !m.library.preferences.autoplay { let _ = advance_status(mut m, .CancelNext) }
             save_preferences(mut m, "autoplay")

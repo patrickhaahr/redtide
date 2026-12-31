@@ -86,8 +86,8 @@ priv fn lookup_setup(m: Model, mut v: ui.View<Msg>, phase: Setup) {
                 button(p, mut v, "enable", "Enable automatic lookup", width, .SetupLookup(true), true)
                 button(p, mut v, "local", "Keep everything local", width, .SetupLookup(false), false)
                 if failed {
-                    if local(m) { button(p, mut v, "exit", "Connect to server", width, .SwitchSource, false) }
-                    else { button(p, mut v, "exit", "Sign out", width, .Logout, false) }
+                    if local(m) && !m.managed.source { button(p, mut v, "exit", "Connect to server", width, .SwitchSource, false) }
+                    else if !local(m) { button(p, mut v, "exit", "Sign out", width, .Logout, false) }
                 }
             }
         }

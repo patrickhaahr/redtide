@@ -49,14 +49,14 @@ fn add_folders(paths: Vec<str>, home: str) -> str needs { sql.Db, std.sys.Fs } f
     ""
 }
 
-fn library(indexing: bool = false) -> (Vec<protocol.Folder>, protocol.Library) needs { sql.Db } fails { sql.Error } {
+fn library(indexing: bool = false, forced: Option<bool> = .None) -> (Vec<protocol.Folder>, protocol.Library) needs { sql.Db } fails { sql.Error } {
     let folders: Vec<protocol.Folder> = []
     for folder in storage.folders()? {
         folders.push(protocol.Folder {
             root: folder.root.clone(), files: folder.files, bytes: folder.bytes, online: folder.online, enabled: folder.enabled
         })
     }
-    let data = storage.player_library()?
+    let data = storage.player_library(forced)?
     data.indexing = indexing
     (move folders, move data)
 }

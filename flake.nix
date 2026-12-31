@@ -33,5 +33,6 @@
 
       checks.${system}.service = pkgs.callPackage ./nix/check.nix { inherit redtide; };
       nixosModules.default = import ./nix/module.nix self;
+      homeManagerModules.default = import ./nix/home.nix self;
     };
 }

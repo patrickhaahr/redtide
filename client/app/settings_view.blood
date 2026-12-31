@@ -1,6 +1,6 @@
 namespace app
 
-priv const MANAGED: str = "Managed by server configuration."
+priv const MANAGED: str = "Managed by configuration."
 priv const LOOKUP_HELP: str = "Redtide sends the title and year or IMDb ID to TMDB for missing details, posters and cast."
 
 priv fn lookup_label(enabled: bool) -> str {
@@ -74,7 +74,12 @@ priv fn settings_name(tab: SettingsTab) -> str {
     }
 }
 
-priv fn autoplay_switch(p: Palette, mut v: ui.View<Msg>, on: bool) {
+priv fn autoplay_switch(p: Palette, mut v: ui.View<Msg>, m: Model) {
+    let on = m.library.preferences.autoplay
+    if m.managed.autoplay.is_some() {
+        settings_text(p, mut v, "autoplay", if on { "Autoplay on · Managed" } else { "Autoplay off · Managed" })
+        return
+    }
     settings_switch(p, mut v, "autoplay", "Autoplay next episode", on, .Autoplay)
 }
 
@@ -123,7 +128,7 @@ priv fn account_settings(m: Model, mut v: ui.View<Msg>, width: f32) {
     settings_columns(mut v, width, |mut v: ui.View<Msg>, _w: f32| {
         v.col("playback", settings_panel(p, mut v)) { mut v =>
             card_title(p, mut v, .Play, "Playback")
-            autoplay_switch(p, mut v, m.library.preferences.autoplay)
+            autoplay_switch(p, mut v, m)
         }
     }, |mut v: ui.View<Msg>, w: f32| {
         v.col("security", settings_panel(p, mut v)) { mut v =>
@@ -268,7 +273,7 @@ priv fn settings_view(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
         v.row("header", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             navigation_icon(p, mut v, "back", "Back to library", .Left, .Back)
             library_heading(p, mut v, "Settings", if width < 540.0 { 21.0 } else { 26.0 })
-            if m.desktop == .Some(.Server) { button(p, mut v, "local", "Local folders", 126.0, .SwitchSource, false) }
+            if !m.managed.source && m.desktop == .Some(.Server) { button(p, mut v, "local", "Local folders", 126.0, .SwitchSource, false) }
             if s.phase is .Ready {
                 navigation_icon(p, mut v, "refresh", "Refresh settings", .Refresh, .Manage(.Refresh))
             }

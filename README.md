@@ -11,7 +11,7 @@ On x86-64 Linux with Wayland and Vulkan, [launch Redtide](deploy/nix.md#desktop-
 - Select the folder icon at the top right to edit locations or autoplay. Redtide scans at launch. Select **Scan folders** there after adding files or reconnecting a drive. Removing a folder keeps your files and history.
 - Local playback needs no account or server. Redtide reads [artwork and NFO files](#media-and-data), searches titles, cast and genres, and uses video frames for missing artwork. Optional [online lookup](#posters) starts off.
 - The private desktop profile lives under `$XDG_STATE_HOME/redtide`, normally `~/.local/state/redtide`. It keeps the catalog, online matches, progress and preferences in `player.sqlite` and generated images in `art/`. Local history stays separate from server accounts. Closing the window stops scanning and playback.
-- Choose **Connect to server** on the welcome screen or from the folder menu. Choose **Local folders** from sign-in or server settings to switch back. Redtide remembers the in-app choice. Launch with `redtide --local` or `redtide 8787` to open a particular source directly.
+- Choose **Connect to server** from Welcome or the folder menu. Choose **Local folders** from sign-in or server settings to switch back. Redtide remembers your choice. Override it with `redtide --local`, `redtide 8787` or [Home Manager](deploy/nix.md#home-manager).
 
 ## Install Redtide
 

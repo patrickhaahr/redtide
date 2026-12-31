@@ -36,7 +36,7 @@ priv fn deliver(replies: std.sync.Sink<Reply>, move reply: Reply) needs { std.sy
     }
 }
 
-priv fn read_library(id: u32, job: app.LocalJob, home: str, replies: std.sync.Sink<Reply>) -> Reply
+priv fn read_library(id: u32, job: app.LocalJob, home: str, replies: std.sync.Sink<Reply>, forced: Option<bool> = .None) -> Reply
     needs { sql.Db, std.sys.Fs, std.tasks.Tasks } fails { sql.Error } {
     match job {
         .Scan(paths) => {
@@ -44,7 +44,7 @@ priv fn read_library(id: u32, job: app.LocalJob, home: str, replies: std.sync.Si
                 let message = add_folders(paths, home)?
                 if !message.is_empty() { return .Error { id, message: move message } }
             }
-            let (folders, data) = library(true)?
+            let (folders, data) = library(true, forced)?
             if data.lookup_setup && !folders.is_empty() {
                 data.indexing = false
                 return .Library { id, folders: move folders, data: move data }
@@ -57,7 +57,7 @@ priv fn read_library(id: u32, job: app.LocalJob, home: str, replies: std.sync.Si
         }
         _ => {}
     }
-    let (folders, data) = library()?
+    let (folders, data) = library(false, forced)?
     .Library { id, folders: move folders, data: move data }
 }
 
@@ -75,7 +75,7 @@ fn save(job: app.LocalJob) -> u16 needs { sql.Db, std.sys.Clock } {
 }
 
 fn process(home: str, jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Reply>, requested: std.sync.Atomic<bool>,
-    inspecting: std.sync.Atomic<bool>)
+    inspecting: std.sync.Atomic<bool>, forced: Option<bool> = .None)
     needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     loop {
         let request = jobs.recv() ?? break
@@ -93,7 +93,7 @@ fn process(home: str, jobs: std.sync.Channel<Request>, replies: std.sync.Sink<Re
             .Visit(path) => .Listing { id, data: list_directory(path, home) }
             .Inspect(media) => .Movie { id, data: inspect(media) }
             .Progress { .. } | .Preferences(_) | .AutoPosters(_) => .Saved { id, status: save(job) }
-            _ => read_library(id, job, home, replies) ?? {
+            _ => read_library(id, job, home, replies, forced) ?? {
                 .Error { id, message: "Couldn’t open your local library. Check free space and try again." }
             }
         }

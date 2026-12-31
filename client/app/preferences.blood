@@ -47,7 +47,11 @@ priv fn save_preferences(mut m: Model, field: str) {
     }
     m.warning = if m.preferences_requests.any({ change => change is .Failed(_) }) { PREFERENCE_ERROR } else { "" }
     let id = if local(m) {
-        enqueue(mut m, .Preferences(m.library.preferences.clone()))
+        let prefs = m.library.preferences.clone()
+        if m.managed.autoplay.is_some() { prefs.autoplay = m.folders.saved.autoplay }
+        if m.managed.language.is_some() { prefs.subtitle = m.folders.saved.subtitle.clone() }
+        if m.managed.size.is_some() { prefs.style.size = m.folders.saved.style.size }
+        enqueue(mut m, .Preferences(move prefs))
     } else {
         let body = std.json.encode(m.library.preferences)
         request(mut m, .Preference, "/api/preferences/$field", move body)
@@ -125,8 +129,10 @@ priv fn configure(mut m: Model, msg: Msg) {
             m.menu = .Closed
             remember_picks(mut m)
             close_tracks(mut m)
-            m.library.preferences.subtitle = move code
-            save_preferences(mut m, "subtitle")
+            if m.managed.language.is_none() {
+                m.library.preferences.subtitle = move code
+                save_preferences(mut m, "subtitle")
+            }
         }
         .Rendering(mode) if !local(m) && (mode == "auto" || mode == "client" || mode == "server") => {
             if m.library.preferences.rendering == mode { return }
@@ -138,7 +144,9 @@ priv fn configure(mut m: Model, msg: Msg) {
                 m.warning = "Subtitles off. Choose Auto to use this track."
             }
         }
-        .Look(style) => {
+        .Look(chosen) => {
+            let style = chosen
+            if m.managed.size is .Some(size) { style.size = size }
             if m.library.preferences.style == style { return }
             m.library.preferences.style = style
             m.options.look = style

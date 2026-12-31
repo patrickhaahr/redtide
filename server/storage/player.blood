@@ -44,11 +44,11 @@ pub fn migrate_player() needs { sql.Db } fails { sql.Error } {
     expire_online()?
 }
 
-pub fn player_library() -> protocol.Library needs { sql.Db } fails { sql.Error } {
+pub fn player_library(forced: Option<bool> = .None) -> protocol.Library needs { sql.Db } fails { sql.Error } {
     let saved = sql"SELECT preferences FROM player WHERE id = 1".scalar<str>()?
     let preferences = std.json.decode<protocol.Preferences>(saved) ?? protocol.Preferences {}
     preferences.rendering = "client"
-    let choice = lookup_choice()?
+    let choice = lookup_choice(forced)?
     protocol.Library {
         username: "", items: list(0)?, preferences: move preferences
         auto_posters: choice ?? false, lookup_setup: choice.is_none()

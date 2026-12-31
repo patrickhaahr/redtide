@@ -24,7 +24,7 @@ priv fn welcome(m: Model, mut v: ui.View<Msg>, width: f32, height: f32) {
                     v.text("label", "Choose folder", label(mut v, 16.0, ui.FACE_SEMIBOLD, p.on_action))
                     icon(mut v, .Arrow, p.on_action)
                 }
-                button(p, mut v, "connect", "Connect to server", form, .SwitchSource, false)
+                if !m.managed.source { button(p, mut v, "connect", "Connect to server", form, .SwitchSource, false) }
             }
             if !compact { v.spacer("air", .Fixed(1.0), .Fixed(height * 0.062)) }
         }
@@ -35,7 +35,7 @@ priv fn folder_list(m: Model, mut v: ui.View<Msg>, width: f32) {
     let p = palette()
     v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
         library_heading(p, mut v, "Local folders", if width < 440.0 { 20.0 } else { 24.0 })
-        button(p, mut v, "add", "Add folder", 112.0, .Folders(.Choose), true)
+        if !m.managed.folders { button(p, mut v, "add", "Add folder", 112.0, .Folders(.Choose), true) }
     }
     v.scroll("local", ui.Box { h: .Fill, gap: 20.0 }) { mut v =>
         v.col("roots", settings_panel(p, mut v)) { mut v =>
@@ -49,18 +49,18 @@ priv fn folder_list(m: Model, mut v: ui.View<Msg>, width: f32) {
                         let status = if !folder.online { "Offline" } else if folder.files == 1 { "1 video" } else { "${folder.files} videos" }
                         settings_text(p, mut v, "status", status)
                     }
-                    button(p, mut v, "remove", "Remove", 92.0, .Folders(.Confirm(i)), false, "Remove ${folder.root}")
+                    if !m.managed.folders { button(p, mut v, "remove", "Remove", 92.0, .Folders(.Confirm(i)), false, "Remove ${folder.root}") }
                 }
             }
         }
-        lookup_panel(p, mut v, width, m.library.auto_posters, .Folders(.AutoPosters(!m.library.auto_posters)))
+        lookup_panel(p, mut v, width, m.library.auto_posters, .Folders(.AutoPosters(!m.library.auto_posters)), m.managed.posters)
         v.col("playback", settings_panel(p, mut v)) { mut v =>
             card_title(p, mut v, .Play, "Playback")
-            autoplay_switch(p, mut v, m.library.preferences.autoplay)
+            autoplay_switch(p, mut v, m)
             if !m.warning.is_empty() { settings_text(p, mut v, "error", m.warning) }
         }
         subtitle_settings(m, mut v, width)
-        button(p, mut v, "server", "Connect to server", 170.0, .SwitchSource, false)
+        if !m.managed.source { button(p, mut v, "server", "Connect to server", 170.0, .SwitchSource, false) }
         tmdb_credit(m, mut v, width)
     }
 }

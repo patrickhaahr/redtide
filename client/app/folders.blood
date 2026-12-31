@@ -35,7 +35,17 @@ pub struct Directory {
     pub videos: u64 = 0
 }
 
+pub struct Managed {
+    pub source: bool = false
+    pub folders: bool = false
+    pub posters: bool = false
+    pub autoplay: Option<bool> = .None
+    pub language: Option<str> = .None
+    pub size: Option<protocol.TextSize> = .None
+}
+
 struct FolderState {
+    saved: protocol.Preferences = protocol.Preferences {}
     roots: Vec<protocol.Folder> = []
     screen: FolderScreen = .Overview
     directory: Directory = Directory {}
@@ -68,8 +78,9 @@ priv fn visit(mut m: Model, path: str) {
 priv fn folder_action(mut m: Model, action: FolderAction) {
     if !local(m) || !(m.session is .Library | .Settings | .Unavailable) { return }
     if m.folders.screen is .Saving { .. } { return }
+    if m.managed.folders && !(action is .AutoPosters(_)) { return }
     match action {
-        .AutoPosters(enabled) if m.session is .Settings && m.folders.screen is .Overview && enabled != m.library.auto_posters => {
+        .AutoPosters(enabled) if !m.managed.posters && m.session is .Settings && m.folders.screen is .Overview && enabled != m.library.auto_posters => {
             m.folders.error = ""
             m.folders.screen = .Saving { id: enqueue(mut m, .AutoPosters(protocol.LookupToggle { enabled })), enabled }
         }
@@ -131,7 +142,10 @@ pub fn directory_loaded(mut m: Model, id: u32, move listing: Option<Directory>) 
 pub fn local_library(mut m: Model, id: u32, move folders: Vec<protocol.Folder>, move library: protocol.Library) {
     if !local(m) || !(m.session is .Scanning(pending) | .Fetching { id: pending, .. } && id == pending) { return }
     let scanning = library.indexing
-    m.folders = FolderState { roots: move folders }
+    m.folders = FolderState { roots: move folders, saved: library.preferences.clone() }
+    if m.managed.autoplay is .Some(enabled) { library.preferences.autoplay = enabled }
+    if m.managed.language is .Some(code) { library.preferences.subtitle = code.clone() }
+    if m.managed.size is .Some(size) { library.preferences.style.size = size }
     install_library(mut m, move library)
     if scanning {
         m.library_stale = true

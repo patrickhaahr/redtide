@@ -104,7 +104,7 @@ priv fn dns_name(host: str) -> bool {
     labels.len() >= 2 && std.text.is_ascii_alpha(labels[labels.len() - 1].byte(0))
 }
 
-priv fn checked_origin(origin: str) -> str {
+pub fn checked_origin(origin: str) -> str {
     let url = http.parse_url(origin) ?? { return "" }
     if url.scheme is .Http && url.host != "127.0.0.1" { return "" }
     if url.scheme is .Https && !dns_name(url.host) { return "" }

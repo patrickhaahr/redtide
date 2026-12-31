@@ -18,6 +18,49 @@ nix run $"git+file://(pwd)" -- --local ($env.HOME | path join Videos) "/mnt/Film
 
 For a development build, run `devenv shell -- just desktop` followed by `devenv shell -- ./out/redtide --local`. Both versions use the same [local profile](../README.md#watch-local-folders). To install the launcher declaratively, add the flake's `packages.x86_64-linux.redtide` to your user packages. Leave the service disabled for standalone use.
 
+### Home Manager
+
+Use the same [Redtide flake input](#configure-the-host) as the server. Import the desktop module in the Home Manager configuration for the user who watches media. It installs the launcher independently of the NixOS service.
+
+```nix
+{
+  imports = [ inputs.redtide.homeManagerModules.default ];
+  programs.redtide = {
+    enable = true;
+    mode = "standalone";
+    mediaDirectories = [ "/mnt/Films and TV" ];
+    autoPosters = false;
+    autoplay = true;
+    subtitles = {
+      language = "da";
+      size = 100;
+    };
+  };
+}
+```
+
+To start on a shared library, use `mode = "server";` and `serverUrl = "https://media.example.net";`. Supply an HTTPS DNS origin or an HTTP loopback origin such as `http://127.0.0.1:8787`, without a trailing slash, path or credentials. Sign in through the app. Home Manager files are visible in the Nix store.
+
+Only `enable` is required. Omit a setting or set it to `null` to leave it under app control. Restart the desktop after changing the configuration.
+
+- A fixed mode hides the source switch. Without it, Redtide remembers the in-app choice. Explicit `--local` or a numeric port overrides the launch mode for that run. A port selects loopback even with a configured URL.
+- `mediaDirectories` replaces the active local folder list in order. Supply non-overlapping absolute paths as strings. Removing a folder preserves history. Unsetting this option unlocks the last applied list. While managed, add and remove controls are hidden and command-line folder arguments are rejected.
+- Online lookup, autoplay and subtitles only affect standalone playback. Removing these overrides restores the saved preferences. [Online lookup](../INSTALL.md#online-posters) sends title information to TMDB. Subtitle size accepts 75, 100, 130 or 170 percent. Language accepts a track language code or `"-"` for off. You can still pick another track for a movie.
+
+Without Home Manager, the same desktop settings can be written to `$XDG_CONFIG_HOME/redtide/config.json` (normally `~/.config/redtide/config.json`). For example,
+
+```json
+{
+  "mode": "standalone",
+  "media_directories": ["/mnt/Films and TV"],
+  "auto_posters": false,
+  "autoplay": true,
+  "subtitle_language": "da",
+  "subtitle_size": 100,
+  "server_url": "https://media.example.net"
+}
+```
+
 ## Shared library
 
 For server setup, follow the [installation guide](../INSTALL.md) first. Run the package commands as the Linux account that owns the library. Replace `alex`, `/mnt/media` and `8787` with your values. The Redtide username and Linux account may differ.

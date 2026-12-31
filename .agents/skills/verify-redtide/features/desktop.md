@@ -13,7 +13,7 @@ devenv shell -- just desktop showcase fixture-series
 let work = (mktemp -d -t redtide-local.XXXXXXXX)
 let profile = ($work | path join redtide)
 let media = (pwd | path join out showcase)
-with-env {XDG_STATE_HOME: $work} {
+with-env {XDG_STATE_HOME: $work, XDG_CONFIG_HOME: ($work | path join config)} {
     devenv shell -- ./out/redtide
 }
 ```
@@ -29,10 +29,14 @@ with-env {XDG_STATE_HOME: $work} {
 ```nu
 ^stat -c '%a %n' $profile
 sqlite3 -readonly ($profile | path join player.sqlite) ".tables"
-with-env {XDG_STATE_HOME: $work} {
+with-env {XDG_STATE_HOME: $work, XDG_CONFIG_HOME: ($work | path join config)} {
     devenv shell -- ./out/redtide --local $media
 }
 ```
+
+## Managed desktop
+
+Evaluate the [Home Manager example](../../../../deploy/nix.md#home-manager) with a disposable user and the absolute fixture directory. Set lookup and autoplay to false. Link its generated JSON at `$work/config/redtide/config.json` and use the isolated environment above. Check that the library loads without setup, folder edits and source switching are absent, and the managed settings match. Change a subtitle color, remove the link, then reopen. Check that the saved color survives and the lookup choice and editable controls return. Repeat with server mode and the temporary server URL. Sign in and out and verify the source stays pinned. With only enable set, expect no managed file.
 
 ## Online lookup
 

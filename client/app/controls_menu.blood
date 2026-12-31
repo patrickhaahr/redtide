@@ -113,7 +113,7 @@ priv fn playback_menu(m: Model, mut v: ui.View<Msg>, width: f32) {
     setting_row(p, mut v, width, .Subtitles, subtitle)
     setting_row(p, mut v, width, .Speed, speed_name(opt.speed))
     if m.web { setting_row(p, mut v, width, .Quality, quality_name(opt.height)) }
-    autoplay_switch(p, mut v, m.library.preferences.autoplay)
+    autoplay_switch(p, mut v, m)
     if next_episode(m).is_some() {
         button(p, mut v, "next", "Next episode", width, .Next, false)
     }
