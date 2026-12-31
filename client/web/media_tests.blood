@@ -74,11 +74,13 @@ test "switching track, delay or quality reopens the video exactly when the sourc
                     let adjusted = after
                     adjusted.delay_ms = before.delay_ms
                     let (without_delay, _) = source(info, adjusted, 9, 34567, tv)
-                    assert due == .Some(if without_delay == current { 1500.0 } else { 1000.0 })
+                    assert due == .Some((before, if without_delay == current { 1500.0 } else { 1000.0 }))
                 }
                 if before.burn {
-                    let pending = reopen_at(info, timeline, before, after, 1000.0, .Some(1200.0), tv)
-                    assert pending == .Some(due ?? 1200.0)
+                    let opened = before
+                    opened.delay_ms += 50
+                    let pending = reopen_at(info, timeline, before, after, 1000.0, .Some((opened, 1200.0)), tv)
+                    assert pending is .Some((_, at)) && at == (if due is .Some((_, at)) { at } else { 1200.0 })
                 }
             }
         }
@@ -90,7 +92,7 @@ test "a burst of server subtitle timing changes starts one conversion after the 
     for gap_ms in 1..500u64 {
         let options = app.Options { subtitle: 1, burn: true }
         let (_, timeline) = source(info, options, 9, 34567)
-        let pending: Option<f64> = .None
+        let pending: Option<(app.Options, f64)> = .None
         let conversions = 0u64
         let last = gap_ms * 4
         for elapsed in 0..(last + 501) {
@@ -105,7 +107,7 @@ test "a burst of server subtitle timing changes starts one conversion after the 
                 options.muted = true
                 pending = reopen_at(info, timeline, previous, options, now, pending)
             }
-            if pending is .Some(due) && due <= now {
+            if pending is .Some((_, due)) && due <= now {
                 conversions += 1
                 pending = .None
                 assert elapsed == last + 500
@@ -114,6 +116,29 @@ test "a burst of server subtitle timing changes starts one conversion after the 
             }
         }
         assert conversions == 1
+    }
+}
+
+test "adjusting burned subtitles restarts the stream only when the final look differs from the open one" {
+    let info = protocol.Info { duration_ms: 120000, direct: false }
+    let looks = [app.Options {}.look, protocol.SubtitleStyle { size: .Large, ..app.Options {}.look }]
+    let opened = app.Options { subtitle: 1, burn: true }
+    let (url, timeline) = source(info, opened, 9, 34567)
+    for steps in 0..4096u32 {
+        let options = opened
+        let pending: Option<(app.Options, f64)> = .None
+        for at in 0..6u32 {
+            let previous = options
+            match (steps >> (at * 2)) & 3 {
+                0 => options.delay_ms += 100
+                1 => options.delay_ms -= 100
+                2 => options.look = looks[if options.look == looks[0] { 1 } else { 0 }]
+                _ => options.muted = !options.muted
+            }
+            pending = reopen_at(info, timeline, previous, options, at.to_f64() * 100.0, pending)
+            let (wanted, _) = source(info, options, 9, 34567)
+            assert pending.is_some() == (wanted != url)
+        }
     }
 }
 

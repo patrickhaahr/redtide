@@ -3,13 +3,13 @@ namespace web
 @derive(Copy)
 enum Playback {
     Idle
-    Open { video: html_video.Video, id: i64, options: app.Options, due_ms: Option<f64> }
+    Open { video: html_video.Video, id: i64, options: app.Options, restyle: Option<(app.Options, f64)> }
     Seeking { video: html_video.Video, id: i64, due_ms: f64 }
 }
 
 fn Playback.deadline(p: Playback) -> Option<f64> {
     match p {
-        .Open { due_ms, .. } => due_ms
+        .Open { restyle, .. } => if restyle is .Some((_, due_ms)) { .Some(due_ms) } else { .None }
         .Seeking { due_ms, .. } => .Some(due_ms)
         .Idle => .None
     }
@@ -27,16 +27,16 @@ fn close_video(mut s: State, mut js: browser.Scope) needs { browser.Host } {
 }
 
 fn pause(mut s: State, mut js: browser.Scope) needs { browser.Host } {
-    let .Open { video, id, options, due_ms } = s.playback else { return }
+    let .Open { video, id, options, restyle } = s.playback else { return }
     video.pause(mut js)
-    s.playback = .Open { video, id, options, due_ms }
+    s.playback = .Open { video, id, options, restyle }
 }
 
 priv fn start_playback(mut s: State, mut js: browser.Scope, handle: u64) needs { browser.Host } {
-    let .Open { video, id, options, due_ms } = s.playback else { return }
+    let .Open { video, id, options, restyle } = s.playback else { return }
     let rejected = callback(mut js, handle, PLAY_FAILED + s.generation)
     video.play(mut js, rejected)
-    s.playback = .Open { video, id, options, due_ms }
+    s.playback = .Open { video, id, options, restyle }
 }
 
 fn set_paused(mut s: State, mut js: browser.Scope, handle: u64, paused: bool) needs { browser.Host } {
@@ -75,10 +75,13 @@ priv fn source(info: protocol.Info, options: app.Options, id: i64, position_ms: 
 }
 
 priv fn reopen_at(info: protocol.Info, current: html_video.Timeline, before: app.Options, after: app.Options,
-    now_ms: f64, pending: Option<f64>, tv: bool = false) -> Option<f64> {
-    if app.burn_restyled(before, after) { return .Some(now_ms + 500.0) }
+    now_ms: f64, pending: Option<(app.Options, f64)>, tv: bool = false) -> Option<(app.Options, f64)> {
+    if app.burn_restyled(before, after) {
+        let opened = if pending is .Some((options, _)) { options } else { before }
+        return if app.stream_changed(opened, after) { .Some((opened, now_ms + 500.0)) } else { .None }
+    }
     if !app.stream_changed(before, after) || (current is .Direct { .. } && direct(info, after, tv)) { return pending }
-    .Some(now_ms)
+    .Some((before, now_ms))
 }
 
 priv fn caption_failed(mut s: State, epoch: u32, mut options: app.Options) {
@@ -109,7 +112,7 @@ priv fn cue_style(style: protocol.SubtitleStyle) -> str {
 }
 
 priv fn apply(mut s: State, mut js: browser.Scope, handle: u64, move video: html_video.Video, id: i64,
-    previous: app.Options, move options: app.Options, due_ms: Option<f64> = .None) needs { browser.Host } {
+    previous: app.Options, move options: app.Options, restyle: Option<(app.Options, f64)> = .None) needs { browser.Host } {
     video.configure(mut js, options.volume, options.muted, options.speed)
     video.style_subtitles(mut js, cue_style(options.look))
     if options.burn {
@@ -130,16 +133,16 @@ priv fn apply(mut s: State, mut js: browser.Scope, handle: u64, move video: html
     } else if options.delay_ms != previous.delay_ms {
         video.delay_subtitles(mut js, previous.delay_ms, options.delay_ms)
     }
-    s.playback = .Open { video, id, options, due_ms }
+    s.playback = .Open { video, id, options, restyle }
     choose_audio(s, mut js)
 }
 
 fn subtitle_event(mut s: State, mut js: browser.Scope, event: browser.Value) needs { browser.Host } {
-    let .Open { video, id, options, due_ms } = s.playback else { return }
+    let .Open { video, id, options, restyle } = s.playback else { return }
     if !video.subtitle_event(mut js, event, options.delay_ms) {
         caption_failed(mut s, video.epoch, mut options)
     }
-    s.playback = .Open { video, id, options, due_ms }
+    s.playback = .Open { video, id, options, restyle }
 }
 
 priv fn open_video(mut s: State, mut js: browser.Scope, handle: u64, epoch: u32, id: i64,
@@ -175,15 +178,15 @@ fn load_video(mut s: State, mut js: browser.Scope, handle: u64, epoch: u32, path
 }
 
 fn configure(mut s: State, mut js: browser.Scope, handle: u64, options: app.Options) needs { browser.Host } {
-    let .Open { video, id, options: previous, due_ms: pending } = s.playback else { return }
+    let .Open { video, id, options: previous, restyle: pending } = s.playback else { return }
     let now = browser.Host.now()
-    let due_ms = reopen_at(s.model.info, video.timeline, previous, options, now, pending, s.remote_control)
-    if due_ms is .Some(at) && at <= now {
+    let restyle = reopen_at(s.model.info, video.timeline, previous, options, now, pending, s.remote_control)
+    if restyle is .Some((_, at)) && at <= now {
         let position = video.position(mut js)
         let paused = js.get(video.element, c"paused") == browser.TRUE
         return open_video(mut s, mut js, handle, video.epoch, id, position, options, paused)
     }
-    apply(mut s, mut js, handle, video, id, previous, options, due_ms)
+    apply(mut s, mut js, handle, video, id, previous, options, restyle)
 }
 
 fn seek(mut s: State, mut js: browser.Scope, position_ms: u64) needs { browser.Host } {
@@ -192,7 +195,7 @@ fn seek(mut s: State, mut js: browser.Scope, position_ms: u64) needs { browser.H
         .Direct { duration_ms, .. } => {
             if js.read(video.element, c"readyState") < 1.0 {
                 video.timeline = .Direct { start_ms: position_ms, duration_ms }
-                s.playback = .Open { video, id, options: s.model.options, due_ms: .None }
+                s.playback = .Open { video, id, options: s.model.options, restyle: .None }
             } else {
                 video.seek(mut js, position_ms)
             }
