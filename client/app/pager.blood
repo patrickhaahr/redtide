@@ -15,6 +15,7 @@ priv fn neighbour(filter: Filter, shift: f32) -> Option<Filter> {
         .Movies => .Some(if shift < 0.0 { .Shows } else { .All })
         .Shows => .Some(if shift < 0.0 { .Continue } else { .Movies })
         .Continue => if shift > 0.0 { .Some(.Shows) } else { .None }
+        .Recent => if shift > 0.0 { .Some(.All) } else { .None }
     }
 }
 
@@ -43,6 +44,7 @@ priv fn shelf_at(b: Browse, row: u32) -> Option<(u64, u64)> {
         0 => .Some(b.continuing.place())
         1 => .Some(b.movies.place())
         2 => .Some(b.shows.place())
+        3 => .Some(b.recent.place())
         _ => .None
     }
 }
@@ -64,7 +66,7 @@ pub fn lane_at(m: Model, scene: ui.Scene<Msg>, root: ui.Id, x: f32, y: f32) -> L
         return Lane { track: .Feature, pitch: cover.w + FEATURE_GAP }
     }
     let list = library.child("pages").child(if home { "home" } else { list_key(m.browse) })
-    for row in 0..std.num.max(3u64, m.browse.groups.len()) {
+    for row in 0..std.num.max(4u64, m.browse.groups.len()) {
         let (_, count) = shelf_at(m.browse, row.to_u32()) ?? break
         let area = scene.rect_of(list.index(row)) ?? continue
         let section = scene.rect_of(list.index(row).child("section")) ?? continue

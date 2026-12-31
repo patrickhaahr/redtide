@@ -115,7 +115,7 @@ priv fn merge_series(mut target: PosterSubject, item: PosterSubject) -> bool {
 
 priv fn available_videos() -> sql.Query {
     sql"""
-        SELECT id, title, relative_path AS path, 0 AS position_ms, 0 AS watched, 0 AS updated_at,
+        SELECT id, title, relative_path AS path, 0 AS position_ms, 0 AS watched, 0 AS updated_at, 0 AS added,
                online AS available, details, '' AS facts FROM library WHERE online
     """
 }

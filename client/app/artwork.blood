@@ -143,7 +143,10 @@ pub fn thumbnail_page(m: Model, slots: [ui.engine.SurfacePlacement], mut page: V
             continue
         }
         let id = art_id(m, slot.slot_id) ?? continue
-        if prefetchable_art(id) && !page.contains(id) { page.push(id) }
+        if prefetchable_art(id) && !page.contains(id) {
+            page.push(id)
+            if m.browse.recent.tiles.any({ tile => art_slot(tile.index, .Poster) == slot.slot_id }) { limit += 1 }
+        }
         if page.len() == limit { return }
     }
     if page.is_empty() || !home_screen(m.browse) { return }

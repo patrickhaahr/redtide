@@ -83,7 +83,7 @@ test "rotating Home keeps the next backdrop in addition to the entire first Movi
     let s = SettingsScreen { m: signed_in(), w: ui.Scene.open<Msg>(512, 390.0, 844.0) }
     s.m.library.items.clear()
     for i in 1..121u64 {
-        s.m.library.items.push(protocol.Video { id: i.to_i64(), title: "Flight $i", position_ms: 0 })
+        s.m.library.items.push(protocol.Video { id: i.to_i64(), title: "Flight $i", position_ms: 0, added: i.to_i64() })
     }
     update_tiles(mut s.m.browse, s.m.library.items)
     let page: Vec<i64> = []
@@ -96,7 +96,8 @@ test "rotating Home keeps the next backdrop in addition to the entire first Movi
     thumbnail_page(s.m, s.w.surfaces(), mut page)
     assert page.len() == PAGE_SIZE
     for id in page { assert first.contains(id) }
-    assert first.len() == PAGE_SIZE + 1
+    assert first.contains(-120) && first.contains(-119)
+    assert first.len() == PAGE_SIZE + 3
 }
 
 test "a cold native hero releases the old backdrop as soon as the next title appears" {

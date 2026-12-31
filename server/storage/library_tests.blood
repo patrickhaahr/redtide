@@ -1,0 +1,17 @@
+namespace storage
+
+test "a rescan reports when each file arrived whatever its name or scan order" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = sql.migrate(schema())?
+        let files: Vec<File> = []
+        for i in 0..(BATCH + 1) {
+            let day = (i * 7) % (BATCH + 1)
+            files.push(File { path: "$i.mp4", title: "$i", identity: "$i", changed_ns: (day.to_i64() + 1) * 86_400_000_000_000 })
+        }
+        rescan(files.view_of())?
+        for item in list(1)? {
+            let i = std.num.parse_i64(item.title) ?? fail sql.Error.NotFound
+            assert item.added == ((i * 7) % (BATCH.to_i64() + 1) + 1) * 86_400
+        }
+    }
+}

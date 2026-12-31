@@ -6,6 +6,7 @@ priv fn collection_name(filter: Filter) -> str {
         .Movies => "Movies"
         .Shows => "Shows"
         .Continue => "Continue watching"
+        .Recent => "Recently added"
     }
 }
 

@@ -28,6 +28,7 @@ pub struct Video {
     pub format: str = ""
     pub watched: bool = false
     pub updated_at: i64 = 0
+    pub added: i64 = 0
     pub available: bool = true
     pub description: str = ""
     pub released: str = ""

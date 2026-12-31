@@ -166,7 +166,7 @@ priv fn describe(row: Video, move details: Details) -> protocol.Video {
     let (title, year) = headline(tokens.view_of(), show)
     let result = protocol.Video {
         id: row.id, title: move title, year, position_ms: row.position_ms
-        watched: row.watched, updated_at: row.updated_at, available: row.available
+        watched: row.watched, updated_at: row.updated_at, added: row.added, available: row.available
         series: move details.series, description: move details.description, released: move details.released
         cast: move details.cast, rating: move details.rating
         genres: move details.genres, director: move details.director, subtitles: move details.subtitles

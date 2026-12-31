@@ -6,7 +6,7 @@ Home and movie collections, search, movie details, shows by season, watch status
 
 ## How to get to it (user POV)
 
-Sign in, browse Home, select Movies or Shows, then open a title. The magnifying glass opens **Search library**. Select the Redtide logo to return home. Select the profile icon, then **Refresh settings** and go back to refresh a server library. Continue watching shows unfinished videos.
+Sign in, browse Home, select Movies or Shows, then open a title. The magnifying glass opens **Search library**. Select the Redtide logo to return home. Select the profile icon, then **Refresh settings** and go back to refresh a server library. Continue watching shows unfinished videos. Recently added shows the 20 newest titles.
 
 ## Driving it with Ardia
 
@@ -17,6 +17,8 @@ For genres and file facts use the [showcase](../../../../design/README.md) plus 
 At desktop width, press Right and check that the next wide image and title replace the previous pick. Click a neighboring poster and expect its details page without playback. Verify that a poster shown in both rows loads once. Select the profile icon, then press Escape. The page underneath should stay put.
 
 On Home, let the [showcase](../../../../design/README.md) rotate every seven seconds. Check that the eight picks wrap to Afterlight without another backdrop request. Hover over the wide picture for ten seconds and expect it to stay. Swipe, open the picture, then go back to the same pick. Scroll down for eight seconds and return. Check the same pick and a fresh interval. With reduced motion on, expect manual navigation only.
+
+For **Recently added**, copy the showcase folders into a disposable root one second apart, in an order that differs from the alphabet. Expect the last copy first, one card per show and the row between Continue watching and Movies. The date is `media.changed_ns`, the file's change time, because a new device number gives every file a new media ID. Page the row, select its title for the full list, then go back to the same page of the row. Copy a new episode of the oldest show, refresh and expect that show first. A title in several rows must load its poster once.
 
 Start with a second folder supplied before the port. Hide and show that folder in Settings. Rename only that scratch folder, rescan, and check offline entries cannot play. Put it back and confirm that refresh recovers the original progress.
 
@@ -48,7 +50,7 @@ Keep the header fixed while the cards move. Open search and verify the field als
 
 On an idle Movies page with poster images, record scroll events, image loads and batches of `aria-label` mutations under `#controls` while scrolling through new rows. Each scroll position should update the controls once. Loaded posters should appear without another update to the controls. Repeat with CPU throttling to check frame pacing.
 
-On a 390 × 844 phone viewport with 120 movies, start with an empty client cache and disable the browser HTTP cache. On Home, wait without scrolling. The visible covers and backdrop should load first, followed by up to two low-priority requests at a time until 20 posters are ready. Rotation can prefetch one upcoming backdrop in addition to those 20 posters. On wide screens the 20 include the next poster entering the featured row. Opening Movies should need no additional poster requests. With mixed shelves, count both shows and movies in that budget. Opening a poster search must never prefetch remote candidates.
+On a 390 × 844 phone viewport with 120 movies, start with an empty client cache and disable the browser HTTP cache. On Home, wait without scrolling. The visible covers and backdrop should load first, followed by up to two low-priority requests at a time until 20 posters are ready. Covers visible in Recently added and one upcoming backdrop from the rotation come on top of those 20 posters. On wide screens the 20 include the next poster entering the featured row. Opening Movies should need no additional poster requests. With mixed shelves, count both shows and movies in that budget. Opening a poster search must never prefetch remote candidates.
 
 Remember the first four image elements. Scroll to the last row in steps of 300 px and back. The original four must be visible on the first frame back with no new image loads or poster requests. Delay one background response while scrolling it into view and away. It must remain hidden on completion and reappear without another request. A failed cover should allow other requests to proceed and retry on visible reentry.
 

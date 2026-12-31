@@ -3,7 +3,7 @@ namespace app
 pub const PAGE_SIZE: u64 = 20
 
 @derive(Copy, Eq, Show)
-pub enum Filter { All, Movies, Shows, Continue }
+pub enum Filter { All, Movies, Shows, Continue, Recent }
 
 @derive(Copy, Eq)
 enum Header { Closed, Search }
@@ -23,6 +23,7 @@ struct Tile {
     index: u64
     episodes: u64 = 0
     watched: u64 = 0
+    added: i64 = 0
 }
 
 struct Shelf {
@@ -49,6 +50,7 @@ struct Browse {
     groups: Vec<Shelf> = []
     choosing: bool = false
     continuing: Shelf = Shelf {}
+    recent: Shelf = Shelf {}
     movies: Shelf = Shelf {}
     shows: Shelf = Shelf {}
     feature: Tile = Tile { index: 0 }
@@ -142,12 +144,19 @@ priv fn refreshed_location(location: Location, before: Vec<protocol.Video>, item
     }
 }
 
+priv fn newest_first(tiles: Vec<Tile>) -> Vec<Tile> {
+    let recent = tiles.clone()
+    recent.sort_by { a, z => (z.added, a.index).cmp((a.added, z.index)) }
+    move recent
+}
+
 priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
     reset_rotation(mut b)
     b.tiles.clear()
     b.seasons.clear()
     b.season_names.clear()
     b.continuing.tiles.clear()
+    b.recent.tiles.clear()
     b.movies.tiles.clear()
     b.shows.tiles.clear()
     if b.location is .Detail { index, .. } {
@@ -181,14 +190,15 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
         if by_genre(b) && !b.genre.is_empty() && !(if movie { has_genre(item, b.genre) } else { shows.contains(item.series) }) { continue }
         if home && resumable(item) { b.continuing.tiles.push(Tile { index }) }
         if movie || b.filter is .Continue || (!query.is_empty() && !std.text.lower(item.series).contains(query)) {
-            b.tiles.push(Tile { index })
+            b.tiles.push(Tile { index, added: item.added })
         } else if groups.get_cloned(item.series) is .Some(group) {
             b.tiles[group].episodes += 1
+            b.tiles[group].added = std.num.max(b.tiles[group].added, item.added)
             if item.watched { b.tiles[group].watched += 1 }
             if prefer_episode(item, items[b.tiles[group].index]) { b.tiles[group].index = index }
         } else {
             groups.insert_str_view(item.series, b.tiles.len())
-            b.tiles.push(Tile { index, episodes: 1, watched: if item.watched { 1 } else { 0 } })
+            b.tiles.push(Tile { index, episodes: 1, watched: if item.watched { 1 } else { 0 }, added: item.added })
         }
     }
     if home && !b.tiles.is_empty() {
@@ -202,9 +212,14 @@ priv fn update_tiles(mut b: Browse, items: Vec<protocol.Video>) {
                 b.feature = b.tiles[at]
             } else { b.spotlight = .None }
         }
+        b.recent.tiles = newest_first(b.tiles)
+        b.recent.tiles.retain { tile => tile.added != 0 }
+        b.recent.tiles.truncate(PAGE_SIZE)
         b.continuing.tiles.sort_by { a, z => items[z.index].updated_at.cmp(items[a.index].updated_at) }
     } else if b.filter is .Continue && b.location is .Library {
         b.tiles.sort_by { a, z => items[z.index].updated_at.cmp(items[a.index].updated_at) }
+    } else if b.filter is .Recent && b.location is .Library {
+        b.tiles = newest_first(b.tiles)
     }
     update_groups(mut b, items)
     b.page = std.num.min(b.page, b.tiles.len().saturating_sub(1) / PAGE_SIZE)
@@ -250,6 +265,7 @@ priv fn navigate(mut b: Browse, items: Vec<protocol.Video>, msg: Msg) {
                 0 if page < b.continuing.tiles.len() => b.continuing.page = page
                 1 if page < b.movies.tiles.len() => b.movies.page = page
                 2 if page < b.shows.tiles.len() => b.shows.page = page
+                3 if page < b.recent.tiles.len() => b.recent.page = page
                 _ => {}
             }
             return

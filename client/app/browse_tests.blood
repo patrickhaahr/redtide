@@ -347,3 +347,44 @@ test "featured titles keep full ratings and whole fields at every compact and de
         }
     }
 }
+
+test "Recently added lists each title once by its newest file and opens the full list in the same order" {
+    for seed in 1u64..200 {
+        let m = signed_in()
+        m.library.items.clear()
+        let roll = seed * 7919
+        for i in 0..seed % 60 {
+            roll = (roll * 1103515245 + 12345) % 2147483648
+            let show = (roll / 64) % 12
+            m.library.items.push(protocol.Video {
+                id: i.to_i64() + 1, title: "Film $i", series: if show < 6 { "Show $show" } else { "" }
+                season: 1, episode: i.to_u32() + 1, position_ms: 0, added: ((roll / 1024) % 40).to_i64()
+            })
+        }
+        update_tiles(mut m.browse, m.library.items)
+        let home = m.browse.recent.tiles.clone()
+        assert home.len() <= PAGE_SIZE
+        let last: i64 = 40
+        let names: Set<str> = Set.new()
+        for tile in home {
+            let item = m.library.items[tile.index]
+            let newest = item.added
+            for other in m.library.items {
+                if !item.series.is_empty() && other.series == item.series { newest = std.num.max(newest, other.added) }
+            }
+            assert tile.added == newest && newest > 0 && newest <= last
+            assert names.insert(video_name(item))
+            last = newest
+        }
+        for item in m.library.items {
+            if item.added > last { assert names.contains(video_name(item)) }
+            if home.len() < PAGE_SIZE && item.added > 0 { assert names.contains(video_name(item)) }
+        }
+        let titles = m.browse.tiles.len()
+        send(mut m, .Filter(.Recent))
+        assert m.browse.tiles.len() == titles
+        for i in 0..home.len() { assert m.browse.tiles[i].index == home[i].index }
+        send(mut m, .Back)
+        assert home_screen(m.browse) && m.browse.recent.tiles.len() == home.len()
+    }
+}

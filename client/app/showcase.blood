@@ -224,6 +224,7 @@ priv fn showcase(m: Model, b: Browse, mut v: ui.View<Msg>, w: f32) {
     }
     v.end(move feature)
     shelf(m, mut v, b.continuing, "Continue watching", .Filter(.Continue), 0, w, true)
+    shelf(m, mut v, b.recent, "Recently added", .Filter(.Recent), 3, w)
     shelf(m, mut v, b.movies, "Movies", .Filter(.Movies), 1, w)
     shelf(m, mut v, b.shows, "Shows", .Filter(.Shows), 2, w)
 }

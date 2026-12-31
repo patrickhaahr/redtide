@@ -7,7 +7,7 @@ priv fn page_key(name: app.Filter) -> ui.Id {
     pages.child(if name is .All { "home" } else { "videos-$name---false" })
 }
 
-priv fn shelves() -> Screen {
+priv fn shelves(recent: bool = false) -> Screen {
     let s = Screen { model: app.start(), w: ui.Scene.open<app.Msg>(256, 390.0, 844.0) }
     s.model.touch = true
     let items = ""
@@ -15,7 +15,7 @@ priv fn shelves() -> Screen {
         if i > 1 { items.push(",") }
         let tail = ["", " Beyond", " Beyond the Boundary", " Beyond the Boundary I'll Be Here Tomorrow Evening"][i % 4]
         let show = if i % 3 == 0 { ",\"series\":\"Show $i\",\"season\":1,\"episode\":1" } else { "" }
-        items.push("{\"id\":$i,\"title\":\"Film $i$tail\",\"position_ms\":${if i % 2 == 0 { 9000u64 } else { 0 }},\"duration_ms\":90000$show}")
+        items.push("{\"id\":$i,\"title\":\"Film $i$tail\",\"position_ms\":${if i % 2 == 0 { 9000u64 } else { 0 }},\"duration_ms\":90000,\"added\":${if recent { i } else { 0 }}$show}")
     }
     app.response(mut s.model, 1, 200, "{\"username\":\"ava\",\"items\":[$items]}")
     frame(mut s)
@@ -273,6 +273,26 @@ test "swiping thumbnails on Home moves only that shelf and stops at both ends" {
                 at = page
                 for other in 0..3u64 { assert other == row || turned(s, other) == .Some(0) }
             }
+        }
+    }
+}
+
+test "swiping Recently added moves only that shelf and stops at both ends" {
+    for step in 5..39i32 {
+        let s = shelves(true)
+        let y = cards_y(s, 3)
+        let at = 0u64
+        for turn in 0..24u64 {
+            let forward = turn < 16
+            grab(mut s, y)
+            pull(mut s, if forward { -step } else { step }, 5)
+            input(mut s, ui.engine.EV_UP, 4, 100, y)
+            wait(mut s)
+            let page = turned(s, 3) ?? { assert false; return }
+            assert showing(s, .All) && page < 10
+            assert if forward { page > at || page == at && turn > 4 } else { page < at || page == 0 }
+            at = page
+            for other in 0..3u64 { assert turned(s, other) == .Some(0) }
         }
     }
 }
