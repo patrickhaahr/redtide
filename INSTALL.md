@@ -30,7 +30,7 @@ Choose the install style from the host. Use the NixOS module on NixOS, the Nix p
 
 1. Identify the service owner, existing installation, local state directory, absolute media paths in priority order, port and signup policy. Use the existing configuration where available. Check the user service, existing Compose projects and the listener before starting another instance.
 2. Keep the SQLite database, thumbnails, snapshots and plugins on private local disk outside the media tree. The owner needs write access to state and read and traverse access to the media. Check the actual mount before indexing a network share. Never create an empty replacement media directory when a mount is missing.
-3. For an existing library, preserve the database, sidecars and folder order. Take a [backup](README.md#back-up-and-restore) and retain the prior package or image before upgrading. Keep the existing administrator. Stop the old writer before starting a replacement. For an older database that needs an owner, follow [the migration procedure](README.md#upgrading-an-existing-library).
+3. For an existing library, preserve the database, sidecars and folder order. Take a [backup](REFERENCE.md#back-up-and-restore) and retain the prior package or image before upgrading. Keep the existing administrator. Stop the old writer before starting a replacement. For an older database that needs an owner, follow [the migration procedure](REFERENCE.md#upgrading-an-existing-library).
 4. For a fresh install, choose a Redtide administrator name such as `alex`. The first `user-add` account is the administrator. The web signup form only creates viewers. If initialization was interrupted, check the database and startup error before retrying.
 
 ```nu
@@ -38,7 +38,7 @@ Choose the install style from the host. Use the NixOS module on NixOS, the Nix p
 ^ss -ltn 'sport = :8787'
 ```
 
-Replace `8787` throughout with the chosen port. For a new installation the port should be free. Ordinary media directories are scanned recursively for MP4 and MKV files. A root containing a regular `.media-online` marker requires both `movies/` and `shows/`. Only those two subdirectories are indexed there. After a successful marked scan, a missing marker makes the root offline. [Media layout and sidecars](README.md#media-and-data)
+Replace `8787` throughout with the chosen port. For a new installation the port should be free. Ordinary media directories are scanned recursively for MP4 and MKV files. A root containing a regular `.media-online` marker requires both `movies/` and `shows/`. Only those two subdirectories are indexed there. After a successful marked scan, a missing marker makes the root offline. [Media layout and sidecars](REFERENCE.md#media-and-data)
 
 ## Password handling
 
@@ -73,7 +73,7 @@ SQLite stores matched details and WebP posters separately from local edits. Miss
 
 TMDB's terms limit caching to six months. With lookup on, Redtide renews details, covers, backdrops and posters chosen from TMDB after five months. Anything not renewed is deleted at six months. Uploaded posters and local files never expire. After an upgrade from a version that used another provider, earlier details and covers stay until TMDB replaces them.
 
-Check the pencil, labelled **Edit poster**, on a movie and a series as an administrator. [Poster controls and file formats](README.md#posters)
+Check the pencil, labelled **Edit poster**, on a movie and a series as an administrator. [Poster controls and file formats](REFERENCE.md#posters)
 
 ## Verify the installation
 
@@ -95,4 +95,4 @@ Expect `page` to be `200`, `allow_signups` to match the intended policy and `sig
 - Use **Settings → Server → Back up now** and confirm the private snapshot under `library.sqlite.backups/`. Keep a separate copy off the server.
 - For an agent handoff, report the running package or image, URL, service owner, data path, mount status, signup policy and tests performed. Distinguish built, running, enabled at boot and actually reboot-tested. Omit credentials, session values and private filenames.
 
-If the page loads but the library is empty, check the mount, permissions and scan status. For a lock error, locate the other process using the database. Leave SQLite files and the lock in place. See [account access](README.md#accounts-and-access), [plugins](plugins/README.md) and [restore](README.md#back-up-and-restore).
+If the page loads but the library is empty, check the mount, permissions and scan status. For a lock error, locate the other process using the database. Leave SQLite files and the lock in place. See [account access](REFERENCE.md#accounts-and-access), [plugins](plugins/README.md) and [restore](REFERENCE.md#back-up-and-restore).

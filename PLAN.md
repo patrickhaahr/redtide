@@ -1,6 +1,6 @@
 # Redtide household release
 
-[Run Redtide locally](README.md) on one server with SQLite on local disk and video files on local or read-only network storage. Two people can browse the same library and watch at different positions. Pause on one client and resume on another with the same account.
+[Run Redtide locally](REFERENCE.md#try-it-locally) on one server with SQLite on local disk and video files on local or read-only network storage. Two people can browse the same library and watch at different positions. Pause on one client and resume on another with the same account.
 
 Use Blood for the application, including the browser bridge. Share the UI and player state across web, Linux and Android. Stream originals to native players and compatible MP4 files to browsers. Convert other supported files on demand for the web. Keep metadata parsing separate from playback so plugins can enrich a title without handling credentials. [Blood Playback](client/PLAYBACK.md) packages the browser and libmpv backends together. The server invokes FFmpeg for conversion.
 
@@ -8,7 +8,7 @@ Use Blood for the application, including the browser bridge. Share the UI and pl
 
 | Area | Delivered |
 | --- | --- |
-| Desktop | [Local folders](README.md#watch-local-folders), offline NFO and artwork, in-app playback, private history and a switch to the server library |
+| Desktop | [Local folders](REFERENCE.md#watch-local-folders), offline NFO and artwork, in-app playback, private history and a switch to the server library |
 | Accounts | Viewer registration, saved signup policy with deployment overrides, persistent sessions, account management and isolated history |
 | Player | Audio selection, embedded captions and SRT/ASS/SSA sidecars, subtitle timing, volume, mute, speed, keyboard and fullscreen controls |
 | Subtitles | Auto burns styled and supported bitmap tracks on the server. Client and Server overrides persist per viewer. A failed burn retries once without captions. |
@@ -116,7 +116,7 @@ Use [SQLite](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75
 
 The first checks used x86-64 Linux, an isolated Wayland compositor and audio sink, Chromium 159, temporary accounts and loopback HTTP. The mounted-library checks also used a persistent private service, a second host and Ardia.
 
-- Build from a clean checkout with `devenv shell -- just check`. Run `devenv shell -- just fixture` to make the 128-second H.264/AAC pattern in `out/library`. The [README](README.md) gives the commands to create accounts and run both clients.
+- Build from a clean checkout with `devenv shell -- just check`. Run `devenv shell -- just fixture` to make the 128-second H.264/AAC pattern in `out/library`. The [reference](REFERENCE.md#try-it-locally) gives the commands to create accounts and run both clients.
 - For the large-file check, run `mkdir out/large` and `devenv shell -- ffmpeg -stream_loop 48 -i out/library/Orbit.mp4 -map 0 -c copy -movflags +faststart out/large/Orbit.mp4`. Serve `out/large` in isolation. Compare a full transfer and selected byte ranges with the file while other clients stall. Measure memory and open descriptors in `/proc`.
 - For durability, exercise the migration and failure cases with `devenv shell -- blood test server/storage/`. Test a rescan of 1,000 items while two viewers save, interrupt the server, start it with the same database and check both accounts again.
 

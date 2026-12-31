@@ -64,7 +64,7 @@ Leave `REDTIDE_AUTO_POSTERS=` empty to ask an administrator about [posters and m
 | `REDTIDE_DATA` | `/data` | Read/write, holds SQLite, snapshots, artwork and optional local plugins |
 | `REDTIDE_MEDIA` | `/media` | Read-only, must exist and contain the intended files |
 
-For an optional [Android download](../README.md#build-the-android-apk), place the private APK at `out/redtide.apk` under `REDTIDE_DATA`. Keep the signing key elsewhere.
+For an optional [Android download](android.md), place the private APK at `out/redtide.apk` under `REDTIDE_DATA`. Keep the signing key elsewhere.
 
 ## Create the first administrator
 
@@ -91,7 +91,7 @@ Expect a running container and a loopback listener. Open [the web player](http:/
 ## Update, stop and recover
 
 - **Change settings** by editing `.env`, checking `docker compose config` and running [`docker compose up -d --force-recreate`](https://docs.docker.com/reference/cli/docker/compose/up/). A plain restart keeps the old container configuration.
-- **Upgrade** after taking a [backup](../README.md#back-up-and-restore). Preserve the current image with a unique tag, load the replacement archive and review the matching Compose file. Recreate the service and verify the image, library, sessions and playback. Keep the matching database backup with the old image.
+- **Upgrade** after taking a [backup](../REFERENCE.md#back-up-and-restore). Preserve the current image with a unique tag, load the replacement archive and review the matching Compose file. Recreate the service and verify the image, library, sessions and playback. Keep the matching database backup with the old image.
 - **Stop** with `docker compose down`. The two bind directories remain on the host. Run `docker compose up -d` from the same directory to start again.
 - **Recover** into a new file. With the service stopped, choose a real snapshot filename and run `docker compose run --rm -T redtide restore recovered.sqlite /data/library.sqlite.backups/YYYY-MM-DD.sqlite`. Verify the recovered database before replacing anything. Restoring drops sessions. Keep the original file and its SQLite sidecars together.
 

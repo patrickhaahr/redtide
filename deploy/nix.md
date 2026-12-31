@@ -16,7 +16,7 @@ Select **Choose folder**, open a media directory, then select **Add this folder*
 nix run $"git+file://(pwd)" -- --local ($env.HOME | path join Videos) "/mnt/Films and TV"
 ```
 
-For a development build, run `devenv shell -- just desktop` followed by `devenv shell -- ./out/redtide --local`. Both versions use the same [local profile](../README.md#watch-local-folders). Use [Home Manager](#home-manager) to install and configure the launcher, or add `packages.x86_64-linux.redtide` to your user packages for the launcher alone. Standalone playback needs no service.
+For a development build, run `devenv shell -- just desktop` followed by `devenv shell -- ./out/redtide --local`. Both versions use the same [local profile](../REFERENCE.md#watch-local-folders). Use [Home Manager](#home-manager) to install and configure the launcher, or add `packages.x86_64-linux.redtide` to your user packages for the launcher alone. Standalone playback needs no service.
 
 ### Flake input
 
@@ -211,5 +211,5 @@ Expect `enabled`, `ActiveState=active`, `Linger=yes`, a module unit under `/etc/
 
 ## Maintenance
 
-- For an upgrade, take a [snapshot](../README.md#back-up-and-restore), keep the old generation and commit the desired Redtide revision. In the host flake, update just the Redtide input with `nix flake update redtide`. Inspect the lockfile, rebuild, activate and verify again. Use the host’s normal rollback procedure with a matching database if needed. The manual `just deploy` recipe is for unmanaged installations.
-- To offer a [private Android build](../README.md#build-the-android-apk), run `install -Dm600 out/redtide.apk ~/.local/share/redtide/out/redtide.apk` as the service owner from the Redtide checkout. The service reads it without a restart. Keep the APK and signing key out of the Nix store.
+- For an upgrade, take a [snapshot](../REFERENCE.md#back-up-and-restore), keep the old generation and commit the desired Redtide revision. In the host flake, update just the Redtide input with `nix flake update redtide`. Inspect the lockfile, rebuild, activate and verify again. Use the host’s normal rollback procedure with a matching database if needed. The manual `just deploy` recipe is for unmanaged installations.
+- To offer a [private Android build](android.md), run `install -Dm600 out/redtide.apk ~/.local/share/redtide/out/redtide.apk` as the service owner from the Redtide checkout. The service reads it without a restart. Keep the APK and signing key out of the Nix store.
