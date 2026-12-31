@@ -67,6 +67,8 @@ fn run<C: ?Discard>(mut window: ui.Window, mut viewport: ui.Size, mut model: app
     let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let running = true
     let ticking = false
+    let pointer: (i32, i32) = (0, 0)
+    let stirred = false
     loop {
         if receive_updates(mut client, mut model, mut token) { scene.invalidate() }
         if !running { app.exit(mut model) }
@@ -87,6 +89,7 @@ fn run<C: ?Discard>(mut window: ui.Window, mut viewport: ui.Size, mut model: app
         }
         if !running || model.desktop != source { break }
         if playback.update(mut player, mut model, handle, mut scene, token) { scene.invalidate() }
+        let _ = app.rest_controls(mut model, mut scene, ui.WindowHost.now_ns(), stirred)
         let hovered = scene.hovered()
         let _ = app.rotate_feature(mut model, mut scene, ui.WindowHost.now_ns(), target: hovered)
         let kind = scene.step_host_with(model, mut window, app.draw)
@@ -106,8 +109,21 @@ fn run<C: ?Discard>(mut window: ui.Window, mut viewport: ui.Size, mut model: app
         if resting && scene.next_deadline_ns() is .Some(deadline_ns) {
             wait = ui.Wakeup.wait_ms(.At { deadline_ns }, ui.WindowHost.now_ns(), wait)
         }
+        for i in 0..32 { events[i].kind = 0 }
         let buffer = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
         running = window.poll_inputs_with(wait, mut buffer, mut scene, mut model, ui.OutlineText {}, app.draw, app.on)
+        stirred = false
+        for i in 0..32 {
+            let ev = events[i]
+            match ev.kind {
+                ui.engine.EV_MOVE => {
+                    if pointer != (ev.a, ev.b) { stirred = true }
+                    pointer = (ev.a, ev.b)
+                }
+                ui.engine.EV_DOWN | ui.engine.EV_UP | ui.engine.EV_SCROLL | ui.engine.EV_KEY => stirred = true
+                _ => {}
+            }
+        }
         if running && resting && scene.next_deadline_ns() is .Some(deadline) {
             let now_ns = ui.WindowHost.now_ns()
             if now_ns >= deadline { scene.input_with(mut model, .Tick { now_ns }, app.draw, app.on) }

@@ -16,6 +16,8 @@ While paused early in Tidal pool, tap **+10 s** five times less than 100 ms apar
 
 On Linux resume Tidal pool at 31 seconds with the English track. Expect Into the water immediately. Switch to Danish and expect I havet. Check another account has separate progress. At the end, cancel the countdown once and then choose Next episode. Repeat with autoplay enabled. Verify watched state and that the second episode starts at the beginning.
 
+Check the control bar on each client. **Fullscreen** is the last button in the bottom bar, or beside Play in the portrait phone layout. While a video plays, wait three seconds without input. The bar, title and pointer should disappear and the picture must keep its size. Move the pointer, press a key or tap to bring them back. They stay up while paused or while a menu is open. Captions rise above the bar and drop back when it hides, also while paused.
+
 Leave a paused movie untouched for ten seconds. Press **+10 s** and check for a new still frame and a changed SQLite checkpoint within the next five seconds. Try fullscreen, resume and pause again. For an episode with autoplay enabled verify the countdown starts at six when the episode actually finishes. Only the next episode may begin after it reaches zero.
 
 ## Subtitle rendering

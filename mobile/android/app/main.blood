@@ -2,12 +2,15 @@ namespace android
 
 priv layer Native = { mpv.Host, ui.WindowHost, std.os.Libc, Directory, ArmFiles, AndroidRoots }
 
+priv const FOCUS_BLINK_NS: u64 = 2_000_000_000
+
 priv linear struct State {
     model: app.Model
     pending_logo: Vec<u8>
     keys: keyboard.Keyboard = .Hidden
     scroll: keyboard.Scroll = .Idle
     idle_until_ns: u64 = 0
+    interrupted_ns: Option<u64> = .None
     surface: ui.android.Surface<app.Msg>
     client: network.Client
     player: playback.Player
@@ -103,7 +106,16 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
     provide { std.sys.SystemFs } { provide { Native } {
         if network.poll(mut s.client, mut s.model) { s.surface.inner.window.invalidate() }
         let background = kind == ui.engine.EV_BLUR && a == 0 && b == 0
-        if background { app.suspend_playback(mut s.model) }
+        if background {
+            s.interrupted_ns = if s.model.status is .Playing { .Some(now_ns) } else { .None }
+            app.suspend_playback(mut s.model)
+        }
+        if kind == ui.engine.EV_FOCUS && std.mem.replace(mut s.interrupted_ns, .None) is .Some(since) {
+            app.return_to_playback(mut s.model, now_ns.saturating_sub(since) < FOCUS_BLINK_NS)
+            s.surface.inner.window.invalidate()
+        }
+        let stirred = kind == ui.engine.EV_DOWN || kind == ui.engine.EV_UP || kind == ui.engine.EV_SCROLL || kind == ui.engine.EV_KEY
+        let _ = app.rest_controls(mut s.model, mut s.surface.inner.window, now_ns, stirred)
         rotation = keyboard.rotate_feature(mut s.model, mut s.surface.inner.window, now_ns, s.scroll, background)
         perform(mut s, handle, background)
         if kind == ui.engine.EV_TICK {

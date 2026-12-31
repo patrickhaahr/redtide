@@ -106,6 +106,7 @@ pub struct Model {
     tuning: f32 = 0.42
     pub logo: ui.ImageId = ui.ImageId.none()
     controls: Controls = .Visible
+    rest_at: Option<u64> = .None
     settings: SettingsState = SettingsState {}
     menu: Menu = .Closed
     countdown: u32 = 0
@@ -122,6 +123,7 @@ pub struct Model {
     posters: PosterEditor = PosterEditor {}
     pub fullscreen_available: bool = false
     pub fullscreen: bool = false
+    pub tapped: bool = false
     viewer_root: str = "home"
     browse: Browse = Browse {}
     pager: Pager = .Still
@@ -174,7 +176,7 @@ priv fn close(mut m: Model, next: Status) {
 
 priv fn load(mut m: Model) {
     let .Watching(index) = m.session else { return }
-    if !(m.touch && m.fullscreen) { m.controls = .Visible }
+    if !(tapping(m) && m.fullscreen) { m.controls = .Visible }
     m.warning = ""
     m.countdown = 0
     m.epoch += 1
@@ -297,10 +299,10 @@ priv fn transition(mut m: Model, msg: Msg) {
             if m.countdown == 0 { advance(mut m) }
         }
         .Fullscreen => if m.fullscreen_available && active(m.status) {
-            m.controls = if m.touch && !m.fullscreen { .Hidden } else { .Visible }
+            m.controls = if tapping(m) && !m.fullscreen { .Hidden } else { .Visible }
             m.outbox.push(.Fullscreen)
         }
-        .ToggleControls => if m.fullscreen && active(m.status) {
+        .ToggleControls => if active(m.status) {
             m.controls = if m.controls is .Visible { .Hidden } else { .Visible }
         }
         .Select(index) => select_video(mut m, index)

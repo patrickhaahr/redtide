@@ -18,7 +18,7 @@ Start Orbit at zero. Press Home immediately while the decoder opens. Return with
 
 ## Fullscreen
 
-Start an episode in portrait and press **Fullscreen**. Expect landscape and hidden status and navigation bars in `dumpsys window`, even with rotation locked. The video should reach the top and bottom edges at once with the controls hidden. Tap the picture to show and hide them. Check that the next episode stays fullscreen, and that Android Back, the button and the end of the last episode each restore portrait and the bars. Go Home and return, then exit. `mobile/android/native_activity.patch` implements the pinned host's empty fullscreen call. Dismiss Android's one-time hint on a fresh emulator. It pauses playback.
+Start an episode in portrait and press **Fullscreen**. Expect landscape and hidden status and navigation bars in `dumpsys window`, even with rotation locked. The video should reach the top and bottom edges at once with the controls hidden. Tap the picture to show and hide them. They also hide after three seconds without a touch. Playback must continue through the rotation in both directions, although Android briefly takes the window focus away. After Home and a return the video stays paused with its controls showing. Check that the next episode stays fullscreen, and that Android Back, the button and the end of the last episode each restore portrait and the bars. Go Home and return, then exit. `mobile/android/native_activity.patch` implements the pinned host's empty fullscreen call. Dismiss Android's one-time hint on a fresh emulator. It pauses playback.
 
 ## Touch scrolling
 

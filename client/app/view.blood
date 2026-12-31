@@ -62,7 +62,7 @@ priv fn stage(m: Model, mut v: ui.View<Msg>, width: f32, height: f32, fit: bool 
         if !(m.menu is .Closed) {
             v.on_click(.Menu(.Closed))
             v.describe_click_label("Close playback settings")
-        } else if m.fullscreen && unsaved(m).is_none() {
+        } else if active(m.status) && !fit && tapping(m) {
             v.on_click(.ToggleControls)
             v.describe_click_label(if m.controls is .Visible { "Hide controls" } else { "Show controls" })
         } else if active(m.status) {
@@ -173,13 +173,19 @@ priv fn preview(m: Model, mut v: ui.View<Msg>, index: u64, width: f32, height: f
     }
 }
 
+priv fn warning_height(m: Model, width: f32) -> f32 {
+    if m.warning.is_empty() { return 0.0 }
+    let cols = (std.num.max(1.0, width - 24.0) / 8.5).to_u64()
+    if ui.tokens.wrap_break(m.warning, 0, m.warning.len(), cols).next < m.warning.len() { 48.0 } else { 32.0 }
+}
+
 priv fn player_warning(m: Model, mut v: ui.View<Msg>, width: f32) -> f32 {
     let p = palette()
     if m.warning.is_empty() { return 0.0 }
     let style = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center), color: .Some(p.accent) })
     let cols = (std.num.max(1.0, width - 24.0) / 8.5).to_u64()
     let line = ui.tokens.wrap_break(m.warning, 0, m.warning.len(), cols)
-    let height: f32 = if line.next < m.warning.len() { 48.0 } else { 32.0 }
+    let height = warning_height(m, width)
     v.col("warning", ui.Box { h: .Fixed(height), justify: .Center }) { mut v =>
         v.describe_live_polite()
         v.text_box("first", m.warning[0..line.end], .Fill, .Fixed(19.0), style)
@@ -229,6 +235,53 @@ priv fn prompt(m: Model, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn player_header(m: Model, mut v: ui.View<Msg>, index: u64, width: f32, pad: f32, portrait: bool) {
+    let p = palette()
+    v.row("header", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), gap: 16.0 }) { mut v =>
+        navigation_icon(p, mut v, "back", "Back", .Left, .Back)
+        let item = m.library.items[index]
+        let show = !item.series.is_empty()
+        let branded = !active(m.status) && width >= 480.0
+        let trailing: f32 = if unsaved(m).is_some() { 130.0 } else if branded { 170.0 } else { 0.0 }
+        let limit = (std.num.max(0.0, width - pad * 2.0 - 60.0 - trailing) / 9.0).to_u64()
+        v.col("title", ui.Box { h: .Fixed(44.0), justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let title = if portrait { if m.status is .Paused { "Paused" } else { "Now playing" } }
+                else { ui.tokens.fit(item.title, limit, .Right) }
+            v.text_box("name", title, .Fill, .Fixed(22.0), v.style(ui.Style {
+                font: ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, if portrait { .Center } else { .Left }), color: .Some(p.ink)
+            }))
+            v.describe_heading()
+            if show && !portrait {
+                let info = ui.tokens.fit("${episode_code(item)}  ·  ${item.series}", limit, .Right)
+                v.text_box("show", info, .Fill, .Fixed(18.0), label(mut v, 13.0, ui.FACE_MEDIUM, p.muted))
+            }
+        }
+        if unsaved(m).is_some() {
+            button(p, mut v, "retry", "Retry save", 114.0, .SaveAgain, false)
+        } else if portrait {
+            v.spacer("end", .Fixed(44.0), .Fixed(44.0))
+        } else if branded {
+            brand(m, mut v)
+        }
+    }
+}
+
+priv fn cinema(m: Model, mut v: ui.View<Msg>, index: u64, width: f32, height: f32, pad: f32) {
+    let shown = controls_visible(m)
+    v.stack("player", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, 1.0)), clip_children: true }) }) { mut v =>
+        stage(m, mut v, width, height)
+        if !shown && m.warning.is_empty() { return }
+        let clear = v.style(ui.Style { overlay: true, blocks_input: false })
+        v.col("chrome", ui.Box { h: .Fill, justify: .SpaceBetween, style: clear }) { mut v =>
+            v.col("top", ui.Box { style: v.style(ui.Style { bg: .Some(palette().bg.with_alpha(0.78)) }) }) { mut v =>
+                let _ = player_warning(m, mut v, width)
+                if shown { player_header(m, mut v, index, width, pad, false) }
+            }
+            if shown { transport(m, mut v, width, pad) }
+        }
+    }
+}
+
 pub fn draw(m: Model, mut v: ui.View<Msg>) {
     let p = palette()
     let width = v.width()
@@ -270,61 +323,22 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         player_menu(m, mut v, width, height, base)
         return
     }
+    if active(m.status) && (m.fullscreen || width >= 720.0 || height - warning_height(m, width) - width * 0.5625 < 384.0) {
+        cinema(m, mut v, index, width, height, pad)
+        return
+    }
     v.col("player", ui.Box { h: .Fill, style: base }) { mut v =>
         if m.status is .Loading && m.fullscreen {
             preview(m, mut v, index, width, height)
             return
         }
         let available = height - player_warning(m, mut v, width)
-        if active(m.status) && compact_player(m, width, height) {
-            if m.fullscreen && m.controls is .Hidden {
-                stage(m, mut v, width, available)
-            } else if width >= 560.0 {
-                stage(m, mut v, width, available - 56.0)
-                toolbar(m, mut v, width)
-            } else {
-                stage(m, mut v, width, available - 100.0)
-                transport(m, mut v, width, pad)
-            }
-            return
-        }
         let tall = width < 720.0 && available - width * 0.5625 >= 384.0
-        let portrait = active(m.status) && tall
-        v.row("header", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), gap: 16.0 }) { mut v =>
-            navigation_icon(p, mut v, "back", "Back", .Left, .Back)
-            let item = m.library.items[index]
-            let show = !item.series.is_empty()
-            let fullscreen = m.fullscreen_available && active(m.status)
-            let trailing: f32 = if unsaved(m).is_some() { 130.0 } else if fullscreen { 60.0 } else if width >= 480.0 { 170.0 } else { 0.0 }
-            let limit = (std.num.max(0.0, width - pad * 2.0 - 60.0 - trailing) / 9.0).to_u64()
-            v.col("title", ui.Box { h: .Fixed(44.0), justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                let title = if portrait { if m.status is .Paused { "Paused" } else { "Now playing" } }
-                    else { ui.tokens.fit(item.title, limit, .Right) }
-                v.text_box("name", title, .Fill, .Fixed(22.0), v.style(ui.Style {
-                    font: ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, if portrait { .Center } else { .Left }), color: .Some(p.ink)
-                }))
-                v.describe_heading()
-                if show && !portrait {
-                    let info = ui.tokens.fit("${episode_code(item)}  ·  ${item.series}", limit, .Right)
-                    v.text_box("show", info, .Fill, .Fixed(18.0), label(mut v, 13.0, ui.FACE_MEDIUM, p.muted))
-                }
-            }
-            if unsaved(m).is_some() {
-                button(p, mut v, "retry", "Retry save", 114.0, .SaveAgain, false)
-            } else if fullscreen {
-                fullscreen_button(m, mut v)
-            } else if portrait {
-                v.spacer("end", .Fixed(44.0), .Fixed(44.0))
-            } else if width >= 480.0 {
-                brand(m, mut v)
-            }
-        }
+        let portrait = active(m.status)
+        player_header(m, mut v, index, width, pad, portrait)
         if portrait {
             stage(m, mut v, width, available, true)
             now_playing(m, mut v, index, width, available - 64.0 - width * 0.5625)
-        } else if active(m.status) {
-            stage(m, mut v, width, available - 164.0)
-            transport(m, mut v, width, pad)
         } else if m.status is .Loading {
             preview(m, mut v, index, width, if tall { width * 0.5625 } else if available >= 420.0 { available - 228.0 } else { available - 64.0 })
         } else {

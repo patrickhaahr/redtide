@@ -24,7 +24,6 @@ struct Remote {
     walk: Walk = .Nearest
     last: Spot = Spot { x: 320.0, y: 240.0 }
     trail: Vec<Spot> = []
-    rest_at: Option<f64> = .None
     reel: Scroll = Scroll {}
     pinned: u64 = 0
     leaving: Vec<i64> = []
@@ -32,7 +31,6 @@ struct Remote {
     lifted: str = ""
 }
 
-priv const REST_MS: f64 = 4000.0
 priv const TOGGLE: i32 = 107
 priv const REWIND: i32 = 106
 priv const FORWARD: i32 = 108
@@ -98,10 +96,11 @@ priv fn spots(s: State) -> Vec<Spot> {
     let out: Vec<Spot> = []
     let dialog = app.dialog_open(s.model)
     let featured = false
+    let watching = !(s.playback is .Idle)
     for node in s.surface.controls {
         if !operable(node, dialog) { continue }
         let label = name(s.surface, node)
-        if backdrop(label) || label.starts_with(NEXT) || label.starts_with(PREVIOUS) { continue }
+        if (watching && label == "Back") || backdrop(label) || label.starts_with(NEXT) || label.starts_with(PREVIOUS) { continue }
         if label.starts_with(FEATURED) {
             if featured { continue }
             featured = true
@@ -151,28 +150,28 @@ fn walk(mut s: State, mut js: browser.Scope) needs { browser.Host } {
             if name(s.surface, node) == "Playback position" { break Option.Some(Spot { id: node.id, x: node.x, y: node.y, w: node.w, h: node.h }) }
         } else { .None }
     }
+    if step is .Timeline && target.is_none() && !(s.playback is .Idle) && !app.controls_hidden(s.model) { s.remote.walk = .Timeline }
     if target is .Some(spot) { focus_spot(mut s, mut js, spot) }
 }
 
 fn rest(mut s: State, mut js: browser.Scope) needs { browser.Host } {
-    if !s.remote_control { return }
-    let watching = s.model.session is .Watching(_)
-    if s.model.fullscreen != watching {
-        s.model.fullscreen = watching
-        s.surface.win.invalidate()
-    }
-    s.model.fullscreen_available = false
-    let playing = s.model.status is .Playing && !(s.playback is .Idle)
-    if !playing { s.remote.rest_at = .None; return }
-    let now = browser.Host.now()
-    match s.remote.rest_at {
-        .None => s.remote.rest_at = .Some(now + REST_MS)
-        .Some(at) if at <= now => {
-            s.remote.rest_at = .Some(now + REST_MS)
-            if app.hide_controls(mut s.model) { s.surface.win.invalidate() }
+    if s.remote_control {
+        let watching = s.model.session is .Watching(_)
+        if s.model.fullscreen != watching {
+            s.model.fullscreen = watching
+            s.surface.win.invalidate()
         }
-        _ => {}
+        s.model.fullscreen_available = false
     }
+    let watching = !(s.playback is .Idle)
+    if watching != s.watching {
+        s.watching = watching
+        if watching { s.remote.walk = .Timeline }
+        let window = js.global(c"window")
+        js.set(window, c"onpointermove", if watching { s.listener } else { browser.NULL })
+    }
+    s.rest_at = app.rest_controls(mut s.model, mut s.surface.win, now_ns(), s.stirred)
+    s.stirred = false
 }
 
 fn mark_spot(mut s: State, id: u64) {
@@ -232,14 +231,13 @@ fn remote_key(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool
         _ => .None
     }
     if shortcut == 0 && direction.is_none() && code != 13 { return false }
-    s.remote.rest_at = .None
     if playing && code == 38 && s.model.status is .Playing && !app.dialog_open(s.model) {
         let _ = js.call(event, c"preventDefault", [])
         if app.hide_controls(mut s.model) { s.surface.win.invalidate() }
         return true
     }
-    let hidden = playing && app.show_controls(mut s.model)
-    if hidden { s.surface.win.invalidate() }
+    s.stirred = true
+    let hidden = playing && app.controls_hidden(s.model)
     if shortcut != 0 {
         let _ = js.call(event, c"preventDefault", [])
         if !held || code == 412 || code == 417 { let _ = step(mut s, ui.engine.EV_KEY, 0, shortcut, 0) }
@@ -290,7 +288,8 @@ fn remote_key(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool
     let all = spots(s)
     mark_spot(mut s, id)
     let aside = if toward is .Down { Direction.Right } else { Direction.Left }
-    let next = neighbor(s.remote.last, all, toward)
+    let from = if seeking { Spot { w: 44.0, ..s.remote.last } } else { s.remote.last }
+    let next = neighbor(from, all, toward)
     if seeking && next is .None { next = neighbor(s.remote.last, all, aside) }
     if next is .Some(spot) {
         focus_spot(mut s, mut js, spot)

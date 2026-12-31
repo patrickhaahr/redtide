@@ -3,16 +3,50 @@ namespace app
 @derive(Copy, Eq)
 pub enum Menu { Closed, Playback, Audio, Subtitles, Look, Speed, Quality }
 
-pub fn show_controls(mut m: Model) -> bool {
-    let hidden = m.controls is .Hidden
-    m.controls = .Visible
-    hidden
-}
+priv const REST_NS: u64 = 3_000_000_000
 
 pub fn hide_controls(mut m: Model) -> bool {
-    if !(m.status is .Playing) || !(m.menu is .Closed) || m.controls is .Hidden { return false }
+    if !resting(m) || m.controls is .Hidden { return false }
     m.controls = .Hidden
     true
+}
+
+pub fn caption_lift(scene: ui.Scene<Msg>, player: ui.Id) -> f32 {
+    let .Some(bar) = scene.rect_of(player.child("chrome").child("transport")) else { return 0.0 }
+    let .Some(film) = scene.rect_of(player.child("stage")) else { return 0.0 }
+    std.num.clamp(bar.h / std.num.max(film.h, 1.0), 0.0, 0.5)
+}
+
+priv fn controls_visible(m: Model) -> bool {
+    m.controls is .Visible || unsaved(m).is_some()
+}
+
+pub fn controls_hidden(m: Model) -> bool {
+    active(m.status) && m.controls is .Hidden
+}
+
+priv fn resting(m: Model) -> bool {
+    m.status is .Playing && m.menu is .Closed && unsaved(m).is_none()
+}
+
+priv fn tapping(m: Model) -> bool { m.touch || m.tapped }
+
+pub fn rest_controls(mut m: Model, mut scene: ui.Scene<Msg>, now_ns: u64, stirred: bool) -> Option<u64> {
+    if !active(m.status) { m.rest_at = .None; return .None }
+    if stirred {
+        m.rest_at = .None
+        if !tapping(m) && m.controls is .Hidden {
+            m.controls = .Visible
+            scene.invalidate()
+        }
+    }
+    if !resting(m) || m.controls is .Hidden { m.rest_at = .None; return .None }
+    let due = m.rest_at ?? now_ns.saturating_add(REST_NS)
+    m.rest_at = .Some(due)
+    if now_ns < due { return .Some(due) }
+    m.rest_at = .None
+    if hide_controls(mut m) { scene.invalidate() }
+    .None
 }
 
 priv fn shortcuts(m: Model, mut v: ui.View<Msg>) {
@@ -124,51 +158,23 @@ priv fn fullscreen_button(m: Model, mut v: ui.View<Msg>) {
     icon_button(p, mut v, "fullscreen", if m.fullscreen { "Exit fullscreen" } else { "Fullscreen" }, .Fullscreen, .Fullscreen, false)
 }
 
-priv fn toolbar(m: Model, mut v: ui.View<Msg>, width: f32) {
-    let p = palette()
-    let sound = width >= 660.0
-    let cc = width >= 716.0
-    let slider = width >= 836.0
-    let occupied: f32 = 24.0 + 3.0 * 52.0 + 2.0 * 64.0
-    if m.fullscreen_available { occupied += 52.0 }
-    if sound { occupied += 52.0 }
-    if cc { occupied += 52.0 }
-    if slider { occupied += 108.0 }
-    v.row("transport", ui.Box { h: .Fixed(56.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
-        icon_button(p, mut v, "back", "Back", .Left, .Back, false)
-        playback_buttons(p, mut v, m.status is .Playing)
-        timeline(m, mut v, width - occupied)
-        if sound { mute_button(m, mut v) }
-        if slider { volume_slider(m, mut v, 100.0) }
-        if cc { cc_button(m, mut v) }
-        playback_menu_button(p, mut v)
-        if m.fullscreen_available { fullscreen_button(m, mut v) }
-    }
-}
-
-priv fn compact_player(m: Model, width: f32, height: f32) -> bool {
-    unsaved(m).is_none() && (m.fullscreen || height < 360.0 || (width >= 560.0 && height < 500.0))
-}
-
 priv fn transport(m: Model, mut v: ui.View<Msg>, width: f32, pad: f32) {
     let p = palette()
-    let compact = compact_player(m, width, v.height())
     let content = width - pad * 2.0
-    let tight = compact && content < 356.0
-    v.col("transport", ui.Box { gap: 8.0, pad: ui.Insets.xy(pad, 12.0) }) { mut v =>
+    let style = v.style(ui.Style { bg: .Some(p.bg.with_alpha(0.78)) })
+    v.col("transport", ui.Box { gap: 8.0, pad: ui.Insets.xy(pad, 12.0), style }) { mut v =>
         timeline(m, mut v, content)
-        v.row("buttons", ui.Box { gap: if tight { 4.0 } else { 8.0 }, justify: .Center, align: .Center }) { mut v =>
-            if compact { icon_button(p, mut v, "back", "Back", .Left, .Back, false) }
+        v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             playback_buttons(p, mut v, m.status is .Playing)
-            if content >= 560.0 && next_episode(m).is_some() {
+            if content >= 612.0 && next_episode(m).is_some() {
                 icon_button(p, mut v, "next", "Next episode", .Last, .Next, false)
             }
-            if !tight { v.space() }
-            if !compact || content >= 400.0 { mute_button(m, mut v) }
-            if content >= 480.0 && !compact { volume_slider(m, mut v, 120.0) }
-            if content >= (if compact { 456.0 } else { 336.0 }) { cc_button(m, mut v) }
+            v.space()
+            if content >= 316.0 { mute_button(m, mut v) }
+            if content >= 532.0 { volume_slider(m, mut v, 120.0) }
+            if content >= 388.0 { cc_button(m, mut v) }
             playback_menu_button(p, mut v)
-            if compact && m.fullscreen_available { fullscreen_button(m, mut v) }
+            if m.fullscreen_available { fullscreen_button(m, mut v) }
         }
     }
 }
@@ -197,13 +203,14 @@ priv fn now_playing(m: Model, mut v: ui.View<Msg>, index: u64, width: f32, heigh
         }
         timeline(m, mut v, content)
         v.row("buttons", ui.Box { justify: .SpaceBetween, align: .Center }) { mut v =>
-            mute_button(m, mut v)
-            playback_buttons(p, mut v, m.status is .Playing, true)
             playback_menu_button(p, mut v)
+            playback_buttons(p, mut v, m.status is .Playing, true)
+            if m.fullscreen_available { fullscreen_button(m, mut v) } else { v.spacer("end", .Fixed(44.0), .Fixed(44.0)) }
         }
         v.row("tracks", ui.Box { justify: .Center, gap: 8.0, align: .Center }) { mut v =>
+            mute_button(m, mut v)
             cc_button(m, mut v)
-            button(p, mut v, "audio", "Audio", 82.0, .Menu(.Audio), false)
+            if content >= 316.0 || next_episode(m).is_none() { button(p, mut v, "audio", "Audio", 82.0, .Menu(.Audio), false) }
             button(p, mut v, "speed", speed_name(m.options.speed), 68.0, .Menu(.Speed), false, "Playback speed")
             if next_episode(m).is_some() {
                 icon_button(p, mut v, "next", "Next episode", .Last, .Next, false)

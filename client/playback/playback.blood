@@ -23,6 +23,7 @@ priv linear struct Active {
     paused_ns: Option<u64>
     pending_restyle: Option<(app.Options, u64)> = .None
     settle_ns: Option<u64> = .None
+    lift: u64 = 0
     pixels: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 
@@ -40,7 +41,7 @@ pub fn start(platform: Platform, fonts: str = "", roots: str = "") -> Player {
     Player { platform, fonts: fonts.clone(), roots: roots.clone() }
 }
 
-priv fn settings(o: app.Options, media: Media) -> mpv.Settings fails { mpv.Error } {
+priv fn settings(o: app.Options, media: Media, lift: u64 = 0) -> mpv.Settings fails { mpv.Error } {
     if media is .Local { .. } && o.burn { fail mpv.Error.InvalidSource }
     if o.burn { return mpv.Settings { volume: o.volume, muted: o.muted, speed: o.speed } }
     let subtitle: mpv.Subtitle = if o.subtitle == 0 { .Off }
@@ -55,10 +56,12 @@ priv fn settings(o: app.Options, media: Media) -> mpv.Settings fails { mpv.Error
                 }
             }
         }
+    let style = protocol.mpv_style(o.look)
+    style.push("sub-pos=${100 - lift}")
     mpv.Settings {
         volume: o.volume, muted: o.muted, speed: o.speed,
         audio: o.audio, subtitle: move subtitle, delay_ms: o.delay_ms
-        subtitle_style: protocol.mpv_style(o.look)
+        subtitle_style: move style
     }
 }
 
@@ -172,7 +175,7 @@ priv fn control(mut active: Active, action: app.Action, mut model: app.Model) ne
                 let position = if active.phase is .Reopening { position_ms, .. } { position_ms } else { model.position_ms }
                 restart(mut active, position)?
             } else if !(active.phase is .Reopening { .. }) {
-                active.decoder.configure(settings(options, active.media)?)?
+                active.decoder.configure(settings(options, active.media, active.lift)?)?
                 if retime {
                     let original = if active.pending_restyle is .Some((options, _)) { options } else { active.options }
                     active.pending_restyle = if !app.stream_changed(original, options) { .None }
@@ -247,6 +250,17 @@ priv fn poll(mut active: Active, mut model: app.Model, handle: u64, platform: Pl
         changed = true
     }
     let root = if platform is .Android { ui.key("android").child("player") } else { ui.key("player") }
+    let lift = (app.caption_lift(scene, root) * 100.0).to_u64()
+    if lift != active.lift {
+        active.lift = lift
+        if !active.options.burn {
+            active.decoder.configure(settings(active.options, active.media, lift)?)?
+            if active.paused_ns.is_some() && active.options.subtitle != 0 && active.phase is .Ready && active.decoder.position_ms() < active.decoder.duration_ms() {
+                active.decoder.seek(active.decoder.position_ms())?
+            }
+        }
+        changed = true
+    }
     if handle != 0 && (status is .Playing || status is .Paused) && scene.rect_of(root.child("stage")) is .Some(rect) {
         let metrics: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
         let density = if ui.WindowHost.window_display(handle, mut metrics) == 1 { metrics[0].scale } else { 0.0 }

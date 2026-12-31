@@ -49,6 +49,10 @@ struct State {
     remote_control: bool = false
     remote: Remote = Remote {}
     hovered: u64 = 0
+    watching: bool = false
+    stirred: bool = false
+    pointer: Option<(f64, f64)> = .None
+    rest_at: Option<u64> = .None
 }
 
 priv const DETACHED: u32 = 0
@@ -223,7 +227,8 @@ priv fn schedule(mut s: State, mut js: browser.Scope, handle: u64, rotation: Opt
     }
     let picker_due: Option<f64> = if s.picker is .Some(picker) { .Some(picker.deadline) } else { .None }
     let feature: Option<f64> = if rotation is .Some(ns) { .Some(ns.to_f64() / 1000000.0) } else { .None }
-    for due in [s.playback.deadline(), picker_due, feature, s.remote.rest_at] {
+    let resting: Option<f64> = if s.rest_at is .Some(ns) { .Some(ns.to_f64() / 1000000.0) } else { .None }
+    for due in [s.playback.deadline(), picker_due, feature, resting] {
         let .Some(due_ms) = due else { continue }
         let wait = std.num.max(1.0, due_ms - browser.Host.now())
         delay = if delay == 0.0 { wait } else { std.num.min(delay, wait) }
@@ -296,6 +301,7 @@ priv fn update(mut s: State, mut js: browser.Scope, handle: u64, kind: u32, data
         slide(s, mut js, delta)
         turn_page(mut s, mut js)
     }
+    immerse(s, mut js)
     walk(mut s, mut js)
     lift(mut s, mut js)
     sync_scroll(mut s, mut js, kind == SCROLLED)

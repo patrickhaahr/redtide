@@ -15,6 +15,10 @@ enum Swipe {
 
 fn pointer(mut s: State, mut js: browser.Scope, event: browser.Value, kind: str) -> bool needs { browser.Host } {
     if kind == "pointerover" || kind == "pointerleave" { return hover(mut s, mut js, event, kind) }
+    if s.watching && (kind == "pointermove" || kind == "pointerdown") {
+        if stir(mut s, mut js, event) { return true }
+        if kind == "pointermove" { return false }
+    }
     if kind == "pointermove" { return tune(mut s, mut js, event) }
     let before = s.swipe
     s.swipe = .Idle
@@ -38,6 +42,33 @@ fn pointer(mut s: State, mut js: browser.Scope, event: browser.Value, kind: str)
     let _ = app.on(mut s.model, msg, ui.Cmds.new<app.Msg>())
     s.surface.win.invalidate()
     true
+}
+
+priv fn stir(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool needs { browser.Host } {
+    let at = (js.read(event, c"clientX"), js.read(event, c"clientY"))
+    let moved = s.pointer != .Some(at) || js.read_text(event, c"type") == "pointerdown"
+    s.pointer = .Some(at)
+    if !moved { return false }
+    let tapped = js.read_text(event, c"pointerType") == "touch"
+    let changed = tapped != s.model.tapped
+    if changed {
+        s.model.tapped = tapped
+        s.surface.win.invalidate()
+    }
+    if changed || app.controls_hidden(s.model) { s.stirred = true; return true }
+    s.rest_at = app.rest_controls(mut s.model, mut s.surface.win, now_ns(), true)
+    false
+}
+
+fn immerse(s: State, mut js: browser.Scope) needs { browser.Host } {
+    let area = js.element("viewport")
+    js.set_text(area, c"className", if s.watching && app.controls_hidden(s.model) { "resting" } else { "" })
+    let .Some((video, _)) = s.playback.current() else { return }
+    let share = app.caption_lift(s.surface.win, ui.key("player"))
+    let style = js.get(video.element, c"style")
+    let name = js.text("--lift")
+    let value = js.text("${(share * -100.0).to_i32()}%")
+    let _ = js.call(style, c"setProperty", [name, value])
 }
 
 priv fn tune(mut s: State, mut js: browser.Scope, event: browser.Value) -> bool needs { browser.Host } {

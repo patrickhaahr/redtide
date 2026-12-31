@@ -135,10 +135,10 @@ test "the narrow player routes buttons, timeline gestures and keyboard controls"
     feedback(mut m, 1, .Playing, 4300, 90000)
     w.invalidate()
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
-    let transport = player.child("transport")
+    let transport = player.child("chrome").child("transport")
     let .Some(video) = w.rect_of(player.child("stage").child("film")) else { assert false; return }
     let .Some(controls) = w.rect_of(transport) else { assert false; return }
-    assert video.w > 300.0 && video.h > 160.0 && controls.y >= video.y + video.h
+    assert video.w > 300.0 && video.h > 160.0
     assert controls.y + controls.h <= 480.0
     let .Some(bar) = w.rect_of(transport.child("time").child("timeline")) else { assert false; return }
     let at = bar.x + bar.w / 2.0
@@ -163,14 +163,16 @@ test "leaving the finished screen clears the previous resume point" {
     assert m.outbox[3] is .Load { start_ms: 0, .. }
 }
 
-test "full-screen landscape leaves room for video and tapping restores the toolbar" {
+test "fullscreen video keeps its size while a tap hides and restores the controls" {
     let m = signed_in()
+    m.touch = true
     m.fullscreen_available = true
     send(mut m, .Select(0))
     feedback(mut m, m.epoch, .Playing, 4300, 7200000)
     send(mut m, .Fullscreen)
     assert m.outbox[1] is .Fullscreen
     m.fullscreen = true
+    m.controls = .Visible
     let w = ui.Scene.open<Msg>(128, 844.0, 390.0)
     w.prefer(.Instant)
     let sh = ui.FakeShell {}
@@ -178,14 +180,14 @@ test "full-screen landscape leaves room for video and tapping restores the toolb
     let player = ui.key("player")
     let stage = player.child("stage")
     let .Some(box) = w.rect_of(stage.child("film")) else { assert false; return }
-    assert box.h >= 330.0 && box.y + box.h <= 334.0
-    let .Some(exit) = w.rect_of(player.child("transport").child("fullscreen")) else { assert false; return }
+    let transport = player.child("chrome").child("transport")
+    let .Some(exit) = w.rect_of(transport.child("buttons").child("fullscreen")) else { assert false; return }
     assert exit.x + exit.w <= 844.0 && exit.y + exit.h <= 390.0
     w.input_with(mut m, .Activate { id: stage }, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
     let .Some(full) = w.rect_of(stage.child("film")) else { assert false; return }
-    assert full.h >= 389.0 && w.rect_of(player.child("transport")) is .None
+    assert full.h >= 389.0 && full == box && w.rect_of(transport) is .None
     w.input_with(mut m, .Activate { id: stage }, draw, on)
     let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
-    assert w.rect_of(player.child("transport")) is .Some(_)
+    assert w.rect_of(transport) is .Some(_)
 }

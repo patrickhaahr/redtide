@@ -1,6 +1,6 @@
 namespace web
 
-priv fn now_ns() -> u64 needs { browser.Host } {
+fn now_ns() -> u64 needs { browser.Host } {
     (browser.Host.now() * 1000000.0).to_u64()
 }
 
@@ -272,6 +272,7 @@ fn sync_scroll(mut s: State, mut js: browser.Scope, from_browser: bool) needs { 
 
 priv fn key(mut s: State, mut js: browser.Scope, event: browser.Value) needs { browser.Host } {
     if s.remote_control && remote_key(mut s, mut js, event) { return }
+    s.stirred = true
     if js.get(event, c"isComposing") == browser.TRUE || js.get(event, c"repeat") == browser.TRUE
         || js.get(event, c"ctrlKey") == browser.TRUE || js.get(event, c"altKey") == browser.TRUE
         || js.get(event, c"metaKey") == browser.TRUE { return }

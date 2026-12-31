@@ -101,6 +101,11 @@ pub fn exit(mut m: Model) {
     persist(mut m, retry, false)
 }
 
+pub fn return_to_playback(mut m: Model, resume: bool) {
+    if !active(m.status) { return }
+    if resume { m.outbox.push(.Pause { paused: false }) } else { m.controls = .Visible }
+}
+
 pub fn suspend_playback(mut m: Model) {
     m.countdown = 0
     if m.inspection.is_some() {

@@ -71,7 +71,7 @@ test "opening a movie respects subtitle preferences and renderer support for eve
     }
 }
 
-test "player layout keeps controls inside the viewport and clear of video at every width" {
+test "fullscreen sits at the end of the bottom bar and every control fits at every size" {
     let m = episode_player()
     let w = ui.Scene.open<Msg>(128, 320.0, 480.0)
     w.prefer(.Instant)
@@ -79,27 +79,59 @@ test "player layout keeps controls inside the viewport and clear of video at eve
     let root = ui.key("player")
     for fullscreen in [false, true] {
         m.fullscreen = fullscreen
-        for n in 320..961u32 {
-            let width = n.to_f32()
-            let height: f32 = if fullscreen { 320.0 } else { 640.0 }
-            w.input_with(mut m, .Resize { width, height }, draw, on)
-            let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
-            assert ui.lint_layout(w, ui.LayoutLintConfig {}).is_empty()
-            let .Some(video) = w.rect_of(root.child("stage").child("film")) else { assert false; return }
-            let .Some(controls) = w.rect_of(root.child("transport")) else { assert false; return }
-            assert video.w > 0.0 && video.h > 0.0 && video.y + video.h <= controls.y + 0.01
-            assert controls.y + controls.h <= height
-            let transport = root.child("transport")
-            let buttons = if fullscreen && n >= 560 { transport } else { transport.child("buttons") }
-            assert w.control(buttons.child("options")).is_some()
-            assert w.control(transport.child("time").child("timeline").child("action")).is_some()
-            for id in w.slab.v.decl.id {
-                let .Some(node) = w.a11y.node(id) else { continue }
-                if !(node.role is .Button) { continue }
-                let .Some(r) = w.rect_of(node.id) else { assert false; return }
-                assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= width && r.y + r.h <= height
-                assert r.w >= 24.0 && r.h >= 24.0
+        for height in [320.0f32, 640.0, 844.0] {
+            for n in 320..961u32 {
+                let width = n.to_f32()
+                w.input_with(mut m, .Resize { width, height }, draw, on)
+                let _ = w.step_with(m, mut sh, ui.OutlineText {}, draw)
+                assert ui.lint_layout(w, ui.LayoutLintConfig {}).is_empty()
+                let floating = root.child("chrome").child("transport")
+                let transport = if w.rect_of(floating).is_some() { floating } else { root.child("transport") }
+                let .Some(video) = w.rect_of(root.child("stage").child("film")) else { assert false; return }
+                assert video.w > 0.0 && (video.w - std.num.min(width, height * 16.0 / 9.0)).abs() < 0.1
+                let buttons = transport.child("buttons")
+                assert w.control(buttons.child("options")).is_some()
+                assert w.control(transport.child("time").child("timeline").child("action")).is_some()
+                let .Some(expand) = w.rect_of(buttons.child("fullscreen")) else { assert false; return }
+                assert expand.y >= height * 0.5
+                for id in w.slab.v.decl.id {
+                    let .Some(node) = w.a11y.node(id) else { continue }
+                    if !(node.role is .Button) { continue }
+                    let .Some(r) = w.rect_of(node.id) else { assert false; return }
+                    assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= width && r.y + r.h <= height
+                    assert r.w >= 24.0 && r.h >= 24.0
+                    if r.y == expand.y { assert r.x <= expand.x }
+                }
             }
+        }
+    }
+}
+
+test "controls rest three seconds after the last input and never while paused or choosing settings" {
+    for seed in 0..200u64 {
+        let m = episode_player()
+        m.touch = seed % 2 == 1
+        let w = ui.Scene.open<Msg>(128, 844.0, 390.0)
+        let now = 1_000_000_000u64
+        let last = now
+        let due = rest_controls(mut m, mut w, now, true)
+        assert due == .Some(now + 3_000_000_000)
+        for i in 0..40u64 {
+            now += (seed * 7919 + i * 104729) % 1700 * 1_000_000
+            let stirred = (seed + i * i) % 5 == 0
+            let hidden = m.controls is .Hidden
+            if stirred { last = now }
+            let next = rest_controls(mut m, mut w, now, stirred)
+            if m.controls is .Visible {
+                assert next == .Some(last + 3_000_000_000) && now < last + 3_000_000_000
+            } else {
+                assert next.is_none() && (now >= last + 3_000_000_000 || (hidden && m.touch))
+            }
+        }
+        m.controls = .Visible
+        for held in 0..2 {
+            if held == 0 { m.status = .Paused } else { m.status = .Playing; m.menu = .Audio }
+            assert rest_controls(mut m, mut w, now + 60_000_000_000, false).is_none() && m.controls is .Visible
         }
     }
 }
@@ -212,12 +244,12 @@ test "player panel routes volume, tracks, timing, speed and quality without cove
     press_player(mut w, mut m, menu.child("Speed"))
     press_player(mut w, mut m, panel.child("Speed").child("rate-125"))
     assert m.options.speed == 125
-    press_player(mut w, mut m, root.child("transport").child("options"))
+    press_player(mut w, mut m, root.child("chrome").child("transport").child("buttons").child("options"))
     press_player(mut w, mut m, menu.child("Quality"))
     press_player(mut w, mut m, panel.child("Quality").child("quality-720"))
     assert m.options.height == 720 && m.library.preferences.height == 720
     m.web = false
-    press_player(mut w, mut m, root.child("transport").child("options"))
+    press_player(mut w, mut m, root.child("chrome").child("transport").child("buttons").child("options"))
     assert w.rect_of(menu.child("Quality")).is_none()
     press_player(mut w, mut m, menu.child("Subtitles"))
     assert w.rect_of(captions.child("track-1")).is_some()
