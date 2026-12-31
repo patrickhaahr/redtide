@@ -163,7 +163,7 @@ priv fn single_result(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
         cover(m, mut v, tile.index, .Poster, cover_w, cover_w * 1.5)
         v.col("summary", ui.Box { gap: if narrow { 10.0 } else { 18.0 } }) { mut v =>
             v.text_box("meta", detail, .Fill, .Hug, label(mut v, 14.0, ui.FACE_MEDIUM, p.muted))
-            display_title(m, mut v, title, width, std.num.min(54.0, width * 0.14), true)
+            display_title(m, mut v, title, width, std.num.min(54.0, width * 0.14), 2)
             if !item.description.is_empty() {
                 let columns = (width / if narrow { 8.0 } else { 9.0 }).to_u64()
                 let text = preview_text(item.description, columns, if narrow { 3u64 } else { 5u64 })

@@ -178,7 +178,7 @@ priv fn art_image(m: Model, id: i64) -> ui.ImageId {
     ui.ImageId.none()
 }
 
-priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f32, h: f32, companion: bool = false) {
+priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f32, h: f32, companion: bool = false, faded: bool = false) {
     let p = palette()
     let slot = art_slot(index, kind) + if companion { NEIGHBOR_BAND * ART_BAND } else { 0u32 }
     let id = art_id(m, slot) ?? 0
@@ -206,7 +206,7 @@ priv fn cover(m: Model, mut v: ui.View<Msg>, index: u64, kind: ArtworkKind, w: f
         }
         if id != 0 { v.surface_styled("art", slot, .Fixed(w), .Fixed(h), shape) }
         if backdrop {
-            if !home_screen(m.browse) && !m.web { backdrop_fade(p, mut v, w, h) }
+            if faded && !m.web { backdrop_fade(p, mut v, w, h) }
         } else {
             v.rect("edge", ui.Box {
                 h: .Fill, style: v.style(ui.Style { radius, border_w: 1.0, border: .Some(ui.Color.srgb(255, 255, 255, 0.1)) })

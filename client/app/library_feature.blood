@@ -78,7 +78,7 @@ priv fn preview_text(text: str, width: u64, lines: u64) -> str {
     ""
 }
 
-priv fn display_title(m: Model, mut v: ui.View<Msg>, title: str, width: f32, size: f32, home: bool) {
+priv fn display_title(m: Model, mut v: ui.View<Msg>, title: str, width: f32, size: f32, lines: u64) {
     let p = palette()
     let avg: f32 = 0.61
     let cells = ui.tokens.str_width_with(title, .Unicode)
@@ -93,9 +93,11 @@ priv fn display_title(m: Model, mut v: ui.View<Msg>, title: str, width: f32, siz
         v.text_box("title", title, .Fill, height, style)
     } else {
         let columns = std.num.max(4u64, (width / (point * avg)).to_u64())
-        let name = if !home { title.clone() }
-            else if showing_feature(m) { ui.tokens.fit(title, columns - 1, .Right) }
-            else { preview_text(title, columns - 1, 2) }
+        let name = match lines {
+            0 => title.clone()
+            1 => ui.tokens.fit(title, columns - 1, .Right)
+            _ => preview_text(title, columns - 1, lines)
+        }
         wrapped_text(mut v, "title", name, columns, style, height)
     }
     v.describe_heading()
@@ -117,7 +119,7 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
     let top: f32 = if wide { 0.0 } else { image_h + 10.0 }
     v.stack("feature", ui.Box {}) { mut v =>
         v.row("backdrop", ui.Box { justify: .End }) { mut v =>
-            cover(m, mut v, tile.index, .Backdrop, image_w, image_h)
+            cover(m, mut v, tile.index, .Backdrop, image_w, image_h, false, true)
         }
         v.col("copy", ui.Box {
             w: .Fixed(width), min_h: image_h, justify: .Center
@@ -126,7 +128,7 @@ priv fn feature(m: Model, mut v: ui.View<Msg>, tile: Tile, content: f32) {
         }) { mut v =>
             let meta = feature_metadata(item, (width / 8.0).to_u64())
             if !meta.is_empty() { v.text_box("meta", meta, .Fill, .Hug, label(mut v, 13.0, ui.FACE_SEMIBOLD, p.accent)) }
-            display_title(m, mut v, title, width, size, false)
+            display_title(m, mut v, title, width, size, 0)
             let columns = (width / 9.3).to_u64()
             let facts = media_facts(item)
             if !facts.is_empty() { wrapped_text(mut v, "facts", facts, columns, label(mut v, 15.0, ui.FACE_MEDIUM, p.muted)) }

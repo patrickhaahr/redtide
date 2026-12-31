@@ -188,7 +188,7 @@ priv fn now_playing(m: Model, mut v: ui.View<Msg>, index: u64, width: f32, heigh
         v.col("track", ui.Box { gap: if tall { 12.0 } else { 6.0 } }) { mut v =>
             v.text_box("meta", meta, .Fill, .Hug, label(mut v, 13.0, ui.FACE_MONO, p.accent))
             let size: f32 = if tall { 34.0 } else { 27.0 }
-            display_title(m, mut v, item.title, content, size, true)
+            display_title(m, mut v, item.title, content, size, 2)
             if height > 466.0 && !item.description.is_empty() {
                 let cols = (content / 8.5).to_u64()
                 let description = preview_text(item.description, cols - 1, 2)

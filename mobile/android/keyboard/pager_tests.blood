@@ -162,3 +162,67 @@ test "steep drags scroll the page and shallow drags turn it" {
         }
     }
 }
+
+test "a finger that returns to its start leaves the page centred and scrollable" {
+    for step in 8..39i32 {
+        for page in 0..4u64 {
+            let s = shelves()
+            for _ in 0..page {
+                grab(mut s)
+                pull(mut s, -30, 5)
+                input(mut s, ui.engine.EV_UP, 4, 100, 700)
+                wait(mut s)
+            }
+            let home = left(s, PAGES[page])
+            let away = if page == 3 || (page > 0 && step % 2 == 0) { step } else { -step }
+            grab(mut s)
+            pull(mut s, away, 2)
+            for _ in 0..80 {
+                let shift = app.page_shift(s.model)
+                if shift == 0.0 { break }
+                input(mut s, ui.engine.EV_SCROLL, 16, if shift > 0.0 { -1 } else { 1 }, 0)
+                if app.page_shift(s.model) * shift < 0.0 { break }
+            }
+            if app.page_shift(s.model) == 0.0 { assert (left(s, PAGES[page]) - home).abs() < 0.1 }
+            input(mut s, ui.engine.EV_BLUR, 4, 200, 700)
+            wait(mut s)
+            assert showing(s, PAGES[page]) && (left(s, PAGES[page]) - home).abs() < 0.1
+        }
+    }
+}
+
+test "touching the header or the bottom edge while a page settles never turns it back" {
+    for ticks in 6..20u64 {
+        for y in [70i32, 126, 835] {
+            let s = shelves()
+            grab(mut s)
+            pull(mut s, -30, 5)
+            input(mut s, ui.engine.EV_UP, 4, 100, 700)
+            for _ in 0..ticks { input(mut s, ui.engine.EV_TICK, 12) }
+            if app.page_shift(s.model) == 0.0 { continue }
+            assert app.page_shift(s.model) < 195.0
+            input(mut s, ui.engine.EV_DOWN, 4, 200, y)
+            input(mut s, ui.engine.EV_UP, 60, 200, y)
+            wait(mut s)
+            assert showing(s, .Movies)
+        }
+    }
+}
+
+test "reduced motion lands on the same page as full motion" {
+    for step in 4..39i32 {
+        for back in 0..5i32 {
+            let ends: Vec<app.Filter> = []
+            for reduced in [false, true] {
+                let s = shelves()
+                grab(mut s)
+                pull(mut s, -step, 7)
+                if back > 0 { pull(mut s, back * 5, 6) }
+                input(mut s, ui.engine.EV_UP, 4, 100, 700, reduced)
+                wait(mut s)
+                for name in PAGES { if showing(s, name) { ends.push(name) } }
+            }
+            assert ends.len() == 2 && ends[0] == ends[1]
+        }
+    }
+}

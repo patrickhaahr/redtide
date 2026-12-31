@@ -193,7 +193,7 @@ priv fn featured_summary(m: Model, b: Browse, mut v: ui.View<Msg>, width: f32, w
     v.col("summary", ui.Box {
         h: .Fixed(if wide { 120.0 } else { 62.0 }), justify: .Center, gap: if wide { 6.0 } else { 3.0 }
     }) { mut v =>
-        display_title(m, mut v, video_name(item), width, size, true)
+        display_title(m, mut v, video_name(item), width, size, 1)
         v.text_box("meta", meta, .Fill, .Hug, label(mut v, 13.0, ui.FACE_SEMIBOLD, p.accent))
         if wide {
             let summary = if status.is_empty() { item.description.clone() } else { status.clone() }

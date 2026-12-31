@@ -38,6 +38,10 @@ pub fn drag_page(mut m: Model, delta: f32, pitch: f32) {
     }
     let from = page_shift(m)
     let to = std.num.clamp(from + delta, -pitch, pitch)
+    if to == 0.0 {
+        m.pager = .Still
+        return
+    }
     if neighbour(m.browse.filter, to) is .Some(filter) {
         if m.pager is .Between { beside: .Some(b), .. } && b.filter == filter {
             place_page(mut m, to)
@@ -59,7 +63,7 @@ pub fn place_page(mut m: Model, to: f32) {
 }
 
 pub fn turn_page(mut m: Model, pitch: f32) {
-    if m.pager is .Between { beside: .None, .. } { return }
+    if m.pager is .Between { beside: .None, .. } || pitch <= 0.0 { return }
     let was = std.mem.replace(mut m.pager, .Still)
     if move was is .Between { shift, beside: .Some(next) } {
         let old = std.mem.replace(mut m.browse, move next)
