@@ -200,3 +200,7 @@ On success, deploy the new version, or start it with the full list of folders. I
 ## Development
 
 `devenv shell -- just check` fetches the pinned dependencies, checks and lints Blood, runs the tests and builds the server, Linux client and web bundle. The Android workspace has its own checks in `just android`. Use the [verification guide](.agents/skills/verify-redtide/SKILL.md) with a disposable library for end-to-end checks. The [release plan](PLAN.md) lists the household features and remaining work. The [verification record](VERIFICATION.md) covers builds, devices, recovery and performance.
+
+## License
+
+Redtide is licensed under the [MIT License](LICENSE). Third-party code and assets retain their own licenses.
