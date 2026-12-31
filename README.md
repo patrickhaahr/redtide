@@ -23,10 +23,6 @@ Run your own server to share the library across Linux, Android, LG TVs and the w
   <img src="assets/web-player.webp" width="49%" alt="Honeymoon playing in a browser with playback controls visible">
 </p>
 
-<p align="center"><sub>Android and web screenshots from a fictional demo library.</sub></p>
-
-[Watch the demo](#demo) · [Download the MP4](assets/redtide.mp4?raw=true) (28 seconds, 1080p, 60 fps, 9.97 MB)
-
 ---
 
 [Download Redtide](https://github.com/patrickhaahr/redtide/releases/latest) · [Install with Nix](deploy/nix.md) · [Docker Compose](deploy/compose.md) · [LG TV](deploy/webos.md) · [Reference](REFERENCE.md) · [Agent setup](INSTALL.md) · [Blood](https://github.com/anomalyco/blood) · [MIT License](LICENSE)
